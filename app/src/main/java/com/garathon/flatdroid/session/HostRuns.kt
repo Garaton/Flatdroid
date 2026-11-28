@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.session
 
+import android.annotation.SuppressLint
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.system.Os
@@ -113,6 +114,7 @@ class HostRuns(private val paths: ProotPaths, private val log: (String) -> Unit)
      * one end and closed the other. Input gets a writer here, output and error a reader. A writer
      * can't open only where no end reads; then the app's end writes, and the redirect doesn't wait.
      */
+    @SuppressLint("NewApi") // O_CLOEXEC: present (hidden) from Android 7.0, public from 8.1.
     private fun pipePartners(held: Map<Int, ParcelFileDescriptor>): List<FileDescriptor> = held.mapNotNull { (n, fd) ->
         val pipe = runCatching { OsConstants.S_ISFIFO(Os.fstat(fd.fileDescriptor).st_mode) }.getOrDefault(false)
         if (!pipe) return@mapNotNull null

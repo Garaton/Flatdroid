@@ -44,6 +44,12 @@
 #include <linux/netlink.h>
 #include <linux/stat.h>
 #include <linux/videodev2.h>
+/* The kernel's struct stat, which is glibc's (and musl's) on these 64-bit architectures. */
+#if defined(__x86_64__)
+#include <asm/stat.h>
+#else
+#include <asm-generic/stat.h>
+#endif
 #include <stdarg.h>
 #include <stddef.h>
 
@@ -265,13 +271,37 @@ static void word(const char **p, char *to, unsigned long size)
     to[i] = 0;
 }
 
+/*
+ * The device (major << 32 | minor) and inode of path relative to dirfd (with AT_EMPTY_PATH and
+ * "", of dirfd itself). Kernels before 4.11 have no statx: there newfstatat's st_dev is decoded
+ * into the same form. 0 when found.
+ */
+static int dev_ino(int dirfd, const char *path, int flags, unsigned long *dev, unsigned long *ino)
+{
+    struct statx sx;
+    long r = sys5(__NR_statx, dirfd, path, flags, STATX_INO, &sx);
+    if (!failed(r)) {
+        *dev = ((unsigned long)sx.stx_dev_major << 32) | sx.stx_dev_minor;
+        *ino = sx.stx_ino;
+        return 0;
+    }
+    if (r != -ENOSYS) return -1;
+    struct stat st;
+    if (failed(sys4(__NR_newfstatat, dirfd, path, &st, flags))) return -1;
+    unsigned long d = st.st_dev;
+    unsigned long major = (d >> 8) & 0xfff, minor = (d & 0xff) | ((d >> 12) & 0xfff00);
+    *dev = (major << 32) | minor;
+    *ino = st.st_ino;
+    return 0;
+}
+
 /* The device and inode behind path, so a descriptor opened some other way is known by them. */
 static void identify(const char *path, unsigned long *dev, unsigned long *ino)
 {
-    struct statx st;
-    if (!failed(sys5(__NR_statx, AT_FDCWD, path, 0, STATX_INO, &st))) {
-        *dev = ((unsigned long)st.stx_dev_major << 32) | st.stx_dev_minor;
-        *ino = st.stx_ino;
+    unsigned long d, i;
+    if (!dev_ino(AT_FDCWD, path, 0, &d, &i)) {
+        *dev = d;
+        *ino = i;
     }
 }
 
@@ -578,13 +608,12 @@ static struct stream *stream_for(int fd, unsigned type)
     if (s || (type != 'V' && type != '|')) return s;
     const struct camera_list *list = cameras();
     if (list->count <= 0) return 0;
-    struct statx st;
-    if (failed(sys5(__NR_statx, fd, "", AT_EMPTY_PATH, STATX_INO, &st))) return 0;
-    unsigned long dev = ((unsigned long)st.stx_dev_major << 32) | st.stx_dev_minor;
+    unsigned long dev, ino;
+    if (dev_ino(fd, "", AT_EMPTY_PATH, &dev, &ino)) return 0;
     for (int i = 0; i < list->count; i++) {
         const struct camera *c = &list->at[i];
-        if (c->video_ino && dev == c->video_dev && st.stx_ino == c->video_ino) return register_open(fd, i, VIDEO);
-        if (c->media_ino && dev == c->media_dev && st.stx_ino == c->media_ino) return register_open(fd, i, MEDIA);
+        if (c->video_ino && dev == c->video_dev && ino == c->video_ino) return register_open(fd, i, VIDEO);
+        if (c->media_ino && dev == c->media_dev && ino == c->media_ino) return register_open(fd, i, MEDIA);
     }
     return 0;
 }
@@ -1310,12 +1339,6 @@ V void *mmap64(void *addr, unsigned long len, int prot, int flags, int fd, long 
 
 /* ---------- stat: the cameras' devices are character devices ---------- */
 
-/* The kernel's struct stat, which is glibc's (and musl's) on these 64-bit architectures. */
-#if defined(__x86_64__)
-#include <asm/stat.h>
-#else
-#include <asm-generic/stat.h>
-#endif
 
 static void as_device(struct stat *st, int camera, enum kind kind)
 {

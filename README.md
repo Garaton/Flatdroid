@@ -244,7 +244,7 @@ Issues:
 
 Hardening:
 
-- Every Flatpak launch runs with a seccomp filter and non-dumpable proot. This makes Flatpaks from the fully extent of Flatdroid's permissions more difficult.
+- Every Flatpak launch runs with a seccomp filter and non-dumpable proot. This makes Flatpaks reaching the full extent of Flatdroid's permissions more difficult.
 - Under normal conditions a Flatpak only has access to the files bound to it's proot.
 - Different "Home Modes" to limit accessible files even more.
 - Embedded VNC viewer to avoid putting the VNC instance anywhere on localhost.

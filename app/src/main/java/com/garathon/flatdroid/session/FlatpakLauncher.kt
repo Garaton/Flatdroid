@@ -639,7 +639,7 @@ class FlatpakLauncher(private val context: Context) {
                 if (changes.size < suspects.size) SessionController.log("[flatdroid] ${suspects.size - changes.size} of Alpine's entries changed only their times or are new empty folders; left out")
                 SessionController.log("[flatdroid] Alpine's files compared in ${SystemClock.elapsedRealtime() - started} ms")
                 if (changes.isNotEmpty()) {
-                    AlpineChanges.keep(context, alpineProgram!!.name, changes)
+                    AlpineChanges.keep(context, alpineProgram.name, changes)
                     SessionController.log("[flatdroid] the program changed ${changes.size} of Alpine's files: ${changes.take(5).joinToString()}")
                 }
             }

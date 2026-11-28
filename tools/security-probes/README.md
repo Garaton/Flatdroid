@@ -35,7 +35,7 @@ At Hardened every escape reads `blocked` and the helpers are not even visible; a
 Checks what a security level sets, and that the runtime environment is what Flatpak expects, using only common runtime binaries. Run it in a shell Flatpak:
 
 ```
-sh fdprobe.sh
+bash fdprobe.sh
 ```
 
 Sections:

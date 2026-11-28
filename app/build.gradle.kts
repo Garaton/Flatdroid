@@ -17,7 +17,7 @@ val alpine = Properties().apply {
 android {
     namespace = "com.garathon.flatdroid"
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 1 }
     }
 
     defaultConfig {
@@ -25,7 +25,7 @@ android {
         minSdk = 24
         targetSdk = 37
         versionCode = 4
-        versionName = "0.9.0"
+        versionName = "1.0.0"
 
         buildConfigField("String", "ALPINE_BRANCH", "\"${alpine.getProperty("branch")}\"")
         buildConfigField("String", "ALPINE_VERSION", "\"${alpine.getProperty("version")}\"")

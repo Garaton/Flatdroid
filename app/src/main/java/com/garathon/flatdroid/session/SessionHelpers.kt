@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.session
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.FileObserver
@@ -219,6 +220,7 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
      * the program left the terminal reading lines), for the window to close, or for a Stop. False
      * when the terminal is gone already: its window was closed.
      */
+    @SuppressLint("NewApi") // O_CLOEXEC: present (hidden) from Android 7.0, public from 8.1.
     fun holdTerminal(tty: String, ending: AppEnding): Boolean {
         val helpers = checkNotNull(process)
         val text = when (ending) {

@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.session.links
 
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -77,6 +78,9 @@ class AndroidLinks(private val context: Context, private val log: (String) -> Un
         return show(intent, "a folder")
     }
 
+    // Os.fcntlInt: present (hidden) from Android 7.0, public from 11. Android 9 and 10 may refuse
+    // hidden calls (verify): then it fails, and the file counts as not opened for writing.
+    @SuppressLint("NewApi")
     private fun openedForWriting(fd: FileDescriptor): Boolean {
         val flags = runCatching { Os.fcntlInt(fd, OsConstants.F_GETFL, 0) }.getOrNull() ?: return false
         if (flags and O_PATH != 0) return false

@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.proot
 
+import android.annotation.SuppressLint
 import android.os.Build
 import com.garathon.flatdroid.proot.processes.AndroidSignals
 import com.garathon.flatdroid.proot.processes.ProcessStopper
@@ -95,6 +96,7 @@ object ProotRunner {
      * a desktop starts apps: some read a pipe on their input as data to work on (a QR scanner
      * decoding an image from it, say). Android 7 can't redirect, so there it is an empty pipe (verify).
      */
+    @SuppressLint("NewApi") // The redirects run only from Android 8 (the SDK_INT checks below), which lint doesn't follow.
     fun start(
         invocation: ProotInvocation,
         workDir: File,

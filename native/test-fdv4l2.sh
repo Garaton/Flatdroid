@@ -1,8 +1,9 @@
 #!/bin/sh
 # Checks the V4L2 preload on an x86_64 Linux host: builds the x86_64 libfdv4l2.so with its
 # cameras list in a temporary folder, runs fdv4l2-test.c (built with the host's cc) with it
-# preloaded, then, where they are installed, GStreamer's v4l2src (Motion-JPEG and NV12) and
-# ffmpeg's v4l2 input on a pipe fed real frames.
+# preloaded (again with statx answering ENOSYS, where libseccomp is installed), then, where they
+# are installed, GStreamer's v4l2src (Motion-JPEG and NV12) and ffmpeg's v4l2 input on a pipe fed
+# real frames.
 #
 #   test-fdv4l2.sh <ndk dir>
 set -eu
@@ -21,6 +22,14 @@ fail=0
 
 echo "== calls"
 LD_PRELOAD=$L timeout 20 "$WORK/fdv4l2-test" "$WORK" || fail=1
+
+# Kernels before 4.11 have no statx: devices opened past the C library are then known through newfstatat.
+if cc -O2 -Wall -o "$WORK/nostatx" "$HERE/fdv4l2-nostatx.c" -lseccomp 2>/dev/null; then
+    echo "== calls, without statx"
+    LD_PRELOAD=$L timeout 20 "$WORK/nostatx" "$WORK/fdv4l2-test" "$WORK" || fail=1
+else
+    echo "== calls, without statx: skipped (needs libseccomp)"
+fi
 
 # Real frames of one type (image/jpeg or video/nv12, from the file), written as Flatdroid writes them, for real V4L2 readers.
 feed() {

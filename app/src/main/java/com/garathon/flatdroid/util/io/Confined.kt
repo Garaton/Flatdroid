@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.util.io
 
+import android.annotation.SuppressLint
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
@@ -38,6 +39,7 @@ object Confined {
      * opened descriptor's own path is compared, so a link put in its place meanwhile is refused.
      * Never waits on a pipe. Null when refused or unreadable.
      */
+    @SuppressLint("NewApi") // O_CLOEXEC: present (hidden) from Android 7.0, public from 8.1.
     fun openRegular(file: File): ParcelFileDescriptor? {
         val fd = runCatching {
             Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC or OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW, 0)

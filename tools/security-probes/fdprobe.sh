@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Config-level hardening checks, run inside a Flatpak (e.g. Konsole's shell). Complements
 # fdprobe.c, which probes syscall escapes; this checks the binds and permissions a security
 # level sets, using only common runtime binaries. Read each line against the level you set.
