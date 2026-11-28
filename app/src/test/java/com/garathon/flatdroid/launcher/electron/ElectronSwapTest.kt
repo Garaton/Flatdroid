@@ -149,6 +149,21 @@ class ElectronSwapTest {
     }
 
     @Test
+    fun leftoversRemoveAppFoldersWithNothingButALinkStore() {
+        val installation = FlatpakInstallation(File(tmp.root, "flatpak"), "aarch64")
+        val appData = File(tmp.root, "files/appdata")
+        val onlyStore = File(appData, "alpine+gone/l2s").apply { mkdirs() }.parentFile!!
+        val empty = File(appData, "gone.Empty").apply { mkdirs() }
+        // Kept data of an app that isn't installed stays, and so does an installed program's store.
+        val kept = File(appData, "gone.Kept/config").apply { mkdirs() }.parentFile!!
+        val program = File(appData, "alpine+htop/l2s").apply { mkdirs() }.parentFile!!
+        val removed = Leftovers(installation, File(tmp.root, "files/electron"), emptyList(), JvmTarFs, appData) { setOf("alpine+htop") }.clean()
+        assertEquals(setOf(onlyStore, empty), removed.toSet())
+        assertTrue(kept.isDirectory)
+        assertTrue(program.isDirectory)
+    }
+
+    @Test
     fun aSwapForAnOlderDeploymentIsNotUsed() {
         val (swap, needed, app) = setUp(electronZip)
         swap.prepare(app, needed) { _, _, _ -> }

@@ -304,13 +304,13 @@ fun AppHomePage(s: AppPageState) = SettingsPageColumn(R.string.app_page_home) {
     }
     // The same as on the Storage page, for an app with its own home.
     if (mode == HomeMode.PRIVATE) {
-        ZipCard(s, R.string.storage_part_home, R.string.app_settings_app_home_hint, StorageAction.IMPORT_HOME, StorageAction.EXPORT_HOME, (s.env.storage?.privateHome ?: 0L) > 0L)
+        ZipCard(s, R.string.storage_home_files, R.string.app_settings_app_home_hint, StorageAction.COPY_INTO_HOME, StorageAction.DOWNLOAD_FROM_HOME, (s.env.storage?.privateHome ?: 0L) > 0L)
     }
 }
 
 /**
- * A card with [title] and [hint] that imports a zip ([import], confirmed as on the Storage page:
- * it replaces what is there) and exports one ([export], while [hasFiles]).
+ * A card with [title] and [hint] that imports ([import], confirmed first when it replaces what is
+ * there, [StorageConfirm.ASKS_FIRST]) and exports ([export], while [hasFiles]).
  */
 @Composable
 private fun ZipCard(s: AppPageState, title: Int, hint: Int, import: StorageAction, export: StorageAction, hasFiles: Boolean) {
@@ -325,7 +325,7 @@ private fun ZipCard(s: AppPageState, title: Int, hint: Int, import: StorageActio
     SettingsCard(title = stringResource(title)) {
         Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
-            OutlinedButton(onClick = { confirm = StorageConfirm.app(s.app.id, import) }, enabled = s.env.canChangeFiles) {
+            OutlinedButton(onClick = { if (import in StorageConfirm.ASKS_FIRST) confirm = StorageConfirm.app(s.app.id, import) else s.env.onStorage(import) }, enabled = s.env.canChangeFiles) {
                 Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(stringResource(R.string.storage_import), modifier = Modifier.padding(start = Spacing.small))
             }
@@ -667,11 +667,9 @@ fun AppStoragePage(s: AppPageState) = SettingsPageColumn(R.string.app_page_stora
                 IconAction(Icons.Filled.DeleteSweep, R.string.app_settings_clear_cache, { env.onStorage(StorageAction.CLEAR_CACHE) }, enabled = canChange && (storage?.cache ?: 0L) > 0L)
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { env.onStorage(StorageAction.COPY_INTO_HOME) }, enabled = canChange) { Text(stringResource(R.string.storage_copy_into_home)) }
-            OutlinedButton(onClick = { env.onStorage(StorageAction.DOWNLOAD_FROM_HOME) }, enabled = hasHome) { Text(stringResource(R.string.storage_download_from_home)) }
-        }
     }
+
+    ZipCard(s, R.string.storage_home_files, R.string.app_settings_app_home_hint, StorageAction.COPY_INTO_HOME, StorageAction.DOWNLOAD_FROM_HOME, hasHome)
 
     SettingsCard(title = stringResource(R.string.settings_section_danger), danger = true) {
         OutlinedButton(onClick = { confirm = StorageConfirm.app(s.app.id, StorageAction.RESET_HOME) }, enabled = canChange && hasHome) {

@@ -884,7 +884,7 @@ class FlatpakLauncher(private val context: Context) {
      * root has only Alpine's files of the shared one ([AlpineRoot]).
      */
     private fun prootPaths(appId: String): ProotPaths = env.paths().let { paths ->
-        if (alpineRoot == null) paths else paths.withL2sDir(File(File(AppData.root(context), appId), ALPINE_L2S_DIR).apply { mkdirs() }.path)
+        if (alpineRoot == null) paths else paths.withL2sDir(File(File(AppData.root(context), appId), AppFiles.ALPINE_L2S_DIR).apply { mkdirs() }.path)
     }
 
     /** [appId]'s launch with its [settings] and the [user]'s. */
@@ -1256,8 +1256,6 @@ class FlatpakLauncher(private val context: Context) {
     private companion object {
         /** Alpine's Flatpak package, whose version /.flatpak-info gives. */
         const val FLATPAK_PACKAGE = "flatpak"
-        /** An Alpine program's own link2symlink store, in its data folder ([prootPaths]). */
-        const val ALPINE_L2S_DIR = "l2s"
         /** An Alpine program's bwrap stand-in, beside the host-command stand-ins. */
         const val ALPINE_BWRAP = "alpine-bwrap"
         const val AUDIO_TIMEOUT_MS = 10_000L

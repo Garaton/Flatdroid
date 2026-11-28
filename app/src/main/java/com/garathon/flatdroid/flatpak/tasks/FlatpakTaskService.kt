@@ -388,6 +388,7 @@ class FlatpakTaskService : Service() {
         // Deployments removed since (by the last task, or from the terminal) get their extra data
         // again if they come back.
         extraData(env).prune()
+        removeUnfinishedDeploys(env)
         when (task) {
             is FlatpakTask.Install -> try {
                 run(env, FlatpakCommands.install(task.appIds))
@@ -696,6 +697,20 @@ class FlatpakTaskService : Service() {
             if (removed > 0) FlatpakTasks.log(resources.getQuantityString(R.plurals.task_log_removed_broken, removed, removed))
         }
         run(env, FlatpakCommands.cleanRepository, getString(R.string.task_cleaning_up))
+    }
+
+    /**
+     * Deploys an earlier task never finished ([FlatpakInstallation.unfinishedDeploys]): no Flatpak
+     * runs now (one task at a time, none during a session). A failure is logged, the task goes on.
+     */
+    private fun removeUnfinishedDeploys(env: AlpineEnvironment) {
+        val installation = FlatpakInstallation(env.flatpakDir, env.arch)
+        val left = installation.unfinishedDeploys().takeIf { it.isNotEmpty() } ?: return
+        try {
+            run(env, FlatpakCommands.removeUnfinishedDeploys(left.map(installation::alpinePath)), getString(R.string.task_cleaning_up))
+        } catch (e: IOException) {
+            FlatpakTasks.log(getString(R.string.task_log_cleanup_failed, e.message ?: e.toString()))
+        }
     }
 
     private fun run(env: AlpineEnvironment, command: List<String>, phase: String? = null) {

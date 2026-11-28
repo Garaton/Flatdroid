@@ -127,9 +127,10 @@
     <string name="app_settings_terminal">Terminal</string>
     <string name="app_settings_terminal_hint">A shell where the app runs, with the app\'s access but in its app home.</string>
     <string name="app_settings_open_terminal">Open terminal</string>
-    <string name="app_settings_app_home_hint">The app\'s own home as a zip: the files and folders it saved, with Documents, Downloads and the rest.</string>
+    <string name="app_settings_app_home_hint">Copies files you pick into the app home, or saves files from it to your phone.</string>
     <string name="app_settings_app_data_hint">The app\'s own settings and data, without its home. The zip has desktop Flatpak\'s layout, so it can move to another device or a computer.</string>
     <string name="storage_part_home">App home</string>
+    <string name="storage_home_files">Files in app home</string>
     <string name="storage_part_homes">App homes</string>
     <string name="storage_part_cache">Cache</string>
     <string name="storage_part_other">Flatdroid environment</string>

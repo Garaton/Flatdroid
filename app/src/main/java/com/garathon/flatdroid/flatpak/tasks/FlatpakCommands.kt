@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.flatpak.tasks
 
+import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.FlatpakRef
 import com.garathon.flatdroid.flatpak.InstalledApps
 
@@ -77,6 +78,23 @@ object FlatpakCommands {
     val updateCatalog = listOf(FLATPAK, "--user", "update", "--appstream", "flathub")
     /** Re-deploys [refs] (IDs or full refs) from Flathub, replacing their files. */
     fun reinstall(refs: List<String>) = listOf(FLATPAK, "--user", "install", "--reinstall", "-y", "flathub") + refs
+    /**
+     * Removes [paths] (unfinished deploys, [com.garathon.flatdroid.flatpak.FlatpakInstallation.unfinishedDeploys],
+     * as Alpine sees them) inside Alpine, so link2symlink counts their links down, then their
+     * branch, architecture and ID folders where those are left empty.
+     */
+    fun removeUnfinishedDeploys(paths: List<String>) = listOf(
+        "/bin/sh", "-c",
+        """
+        for d do
+            rm -rf -- "${'$'}d" || exit 1
+            rmdir -- "${'$'}{d%/*}" "${'$'}{d%/*/*}" "${'$'}{d%/*/*/*}" 2>/dev/null
+        done
+        exit 0
+        """.trimIndent(),
+        "sh",
+    ) + paths.map { require(it.startsWith("${FlatpakInstallation.ALPINE_PATH}/") && "/../" !in "$it/") { "Not in the installation: $it" }; it }
+
     /** Removes runtimes and extensions no installed app uses any more. */
     val uninstallUnused = listOf(FLATPAK, "--user", "uninstall", "-y", "--unused")
 

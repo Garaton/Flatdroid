@@ -299,7 +299,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     AppFiles.dirs(File(AppData.root(context), appId), appId).forEach { AndroidTarFs.deleteTree(it) }
                     AppData.settingsFile(context, appId).delete()
                 }
-                File(AppData.root(context), appId).delete()
+                // Nothing left of it: its folder goes too, with an Alpine program's link store.
+                File(AppData.root(context), appId).let { if (AppFiles.onlyLinkStoreLeft(it)) AndroidTarFs.deleteTree(it) }
             } catch (e: IOException) {
                 DebugLog.w { "Could not delete $appId's files: $e" }
             } finally {
@@ -347,12 +348,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (SessionController.isBusy || FlatpakTasks.ui.value.running != null || StorageTasks.busy) return
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
-            for (appId in if (onlyUninstalled) SavedSizes.appIds(context) - installedIds() else SavedSizes.appIds(context)) {
+            val installed = installedIds()
+            for (appId in if (onlyUninstalled) SavedSizes.appIds(context) - installed else SavedSizes.appIds(context)) {
                 SavedSizes.forget(context, appId)
                 try {
                     change(context, appId)
-                    // Nothing left of it: its folder goes too.
-                    File(AppData.root(context), appId).delete()
+                    // Nothing left of it: its folder goes too, with the link store of an Alpine program that isn't installed.
+                    val dir = File(AppData.root(context), appId)
+                    if (appId !in installed && AppFiles.onlyLinkStoreLeft(dir)) AndroidTarFs.deleteTree(dir) else dir.delete()
                 } catch (e: IOException) {
                     // What is left stays listed; the other apps are still cleared.
                     DebugLog.w { "Could not delete $appId's files: $e" }

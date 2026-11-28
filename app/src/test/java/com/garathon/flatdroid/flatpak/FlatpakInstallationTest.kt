@@ -56,6 +56,22 @@ class FlatpakInstallationTest {
     }
 
     @Test
+    fun foldersWithoutADeploymentAreNotInstalledAndUnfinishedDeploysAreFound() {
+        val inst = TestInstallation(tmp.root)
+        inst.app("a.App", metadata = appMetadata)
+        val locale = File(inst.runtime("a.App.Locale", "stable").parentFile.parentFile, ".${"b".repeat(64)}-en-Qx81Zp").apply { mkdirs() }
+        // A cancelled install: only Flatpak's temporary deploy folder.
+        val cancelled = File(tmp.root, "app/b.App/aarch64/stable/.${"c".repeat(64)}-FsMG5K").apply { mkdirs() }
+        // What an uninstall left: the folder alone.
+        File(tmp.root, "app/c.App/aarch64").mkdirs()
+        File(tmp.root, "app/d.App/aarch64/stable/.notadeploy").mkdirs()
+        val installation = FlatpakInstallation(tmp.root, "aarch64")
+        assertEquals(listOf("a.App"), installation.appIds())
+        assertEquals(listOf(locale, cancelled).map { it.canonicalFile }.sorted(), installation.unfinishedDeploys())
+        assertEquals("/root/.local/share/flatpak/app/b.App/aarch64/stable/${cancelled.name}", installation.alpinePath(installation.unfinishedDeploys()[0]))
+    }
+
+    @Test
     fun deploymentsLinkingOutsideTheInstallationAreIgnored() {
         val outside = tmp.newFolder("outside")
         File(outside, "files").mkdirs()

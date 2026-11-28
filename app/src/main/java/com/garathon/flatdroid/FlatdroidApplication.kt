@@ -97,6 +97,7 @@ class FlatdroidApplication : Application() {
                     AppData.cacheRoot(this), AppData.rootsDir(this), AppData.appTmpDir(this), File(env.cacheDir, ElectronSwap.BUILD_DIR),
                 ),
                 fs = AndroidTarFs,
+                appData = AppData.root(this),
                 otherApps = { AlpinePrograms.of(env.installer.rootfs).list().mapTo(HashSet()) { it.id } },
             ).clean()
             SavedSizes.removeStale(this)

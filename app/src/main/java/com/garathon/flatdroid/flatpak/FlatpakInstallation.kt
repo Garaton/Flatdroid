@@ -38,9 +38,27 @@ data class MountedExtension(
 class FlatpakInstallation(root: File, private val arch: String) {
     private val root = root.canonicalFile
 
-    /** Installed app IDs, sorted. */
+    /**
+     * Installed app IDs (deployed for this architecture), sorted. Flatpak can leave an app's folder
+     * without a deployment: after an uninstall, or a deploy that never finished.
+     */
     fun appIds(): List<String> =
-        File(root, "app").listFiles { f -> f.isDirectory }?.map { it.name }?.filter(::isValidId)?.sorted() ?: emptyList()
+        File(root, "app").listFiles { f -> f.isDirectory }?.map { it.name }?.filter { isValidId(it) && app(it) != null }?.sorted() ?: emptyList()
+
+    /**
+     * Deploys that never finished (a cancelled or killed install or update): Flatpak's temporary
+     * `.<commit>-XXXXXX` folders beside the deployments in `<kind>/<ID>/<arch>/<branch>/`, of
+     * every architecture. Flatpak never goes back to one; only for when no Flatpak runs.
+     */
+    fun unfinishedDeploys(): List<File> = listOf("app", "runtime").flatMap { kind ->
+        File(root, kind).listFiles().orEmpty().flatMap { id ->
+            id.listFiles().orEmpty().flatMap { arch ->
+                arch.listFiles().orEmpty().flatMap { branch ->
+                    branch.listFiles().orEmpty().filter { UNFINISHED_DEPLOY.matches(it.name) && it.isDirectory && it.canonicalPath == it.path }
+                }
+            }
+        }
+    }.sorted()
 
     /**
      * When the app was installed, in milliseconds since the epoch: its directory's time, which
@@ -224,5 +242,8 @@ class FlatpakInstallation(root: File, private val arch: String) {
     companion object {
         /** The installation inside Alpine (Flatpak's user installation of Alpine's root). */
         const val ALPINE_PATH = "/root/.local/share/flatpak"
+
+        /** Flatpak's temporary deploy folder: the deployment's name (its commit, with a locale's subpaths) and mkdtemp's six characters. */
+        private val UNFINISHED_DEPLOY = Regex("""\.[0-9a-f]{64}(-[^/]+)?-[A-Za-z0-9]{6}""")
     }
 }
