@@ -116,7 +116,7 @@ class InstalledApps(private val context: Context) {
         InstalledApp(
             id = id,
             name = desktop?.let { localizedName(it, Locale.getDefault()) } ?: id,
-            icon = icon(app, id),
+            icon = icon(app, id, desktop),
             lastOpened = settings.lastOpened,
             launches = settings.launches,
             usedMillis = settings.usedMillis,
@@ -180,7 +180,10 @@ class InstalledApps(private val context: Context) {
 
     /** [id]'s name and icon, as the list has them (without its use and metadata); null if it isn't installed. */
     fun brief(id: String): InstalledApp? = alpineProgram(id)?.let { InstalledApp(id, it.name, it.icon, lastOpened = null, alpinePackage = it.packageName) }
-        ?: installation.app(id)?.let { InstalledApp(id, desktopName(it, id) ?: id, icon(it, id), lastOpened = null) }
+        ?: installation.app(id)?.let { app ->
+            val desktop = desktop(app, id)
+            InstalledApp(id, desktop?.let { localizedName(it, Locale.getDefault()) } ?: id, icon(app, id, desktop), lastOpened = null)
+        }
 
     /** The app's metadata permissions; null if it isn't installed. */
     fun context(id: String): FlatpakContext? = alpineProgram(id)?.let { alpineMetadata(it).context } ?: installation.app(id)?.metadata?.context
@@ -200,11 +203,12 @@ class InstalledApps(private val context: Context) {
         null
     }
 
-    /** A PNG when the app exports one, else its scalable SVG. */
-    private fun icon(app: Deployment, id: String): File? {
+    /** A PNG when the app exports one, else its scalable SVG: under the desktop file's icon name, then the app ID. */
+    private fun icon(app: Deployment, id: String, desktop: Keyfile?): File? {
         val icons = File(app.export, "share/icons/hicolor")
-        return (ICON_SIZES.map { File(icons, "$it/apps/$id.png") } + File(icons, "scalable/apps/$id.svg"))
-            .firstOrNull { it.isFile }
+        return iconNames(desktop, id).firstNotNullOfOrNull { name ->
+            (ICON_SIZES.map { File(icons, "$it/apps/$name.png") } + File(icons, "scalable/apps/$name.svg")).firstOrNull { it.isFile }
+        }
     }
 
     companion object {
@@ -231,6 +235,18 @@ class InstalledApps(private val context: Context) {
 
         /** The words of [text] (IDs separated by spaces), each once, valid or not. */
         fun splitIds(text: String): List<String> = text.split(WHITESPACE).filter { it.isNotEmpty() }.distinct()
+
+        /**
+         * Icon names to look for in an app's exports: its desktop file's `Icon=` (an app may name its
+         * icon other than its ID, as long as the ID starts it, such as `<ID>.startcenter`), then the ID.
+         * A path or a name that isn't the app's own isn't looked up: Flatpak exports neither.
+         */
+        fun iconNames(desktop: Keyfile?, id: String): List<String> {
+            val named = desktop?.string("Desktop Entry", "Icon")?.trim()
+                ?.let { it.removeSuffix(".png").removeSuffix(".svg") }
+                ?.takeIf { it == id || (it.startsWith("$id.") && '/' !in it && isFlatpakId(it)) }
+            return listOfNotNull(named, id).distinct()
+        }
 
         fun runsInTerminal(desktop: Keyfile): Boolean = desktop.string("Desktop Entry", "Terminal")?.trim() == "true"
 

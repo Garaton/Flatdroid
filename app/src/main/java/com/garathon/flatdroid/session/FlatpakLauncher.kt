@@ -187,14 +187,25 @@ class FlatpakLauncher(private val context: Context) {
         private set
 
     /**
+     * The app ended because it found no X display in a Wayland session ([LaunchPlanner.needsX11]):
+     * Force X11 is now on for it, and the caller launches it again ([run] with `relaunch`).
+     */
+    var needsX11 = false
+        private set
+
+    /**
      * Launches [appId] and returns when it exits. Returns false without launching if the user
      * must first agree to an Electron swap or to Alpine packages (the offer is then in [SessionController]). [answers]:
-     * the user's answers about the microphone and camera when asked before the launch.
+     * the user's answers about the microphone and camera when asked before the launch. [relaunch]:
+     * the same session again after [needsX11], with the log kept and the launch counted once.
      */
-    fun run(appId: String, answers: Map<Sensor, Boolean> = emptyMap(), shell: Boolean = false): Boolean {
+    fun run(appId: String, answers: Map<Sensor, Boolean> = emptyMap(), shell: Boolean = false, relaunch: Boolean = false): Boolean {
         ending = null
+        needsX11 = false
         shellSession = shell
-        SessionController.starting(appId, context.getString(R.string.session_reading_metadata), clearLog = true)
+        SessionController.starting(
+            appId, context.getString(if (relaunch) R.string.session_relaunching_x11 else R.string.session_reading_metadata), clearLog = !relaunch,
+        )
         // Every Flatpak could otherwise open Flatdroid's memory through /proc (same user).
         if (!FlatdroidApplication.nonDumpable) throw LaunchException(context.getString(R.string.launch_dumpable))
         // Before the file check: a process left from an earlier session could change files after it.
@@ -480,6 +491,8 @@ class FlatpakLauncher(private val context: Context) {
                 val appSignal = AtomicInteger(0)
                 // The app's own: a helper's fdsec refusing later (sound, say) doesn't make the app's exit a failure.
                 val appRefused = AtomicBoolean(false)
+                val noXDisplay = AtomicBoolean(false)
+                val attemptStarted = SystemClock.elapsedRealtime()
                 app = ProotRunner.start(
                     ProotCommand.flatpak(prootPaths(appId), plan.binds, plan.environment, plan.command, plan.filter, tty),
                     File(plan.binds.root),
@@ -488,6 +501,7 @@ class FlatpakLauncher(private val context: Context) {
                     if (Electron.GPU_FAILURE in line) gpuFailed.set(true)
                     if (LaunchPlanner.KDE_HOST_PROCESS_WARNING in line) kdeHostProcess.set(true)
                     if (LaunchPlanner.PROOT_KILLED_BY_SIGNAL in line) killedBySignal.set(true)
+                    if (LaunchPlanner.saysNoXDisplay(line)) noXDisplay.set(true)
                     ProotExit.signalOf(line)?.let { appSignal.compareAndSet(0, it) }
                     // Tagged: the app writes these, and a line of its own claiming to be Flatdroid's would show as the app's.
                     SessionController.log("[app] $line")
@@ -499,7 +513,7 @@ class FlatpakLauncher(private val context: Context) {
                 if (runningSince == null) {
                     runningSince = System.currentTimeMillis()
                     // Counted once the app runs, so a launch that failed or was stopped while starting isn't.
-                    if (!shellSession) store.update { it.copy(launches = it.launches + 1) }
+                    if (!shellSession && !relaunch) store.update { it.copy(launches = it.launches + 1) }
                 }
                 SessionController.running(
                     if (externalViewer) SessionState.Running(appId, password, username = WaylandVnc.USERNAME.takeIf { plan.wayland })
@@ -518,6 +532,14 @@ class FlatpakLauncher(private val context: Context) {
                     if (signal != 0) "[flatdroid] the app was ended by ${ProotExit.signalName(signal)} ($signal)" else "[flatdroid] the app exited ($code)",
                 )
                 if (appRefused.get()) throw LaunchException(context.getString(R.string.launch_filter_refused))
+                if (LaunchPlanner.needsX11(plan, noXDisplay.get(), failed = code != 0 || signal != 0, SystemClock.elapsedRealtime() - attemptStarted)) {
+                    // It takes X11 though it asks for Wayland too: X11 from now on, in a new session
+                    // (the display's helpers differ), which the caller starts.
+                    store.update { it.copy(forceX11 = true) }
+                    SessionController.log("[flatdroid] the app found no X display; it runs with X11 from now on")
+                    needsX11 = true
+                    return true
+                }
                 if (plan.isElectron && !settings.newerElectronFlags && gpuFailed.get() && !triedNewerFlags) {
                     // Newer Electron: relaunch once with its extra flags, and keep them if they help.
                     triedNewerFlags = true

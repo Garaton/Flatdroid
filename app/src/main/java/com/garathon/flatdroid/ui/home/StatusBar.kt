@@ -1,9 +1,6 @@
 package com.garathon.flatdroid.ui.home
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +40,7 @@ import com.garathon.flatdroid.session.SessionState
 import com.garathon.flatdroid.session.SessionUi
 import com.garathon.flatdroid.ui.common.IconAction
 import com.garathon.flatdroid.ui.common.BusyLine
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /**
  * What the bottom bar says now: a Flatpak task under way or finished, or how the last session
@@ -106,11 +104,11 @@ fun StatusBar(
             }
         }
         if (manage && task.queue.isNotEmpty()) {
-            AlertDialog(
+            FlatdroidAlertDialog(
                 onDismissRequest = { manage = false },
                 title = { Text(stringResource(R.string.task_queue_title)) },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column {
                         task.queue.forEachIndexed { i, waiting ->
                             // An install, uninstall or Alpine add of several: its apps (packages) below it, each removable on its own.
                             val apps = when (waiting) {

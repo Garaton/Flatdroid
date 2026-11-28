@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.flatpak.tasks
 
+import com.garathon.flatdroid.flatpak.FlatpakRef
 import com.garathon.flatdroid.flatpak.InstalledApps
 
 /** Flatpak commands run in Alpine, all on the user installation (/root/.local/share/flatpak). */
@@ -59,6 +60,16 @@ object FlatpakCommands {
     fun uninstall(id: String) = uninstall(listOf(id))
     /** Several apps in one transaction. */
     fun uninstall(ids: List<String>) = listOf(FLATPAK, "--user", "uninstall", "-y") + ids.map(::checked)
+
+    /**
+     * Apps and [runtimes] (branches of this architecture) in one transaction, without the refs
+     * Flatpak would add as related: those of a runtime include extensions other runtimes still use
+     * (a runtime's `autodelete` codecs went with it), so [runtimes] lists every one to remove,
+     * the apps' own extensions too.
+     */
+    fun uninstall(ids: List<String>, runtimes: List<FlatpakRef>) =
+        listOf(FLATPAK, "--user", "uninstall", "-y", "--no-related") + ids.map(::checked) +
+            runtimes.map { "runtime/${checked(it.name)}/${it.arch}/${it.branch}" }
     /** Every installed branch of the runtime [id] (its ID is matched exactly: IDs have no glob characters). */
     fun uninstallRuntime(id: String) = uninstallMatching(listOf(checked(id)))
     val update = listOf(FLATPAK, "--user", "update", "-y")

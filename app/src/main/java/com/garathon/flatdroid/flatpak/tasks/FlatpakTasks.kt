@@ -53,6 +53,9 @@ sealed interface FlatpakTask {
     /** Changes only Alpine's packages: Flatpak's repository is never touched, so nothing of it needs repairing after. */
     val alpineOnly: Boolean get() = this is AlpineInstall || this is AlpineRemove
 
+    /** Installs new apps or packages (Flatpak's or Alpine's), which [TaskQueue] keeps last. */
+    val installs: Boolean get() = this is Install || this is AlpineInstall
+
     /** Downloads (from Flathub, or Alpine's packages), so the mobile data setting holds while it runs ([MeteredGate]). */
     val downloads: Boolean get() = this is Install || this == UpdateAll || this is Reinstall || this == ReinstallAll || this == RefreshCatalog || this is AlpineInstall
 }
@@ -123,7 +126,8 @@ data class AlpineRemoval(val appId: String, val packageName: String, val deleteD
  * and D). A duplicate is queued once, and opposites cancel out: an uninstall of an app whose
  * install waits drops that install (and isn't queued), and an install of an app whose uninstall
  * waits drops that uninstall (the app stays as it is). Alpine package adds and removals wait as
- * one each the same way, and adding a package drops its waiting removal.
+ * one each the same way, and adding a package drops its waiting removal. Waiting installs (Flatpak
+ * and Alpine) always run last ([installsLast]): what runs before them may free the space they need.
  */
 object TaskQueue {
     /**
@@ -133,7 +137,12 @@ object TaskQueue {
     fun joinsUpdate(queue: List<FlatpakTask>, task: FlatpakTask, running: FlatpakTask?): Boolean =
         task == FlatpakTask.RefreshCatalog && (running == FlatpakTask.UpdateAll || FlatpakTask.UpdateAll in queue)
 
-    fun add(queue: List<FlatpakTask>, task: FlatpakTask, running: FlatpakTask?): List<FlatpakTask> = when (task) {
+    fun add(queue: List<FlatpakTask>, task: FlatpakTask, running: FlatpakTask?): List<FlatpakTask> = installsLast(added(queue, task, running))
+
+    /** [queue] with its installs moved behind every other task, each kind in its order. */
+    fun installsLast(queue: List<FlatpakTask>): List<FlatpakTask> = queue.partition { !it.installs }.let { (others, installs) -> others + installs }
+
+    private fun added(queue: List<FlatpakTask>, task: FlatpakTask, running: FlatpakTask?): List<FlatpakTask> = when (task) {
         is FlatpakTask.Install -> addInstall(queue, task.appIds, running)
         is FlatpakTask.Uninstall -> addUninstall(queue, task.apps, running)
         is FlatpakTask.AlpineInstall -> addAlpineInstall(queue, task.packages, running)
@@ -355,8 +364,8 @@ object FlatpakTasks {
         return taken
     }
 
-    /** [task] back at the front of the queue (it couldn't start after all). */
-    internal fun putBack(task: FlatpakTask) = _ui.update { it.copy(queue = listOf(task) + it.queue) }
+    /** [task] back at the front of the queue (it couldn't start after all), an install still behind the rest. */
+    internal fun putBack(task: FlatpakTask) = _ui.update { it.copy(queue = TaskQueue.installsLast(listOf(task) + it.queue)) }
 
     fun dismiss() {
         _ui.update { it.copy(finished = null, error = null) }

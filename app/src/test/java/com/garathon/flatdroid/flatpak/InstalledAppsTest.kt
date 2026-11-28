@@ -39,6 +39,10 @@ class InstalledAppsTest {
             listOf(FlatpakCommands.FLATPAK, "--user", "install", "-y", "flathub", "org.kde.kcalc", "org.xfce.mousepad"),
             FlatpakCommands.install(listOf("org.kde.kcalc", "org.xfce.mousepad")),
         )
+        assertEquals(
+            listOf(FlatpakCommands.FLATPAK, "--user", "uninstall", "-y", "--no-related", "org.kde.kcalc", "runtime/org.kde.Platform/aarch64/6.9"),
+            FlatpakCommands.uninstall(listOf("org.kde.kcalc"), listOf(FlatpakRef("org.kde.Platform", "aarch64", "6.9"))),
+        )
         try {
             FlatpakCommands.uninstall("--all")
             throw AssertionError("expected a refusal")
@@ -61,6 +65,19 @@ class InstalledAppsTest {
         assertEquals("Texteditor", InstalledApps.localizedName(desktop, Locale.GERMANY))
         assertEquals("Editor de texto", InstalledApps.localizedName(desktop, Locale.forLanguageTag("pt-BR")))
         assertEquals("Text Editor", InstalledApps.localizedName(desktop, Locale.JAPAN))
+    }
+
+    @Test
+    fun iconsAreLookedUpByTheDesktopFilesNameFirst() {
+        val id = "org.libreoffice.LibreOffice"
+        assertEquals(listOf("$id.startcenter", id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$id.startcenter\n"), id))
+        assertEquals(listOf(id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$id\n"), id))
+        assertEquals(listOf(id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$id.png\n"), id))
+        assertEquals(listOf(id), InstalledApps.iconNames(null, id))
+        // Not the app's own: a path, another app's name, a name the ID only starts without a dot.
+        for (other in listOf("/usr/share/x.png", "document-new", "org.kde.kcalc", "${id}Extra", "$id./../x")) {
+            assertEquals(other, listOf(id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$other\n"), id))
+        }
     }
 
     @Test

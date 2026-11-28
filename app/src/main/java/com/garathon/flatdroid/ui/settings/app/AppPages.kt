@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,7 +63,6 @@ import com.garathon.flatdroid.ui.storage.ConfirmDialog
 import com.garathon.flatdroid.ui.common.DropdownRow
 import com.garathon.flatdroid.ui.common.IconAction
 import com.garathon.flatdroid.ui.common.SettingsCard
-import com.garathon.flatdroid.ui.common.SettingTitle
 import com.garathon.flatdroid.ui.storage.StorageAction
 import com.garathon.flatdroid.ui.common.SwitchRow
 import com.garathon.flatdroid.ui.common.renderingNames
@@ -153,15 +153,12 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
     }
     // The same as on the Storage page, where moving an app's data to another device starts.
     ZipCard(s, R.string.storage_part_app_data, R.string.app_settings_app_data_hint, StorageAction.IMPORT_SETTINGS, StorageAction.EXPORT_SETTINGS, (s.env.storage?.settings ?: 0L) > 0L)
-    // Starts a session: only while nothing else runs. As the global Overview's Tools card, above the danger zone.
-    if (s.env.developerOptions) {
-        SettingsCard(title = stringResource(R.string.settings_section_tools)) {
-            SettingTitle(stringResource(R.string.app_settings_terminal), developer = true)
-            Text(stringResource(R.string.app_settings_terminal_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = s.env.onOpenTerminal, enabled = s.env.canOpenTerminal) {
-                Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.app_settings_open_terminal), modifier = Modifier.padding(start = Spacing.small))
-            }
+    // Starts a session: only while nothing else runs. Above the danger zone, as the global Overview's Tools card.
+    SettingsCard(title = stringResource(R.string.app_settings_terminal), developer = true) {
+        Text(stringResource(R.string.app_settings_terminal_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = s.env.onOpenTerminal, enabled = s.env.canOpenTerminal) {
+            Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(stringResource(R.string.app_settings_open_terminal), modifier = Modifier.padding(start = Spacing.small))
         }
     }
     SettingsCard(title = stringResource(R.string.settings_section_danger), danger = true) {

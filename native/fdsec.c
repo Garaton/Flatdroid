@@ -49,6 +49,13 @@
  * and gives up when that fails. When memfd_create answers ENOSYS here, fcntl's F_ADD_SEALS and
  * F_GET_SEALS succeed without doing anything (no seals: nothing was sealed before either).
  *
+ * An executable stack: glibc's loader makes the stack executable for a program or library whose
+ * GNU_STACK header asks for it (mostly by mistake: assembly built without a stack note), which
+ * Android refuses every app, so the program can't start ("cannot enable executable stack").
+ * That one call (mprotect with read, write, exec and grows-down, which only the loader asks for)
+ * succeeds without doing anything: the stack stays as it was, not executable. Code that really
+ * runs on the stack then crashes there (verify).
+ *
  * The check: a rule only this filter has answers getpriority(CHECK_WHICH, 0) with CHECK_ERRNO
  * (the kernel itself would say EINVAL); where the kernel reports Seccomp_filters (5.9 and
  * later), the count must also have gone up by one. If either fails, nothing is executed and a
@@ -244,13 +251,15 @@ static const int GUARDED[] = {
  * future rule would overflow the stack array. */
 #define MAX_FILTER 136
 /* base (arch check, nr load) + x32 guard + newer-than-proot guard + the faccessat2 trap + the seal
- * block + ALWAYS + EXTRA + the no_connect block + the socket block (test, argument load, two EACCES
+ * block + the executable stack block + ALWAYS + EXTRA + the no_connect block + the socket block (test, argument load, two EACCES
  * rules for --no-inet, the families, EAFNOSUPPORT) + the tracer's guard (per call a test, the argument
  * load, the tracer, the answer; kill also -1 and the group) + the check rule. */
-_Static_assert(5 + 2 + 2 + 2 + 6 + 2 * (sizeof ALWAYS / sizeof *ALWAYS) + 2 * (sizeof EXTRA / sizeof *EXTRA) + 2
+_Static_assert(5 + 2 + 2 + 2 + 6 + 5 + 2 * (sizeof ALWAYS / sizeof *ALWAYS) + 2 * (sizeof EXTRA / sizeof *EXTRA) + 2
                    + (2 + 4 + 2 * (sizeof FAMILIES / sizeof *FAMILIES) + 1) + (4 * (sizeof GUARDED / sizeof *GUARDED) + 4) + 5
                    <= MAX_FILTER,
                "fdsec filter would overflow MAX_FILTER");
+/* What glibc's loader asks to make the stack executable: PROT_READ | PROT_WRITE | PROT_EXEC | PROT_GROWSDOWN. */
+#define EXEC_STACK 0x01000007u
 #define LOAD(field) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, field))
 /* The low 32 bits of argument i (seccomp_data is little-endian on both architectures). */
 #define LOAD_ARG(i) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args) + 8 * (i))
@@ -286,6 +295,13 @@ static unsigned build(struct sock_filter *f, int extra, int no_inet, int no_conn
 		f[n++] = (struct sock_filter)RETURN(SECCOMP_RET_ERRNO | 0);
 		f[n++] = (struct sock_filter)RETURN(SECCOMP_RET_ALLOW);
 	}
+	/* The loader's executable stack succeeds without effect; every other mprotect is allowed (no
+	 * later rule names it). The argument load clobbers the accumulator, so both paths return. */
+	f[n++] = (struct sock_filter)IF_EQUAL(__NR_mprotect, 4);
+	f[n++] = (struct sock_filter)LOAD_ARG(2);
+	f[n++] = (struct sock_filter)IF_EQUAL(EXEC_STACK, 1);
+	f[n++] = (struct sock_filter)RETURN(SECCOMP_RET_ERRNO | 0);
+	f[n++] = (struct sock_filter)RETURN(SECCOMP_RET_ALLOW);
 	for (unsigned i = 0; i < sizeof ALWAYS / sizeof *ALWAYS; i++) {
 		f[n++] = (struct sock_filter)IF_EQUAL(ALWAYS[i].nr, 1);
 		f[n++] = (struct sock_filter)RETURN(SECCOMP_RET_ERRNO | ALWAYS[i].err);

@@ -75,19 +75,77 @@ class FlatpakInstallation(root: File, private val arch: String) {
      * not its runtime, and not an extension mounted under it or under the app, by the rules a launch uses.
      */
     fun unusedRuntimes(runtimeIds: Set<String>): Set<String> {
-        val used = appIds().flatMap { deploymentsFor(it) }.filter { it.kind == "runtime" }.map { it.ref.name }.toSet()
+        val used = usedRuntimeRefs(appIds()).mapTo(HashSet()) { it.name }
         return runtimeIds - used
     }
 
     /**
-     * Installed runtime and extension branches (ID and branch) that no installed app's launch uses,
-     * by the rules a launch uses. Flatpak's `uninstall --unused` works per branch too, so when this
-     * is empty there is nothing for it to remove; anything uncertain counts as unused here (an app's
-     * other branches, say), so a mistake only means running it when it wasn't needed.
+     * Installed runtime and extension branches (ID and branch) that Flatpak's `uninstall --unused`
+     * would remove: none of the installed apps uses them ([usedRuntimeRefs]) and they aren't pinned.
+     * When this is empty there is nothing for it to remove; a mistake only means running it when it
+     * wasn't needed.
      */
     fun unusedRuntimeRefs(): List<FlatpakRef> {
-        val used = appIds().flatMap { deploymentsFor(it) }.filter { it.kind == "runtime" }.map { it.ref }.toSet()
+        val used = usedRuntimeRefs(appIds()) + pinnedRuntimeRefs()
         return runtimeRefs().filter { it !in used }
+    }
+
+    /**
+     * The runtime and extension branches that uninstalling [freeing] (with the other apps in the same
+     * uninstall, which keep theirs) leaves without a user: used by [freeing], not by any other
+     * installed app, and not pinned. These go in the same `flatpak uninstall`, so they are removed
+     * with the apps and the repository is pruned once; branches nothing used before stay for the
+     * next update's `--unused`.
+     */
+    fun freedRuntimeRefs(freeing: Collection<String>): List<FlatpakRef> {
+        val freed = usedRuntimeRefs(freeing) - usedRuntimeRefs(appIds() - freeing.toSet()) - pinnedRuntimeRefs()
+        return runtimeRefs().filter { it in freed }
+    }
+
+    /**
+     * Installed branches of [appId]'s own extensions (named after it: its translations, its debug
+     * files), which nothing else uses: they go with the app even when it keeps its runtimes.
+     */
+    fun ownExtensionRefs(appId: String): List<FlatpakRef> {
+        val app = app(appId) ?: return emptyList()
+        return app.metadata.extensionPoints.filter { it.name.startsWith("$appId.") }
+            .flatMap { installedBranches(it, app.ref.branch) }.distinct()
+    }
+
+    /**
+     * The installed runtime and extension branches [appIds] use, as Flatpak counts them: each app's
+     * runtime and every installed branch an extension point of the runtime or the app lists (a
+     * launch mounts only the first, [extensions]; Flatpak keeps them all, such as GL's `-extra`).
+     */
+    fun usedRuntimeRefs(appIds: Collection<String>): Set<FlatpakRef> = appIds.flatMapTo(HashSet()) { id ->
+        val app = app(id) ?: return@flatMapTo emptyList()
+        val runtimeRef = app.metadata.runtime
+        val runtime = runtimeRef?.let(::runtime)
+        val points = runtime?.let { r -> r.metadata.extensionPoints.map { it to runtimeRef.branch } }.orEmpty() +
+            app.metadata.extensionPoints.map { it to app.ref.branch }
+        listOfNotNull(runtime?.ref) + points.flatMap { (point, parentBranch) -> installedBranches(point, parentBranch) }
+    }
+
+    /** Every installed branch of [point]'s extensions that it lists (its parent's branch when it lists none). */
+    private fun installedBranches(point: ExtensionPoint, parentBranch: String): List<FlatpakRef> {
+        val versions = point.versions.ifEmpty { listOf(parentBranch) }
+        val names = File(root, "runtime").list().orEmpty().filter { name ->
+            if (point.subdirectories) name.startsWith(point.name + ".") else name == point.name
+        }
+        return names.flatMap { name -> versions.map { FlatpakRef(name, arch, it) } }.filter { runtime(it) != null }
+    }
+
+    /**
+     * Runtimes Flatpak keeps although nothing uses them: those installed on their own are pinned
+     * (`xa.pinned` in the repository's configuration, `flatpak pin`).
+     */
+    fun pinnedRuntimeRefs(): Set<FlatpakRef> {
+        val config = try {
+            File(root, "repo/config").readTextUpTo()?.let(Keyfile::parse)
+        } catch (_: Exception) {
+            null
+        } ?: return emptySet()
+        return config.list("core", "xa.pinned").filter { it.startsWith("runtime/") }.mapNotNullTo(HashSet(), FlatpakRef::parse)
     }
 
     /** Every installed runtime and extension branch for this architecture, sorted. */

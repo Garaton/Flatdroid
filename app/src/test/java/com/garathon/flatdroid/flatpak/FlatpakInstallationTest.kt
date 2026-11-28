@@ -97,4 +97,73 @@ class FlatpakInstallationTest {
         inst.runtime("org.gnome.Platform", "47")
         assertEquals(listOf(FlatpakRef("org.gnome.Platform", "aarch64", "47")), installation.unusedRuntimeRefs())
     }
+
+    @Test
+    fun everyListedBranchOfAnExtensionCountsAsUsed() {
+        val inst = TestInstallation(tmp.root)
+        inst.app("org.xfce.mousepad", metadata = "[Application]\nname=org.xfce.mousepad\nruntime=org.freedesktop.Platform/aarch64/25.08\n")
+        inst.runtime(
+            "org.freedesktop.Platform", "25.08",
+            "[Runtime]\nname=org.freedesktop.Platform\n\n[Extension org.freedesktop.Platform.GL]\ndirectory=lib/GL\nversions=25.08;25.08-extra\nsubdirectories=true\n",
+        )
+        inst.runtime("org.freedesktop.Platform.GL.default", "25.08")
+        inst.runtime("org.freedesktop.Platform.GL.default", "25.08-extra")
+        val installation = FlatpakInstallation(tmp.root, "aarch64")
+        // A launch mounts the first; Flatpak keeps both, and so does the count.
+        assertEquals(1, installation.extensions(installation.runtime(FlatpakRef("org.freedesktop.Platform", "aarch64", "25.08"))!!.metadata.extensionPoints, "25.08").size)
+        assertEquals(emptyList<FlatpakRef>(), installation.unusedRuntimeRefs())
+    }
+
+    @Test
+    fun pinnedRuntimesAreNeverUnused() {
+        val inst = TestInstallation(tmp.root)
+        inst.runtime("org.freedesktop.LinuxAudio.Plugins.swh", "25.08")
+        inst.runtime("org.gnome.Platform", "48")
+        File(tmp.root, "repo").mkdirs()
+        File(tmp.root, "repo/config").writeText("[core]\nrepo_version=1\nxa.pinned=runtime/org.freedesktop.LinuxAudio.Plugins.swh/aarch64/25.08;\n")
+        val installation = FlatpakInstallation(tmp.root, "aarch64")
+        assertEquals(setOf(FlatpakRef("org.freedesktop.LinuxAudio.Plugins.swh", "aarch64", "25.08")), installation.pinnedRuntimeRefs())
+        assertEquals(listOf(FlatpakRef("org.gnome.Platform", "aarch64", "48")), installation.unusedRuntimeRefs())
+    }
+
+    @Test
+    fun anUninstallFreesOnlyTheRuntimesItsAppsAloneUsed() {
+        val inst = TestInstallation(tmp.root)
+        fun app(id: String, runtime: String) = inst.app(id, metadata = "[Application]\nname=$id\nruntime=$runtime\n\n[Extension $id.Locale]\ndirectory=share/runtime/locale\nautodelete=true\n")
+        app("org.gnome.Tetravex", "org.gnome.Platform/aarch64/48")
+        app("org.gnome.Characters", "org.gnome.Platform/aarch64/48")
+        app("com.github.tchx84.Flatseal", "org.gnome.Platform/aarch64/47")
+        app("org.kde.kcalc", "org.kde.Platform/aarch64/6.9")
+        for ((name, branch) in listOf("org.gnome.Platform" to "48", "org.gnome.Platform" to "47", "org.kde.Platform" to "6.9", "org.gnome.Platform" to "46")) inst.runtime(name, branch)
+        inst.runtime("com.github.tchx84.Flatseal.Locale", "stable")
+        val installation = FlatpakInstallation(tmp.root, "aarch64")
+        val gnome47 = FlatpakRef("org.gnome.Platform", "aarch64", "47")
+        val kde = FlatpakRef("org.kde.Platform", "aarch64", "6.9")
+        // Its runtime and its own extension; GNOME 46, which nothing used, stays for the next update.
+        assertEquals(listOf(FlatpakRef("com.github.tchx84.Flatseal.Locale", "aarch64", "stable"), gnome47), installation.freedRuntimeRefs(listOf("com.github.tchx84.Flatseal")))
+        // One of two users: the runtime stays.
+        assertEquals(emptyList<FlatpakRef>(), installation.freedRuntimeRefs(listOf("org.gnome.Tetravex")))
+        // Both users go together.
+        assertEquals(listOf(FlatpakRef("org.gnome.Platform", "aarch64", "48")), installation.freedRuntimeRefs(listOf("org.gnome.Tetravex", "org.gnome.Characters")))
+        assertEquals(listOf(kde), installation.freedRuntimeRefs(listOf("org.kde.kcalc")))
+        // Both uninstalled, Characters keeping its runtimes: only Tetravex frees, and GNOME 48 stays for Characters' choice.
+        assertEquals(emptyList<FlatpakRef>(), installation.freedRuntimeRefs(listOf("org.gnome.Tetravex")))
+        assertEquals(listOf(FlatpakRef("com.github.tchx84.Flatseal.Locale", "aarch64", "stable"), gnome47), installation.freedRuntimeRefs(listOf("com.github.tchx84.Flatseal", "org.gnome.Tetravex")))
+        // An app's own extensions go with it, also when it keeps its runtimes; nothing of its runtime does.
+        assertEquals(listOf(FlatpakRef("com.github.tchx84.Flatseal.Locale", "aarch64", "stable")), installation.ownExtensionRefs("com.github.tchx84.Flatseal"))
+        assertEquals(emptyList<FlatpakRef>(), installation.ownExtensionRefs("org.gnome.Tetravex"))
+    }
+
+    @Test
+    fun aRuntimesSharedExtensionIsNotFreedWithIt() {
+        val inst = TestInstallation(tmp.root)
+        inst.app("com.github.tchx84.Flatseal", metadata = "[Application]\nname=com.github.tchx84.Flatseal\nruntime=org.gnome.Platform/aarch64/47\n")
+        inst.app("org.xfce.mousepad", metadata = "[Application]\nname=org.xfce.mousepad\nruntime=org.freedesktop.Platform/aarch64/24.08\n")
+        val codecs = "\n[Extension org.freedesktop.Platform.codecs-extra]\ndirectory=lib/codecs-extra\nversion=24.08-extra\nautodelete=true\n"
+        inst.runtime("org.gnome.Platform", "47", "[Runtime]\nname=org.gnome.Platform\n$codecs")
+        inst.runtime("org.freedesktop.Platform", "24.08", "[Runtime]\nname=org.freedesktop.Platform\n$codecs")
+        inst.runtime("org.freedesktop.Platform.codecs-extra", "24.08-extra")
+        // Flatpak would take the codecs along with GNOME 47 as related; Mousepad's runtime still uses them.
+        assertEquals(listOf(FlatpakRef("org.gnome.Platform", "aarch64", "47")), FlatpakInstallation(tmp.root, "aarch64").freedRuntimeRefs(listOf("com.github.tchx84.Flatseal")))
+    }
 }

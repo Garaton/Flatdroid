@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +36,7 @@ import com.garathon.flatdroid.util.debug.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /** What Flathub said about the app of a link. */
 private sealed interface LinkApp {
@@ -97,7 +97,7 @@ fun InstallLinkDialog(
     val found = (result as? LinkApp.Found)?.app
     // While a task or app runs, Install queues it (FlatpakTaskService.run).
     val canInstall = found != null && found.builtFor(arch) && installed == false
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {

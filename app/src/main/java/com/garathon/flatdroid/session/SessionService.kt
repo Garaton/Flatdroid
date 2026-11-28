@@ -202,7 +202,13 @@ class SessionService : Service() {
                             launcher.prepareElectron(appId)
                         }
                         if (!launcher.run(appId, answers, shell = appShell)) return@runInterruptible
-                        launcher.ending
+                        if (!launcher.needsX11) launcher.ending
+                        else {
+                            // Once: an X11 session never asks for it again.
+                            val again = FlatpakLauncher(applicationContext)
+                            if (!again.run(appId, answers, shell = appShell, relaunch = true)) return@runInterruptible
+                            again.ending
+                        }
                     }
                     // A crash, a kill or an error exit is an error, not a plain close.
                     message = when (ending) {

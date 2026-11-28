@@ -625,6 +625,30 @@ class LaunchPlanner(
 
         /** proot's line when the app's first process was killed by a signal (its exit code is then 0). */
         const val PROOT_KILLED_BY_SIGNAL = "terminated with signal"
+
+        /**
+         * What toolkits print when they find no X display: Qt's xcb, GTK and Xlib, Chromium and
+         * Electron, Java's AWT. An app that asks for Wayland and X11 but takes X11 anyway (a
+         * program that picks xcb itself) prints one in a Wayland session and exits.
+         */
+        private val NO_X_DISPLAY = listOf(
+            "could not connect to any x display", "could not connect to display", "cannot open display",
+            "can't open display", "unable to open display", "missing x server or \$display", "can't connect to x11 window server",
+        )
+
+        fun saysNoXDisplay(line: String): Boolean = line.lowercase().let { lower -> NO_X_DISPLAY.any { it in lower } }
+
+        /** Within this long of its start, an app that ended after [saysNoXDisplay] is taken to have needed X11, whatever its exit code. */
+        const val NO_X_DISPLAY_START_MS = 30_000L
+
+        /**
+         * Whether an app that ended should be launched again with X11 ([LaunchOptions.forceX11]): the
+         * session was Wayland with no X11 in it, the app asks for X11 too, it said it found no X
+         * display, and it failed or ended soon after its start.
+         */
+        fun needsX11(plan: LaunchPlan, saidNoXDisplay: Boolean, failed: Boolean, ranMillis: Long): Boolean =
+            plan.wayland && !plan.xwayland && !plan.terminal && plan.app.metadata.context.waylandAndX11 &&
+                saidNoXDisplay && (failed || ranMillis < NO_X_DISPLAY_START_MS)
     }
 }
 

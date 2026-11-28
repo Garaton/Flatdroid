@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.ui.theme.FlatdroidTheme
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /**
  * Alpine safe launch found changes ([AlpineChanges]): which files, and the two ways on. Reinstall
@@ -27,7 +27,7 @@ import com.garathon.flatdroid.ui.theme.FlatdroidTheme
  */
 @Composable
 fun AlpineChangedDialog(changes: AlpineChanges.Pending, onReinstall: () -> Unit, onKeep: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.alpine_changed_title)) },
         text = {

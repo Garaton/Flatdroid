@@ -90,6 +90,28 @@ int main(int argc, char **argv)
 		}
 		if (fd >= 0) close(fd);
 	}
+	/* The loader's executable stack: succeeds under the filter, and the stack stays not executable. */
+	{
+		char probe;
+		unsigned long page = (unsigned long)&probe & ~4095ul;
+		long result = syscall(SYS_mprotect, page, 4096, 0x01000007 /* PROT_READ | PROT_WRITE | PROT_EXEC | PROT_GROWSDOWN */);
+		if (base) expect("mprotect exec stack", result, 0, 0);
+		char line[512];
+		int executable = 0;
+		FILE *maps = fopen("/proc/self/maps", "r");
+		while (maps && fgets(line, sizeof line, maps)) {
+			unsigned long start, end;
+			char perms[5];
+			if (sscanf(line, "%lx-%lx %4s", &start, &end, perms) == 3 && start <= page && page < end) executable = perms[2] == 'x';
+		}
+		if (maps) fclose(maps);
+		if (base && (result != 0 || executable)) {
+			printf("FAIL exec stack: result %ld, executable %d\n", result, executable);
+			failures++;
+		}
+		/* Any other protection is the kernel's: a read-only page that isn't mapped fails. */
+		expect("mprotect other", syscall(SYS_mprotect, 0, 4096, 1 /* PROT_READ */), 0, 0);
+	}
 	expect("check rule", syscall(SYS_getpriority, 0x66647365, 0), base, ENOTRECOVERABLE);
 	expect("getpriority", syscall(SYS_getpriority, 0 /* PRIO_PROCESS */, 0), 0, 0);
 

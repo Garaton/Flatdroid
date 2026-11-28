@@ -233,6 +233,33 @@ class LaunchPlannerTest {
     }
 
     @Test
+    fun anAppThatFindsNoXDisplayInWaylandIsRelaunchedWithX11() {
+        runtimeWithGl()
+        val wayland = tmp.newFolder("wayland")
+        fun plan(id: String, sockets: String): LaunchPlan {
+            val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
+            File(files, "bin").mkdirs()
+            File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions()))
+        }
+        for (line in listOf(
+            "qt.qpa.screen: QXcbConnection: Could not connect to display ", "Could not connect to any X display.",
+            "(app:12): Gtk-WARNING **: cannot open display: ", "Error: Can't open display: (null)",
+            "Missing X server or \$DISPLAY", "java.awt.AWTError: Can't connect to X11 window server using ':0' as the value of the DISPLAY variable.",
+        )) assertTrue(line, LaunchPlanner.saysNoXDisplay(line))
+        assertFalse(LaunchPlanner.saysNoXDisplay("Failed to create wl_display (No such file or directory)"))
+        val both = plan("org.example.Both", "x11;wayland;")
+        assertTrue(LaunchPlanner.needsX11(both, saidNoXDisplay = true, failed = true, ranMillis = 5_000))
+        // Ended by itself soon after, or failed later: either counts. Neither, or no such line: no.
+        assertTrue(LaunchPlanner.needsX11(both, saidNoXDisplay = true, failed = false, ranMillis = 5_000))
+        assertTrue(LaunchPlanner.needsX11(both, saidNoXDisplay = true, failed = true, ranMillis = 600_000))
+        assertFalse(LaunchPlanner.needsX11(both, saidNoXDisplay = true, failed = false, ranMillis = 600_000))
+        assertFalse(LaunchPlanner.needsX11(both, saidNoXDisplay = false, failed = true, ranMillis = 5_000))
+        // Only Wayland asked for: X11 can't be forced.
+        assertFalse(LaunchPlanner.needsX11(plan("org.example.WaylandOnly", "wayland;"), saidNoXDisplay = true, failed = true, ranMillis = 5_000))
+    }
+
+    @Test
     fun onlyAnX11SessionDrawnThroughGlGetsGlx() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")

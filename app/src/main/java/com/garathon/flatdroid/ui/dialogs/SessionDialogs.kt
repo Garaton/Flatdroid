@@ -11,7 +11,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,11 +41,12 @@ import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.ui.common.LogText
 import com.garathon.flatdroid.ui.common.rememberFlathubLinksAllowed
 import kotlinx.coroutines.launch
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /** A download is about to start on a metered connection (mobile data, mostly): the user decides, or it waits for Wi-Fi ([onWait]). */
 @Composable
 fun MobileDataDialog(onDownload: () -> Unit, onWait: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.mobile_data_title)) },
         text = { Text(stringResource(R.string.mobile_data_text)) },
@@ -67,7 +67,7 @@ fun MobileDataDialog(onDownload: () -> Unit, onWait: () -> Unit, onDismiss: () -
  */
 @Composable
 fun MeteredPauseDialog(onContinue: () -> Unit, onWait: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.metered_pause_title)) },
         text = { Text(stringResource(R.string.metered_pause_text)) },
@@ -113,7 +113,7 @@ fun InstallDialog(
         }
         if (problem == null && words.isNotEmpty()) onInstall(words)
     }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.install_title)) },
         text = {
@@ -165,7 +165,7 @@ fun AlpineInstallDialog(onInstall: (List<String>) -> Unit, onDismiss: () -> Unit
     val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
     val notNames = words.filterNot(AlpinePackages::isPackageName)
     val submit = { AlpinePackages.parseNames(text)?.let(onInstall) }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.alpine_install_title)) },
         text = {
@@ -198,7 +198,7 @@ private const val PROBLEM_INSTALLED = "installed"
 /** Asks before downloading Electron for this device, or explains why a swap can't work. */
 @Composable
 fun ElectronDialog(offer: SessionState.ElectronOffer, appName: String, deviceArch: String, onAccept: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.electron_title)) },
         text = {
@@ -225,7 +225,7 @@ fun PackagesDialog(offer: SessionState.PackagesOffer, appName: String, downloadM
         PackageGroup.X11 -> R.string.packages_x11_title to R.string.packages_x11_text
         PackageGroup.TERMINAL -> R.string.packages_terminal_title to R.string.packages_terminal_text
     }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(title)) },
         text = {
@@ -239,7 +239,7 @@ fun PackagesDialog(offer: SessionState.PackagesOffer, appName: String, downloadM
 /** The file check found changed files: the launch was refused; Reinstall restores the packages. */
 @Composable
 fun FilesChangedDialog(state: SessionState.FilesChanged, appName: String, onReinstall: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.files_changed_title, appName)) },
         text = { SelectionContainer { Text(state.detail, style = MaterialTheme.typography.bodyMedium) } },
@@ -260,7 +260,7 @@ fun UseLaunchDialog(sensor: Sensor, appName: String, onAnswer: (allow: Boolean) 
         Sensor.CAMERA -> R.string.camera_launch_title to R.string.camera_launch_text
         Sensor.SCREEN -> throw IllegalArgumentException("the screen is asked about at each share")
     }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(title, appName)) },
         text = { Text(stringResource(text)) },
@@ -276,7 +276,7 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     // Opens at the end, where the latest output is.
     LaunchedEffect(Unit) { scroll.scrollTo(scroll.maxValue) }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -291,5 +291,7 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
+        // The log scrolls itself, with the buttons to its top and end.
+        scrollText = false,
     )
 }

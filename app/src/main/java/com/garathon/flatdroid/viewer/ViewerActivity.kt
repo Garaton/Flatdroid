@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -47,7 +48,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -103,11 +104,13 @@ import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /**
  * The running session's screen, full screen under a slim bar (back to the app list, the soft
@@ -318,7 +321,7 @@ class ViewerActivity : ComponentActivity() {
 
     @Composable
     private fun StopDialog(onDismiss: () -> Unit) {
-        AlertDialog(
+        FlatdroidAlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.viewer_stop_title, appLabel)) },
             text = { Text(stringResource(R.string.viewer_stop_text)) },
@@ -404,6 +407,9 @@ class ViewerActivity : ComponentActivity() {
     private fun ExtraKey(label: String, keysym: Int, latched: Boolean, modifier: Modifier) {
         val latchable = Keysyms.isModifier(keysym)
         var pressed by remember { mutableStateOf(false) }
+        // A quick tap lifts within a frame or two: the highlight stays a little longer, so every tap shows.
+        val unpressScope = rememberCoroutineScope()
+        var unpress by remember { mutableStateOf<Job?>(null) }
         val colors = MaterialTheme.colorScheme
         // Latched (Shift, Ctrl, Alt waiting for the next key) or held under the finger.
         val background = when {
@@ -420,7 +426,9 @@ class ViewerActivity : ComponentActivity() {
                 .pointerInput(keysym) {
                     detectTapGestures(
                         onPress = {
+                            unpress?.cancel()
                             pressed = true
+                            val pressedAt = SystemClock.uptimeMillis()
                             // Wait for what this is: a tap, a hold, or a touch Android takes (its swipe).
                             val lifted = withTimeoutOrNull(HOLD_MS) { tryAwaitRelease() }
                             if (lifted == false) {
@@ -436,7 +444,11 @@ class ViewerActivity : ComponentActivity() {
                                 } else {
                                     view.keys.tap(keysym)
                                 }
-                                pressed = false
+                                val shown = SystemClock.uptimeMillis() - pressedAt
+                                unpress = unpressScope.launch {
+                                    delay(MIN_HIGHLIGHT_MS - shown)
+                                    pressed = false
+                                }
                                 return@detectTapGestures
                             }
                             // Held still: a press like any other from here.
@@ -571,6 +583,9 @@ class ViewerActivity : ComponentActivity() {
 
         /** How long an extra key waits, held, before it presses (Android takes a swipe well before). */
         const val HOLD_MS = 150L
+
+        /** The shortest a tapped extra key shows as pressed. */
+        const val MIN_HIGHLIGHT_MS = 120L
 
         /** The bar's buttons never take key focus: every key goes to the app (Enter would press a focused button). */
         val NO_KEY_FOCUS = Modifier.focusProperties { canFocus = false }

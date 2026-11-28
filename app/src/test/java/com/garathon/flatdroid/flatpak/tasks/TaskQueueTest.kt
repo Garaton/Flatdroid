@@ -15,14 +15,14 @@ class TaskQueueTest {
     @Test
     fun firstInFirstOutWithOneInstallAndOneUninstall() {
         assertEquals(
-            listOf(Install(listOf("org.xfce.mousepad", "org.gnome.Hitori", "org.kde.kcalc")), FlatpakTask.UpdateAll),
+            listOf(FlatpakTask.UpdateAll, Install(listOf("org.xfce.mousepad", "org.gnome.Hitori", "org.kde.kcalc"))),
             queue(Install(listOf("org.xfce.mousepad")), Install(listOf("org.gnome.Hitori")), FlatpakTask.UpdateAll, Install(listOf("org.kde.kcalc"))),
         )
-        // Install A, uninstall B, install C, uninstall D: install A and C, then uninstall B and D.
+        // Install A, uninstall B, install C, uninstall D: uninstall B and D, then install A and C.
         assertEquals(
             listOf(
-                Install(listOf("com.brave.Browser", "com.github.tchx84.Flatseal")),
                 FlatpakTask.Uninstall(listOf(UninstallApp("com.example.Tunneler", deleteData = false), UninstallApp("org.mozilla.firefox", deleteData = true, keepRuntimes = true))),
+                Install(listOf("com.brave.Browser", "com.github.tchx84.Flatseal")),
             ),
             queue(
                 Install(listOf("com.brave.Browser")),
@@ -30,6 +30,20 @@ class TaskQueueTest {
                 Install(listOf("com.github.tchx84.Flatseal")),
                 Uninstall("org.mozilla.firefox", deleteData = true, keepRuntimes = true),
             ),
+        )
+    }
+
+    @Test
+    fun installsWaitBehindEverythingElse() {
+        // Each kind keeps its order: Flatpak's install came first, so it runs before Alpine's.
+        assertEquals(
+            listOf(Uninstall("org.gnome.Hitori", deleteData = false), FlatpakTask.UpdateAll, Reinstall("org.kde.kcalc"), Install(listOf("org.xfce.mousepad")), AlpineInstall(listOf("htop"))),
+            queue(Install(listOf("org.xfce.mousepad")), AlpineInstall(listOf("htop")), Uninstall("org.gnome.Hitori", deleteData = false), FlatpakTask.UpdateAll, Reinstall("org.kde.kcalc")),
+        )
+        // An install put back at the front still waits behind the rest.
+        assertEquals(
+            listOf(Uninstall("org.gnome.Hitori", deleteData = false), Install(listOf("org.xfce.mousepad"))),
+            TaskQueue.installsLast(listOf(Install(listOf("org.xfce.mousepad")), Uninstall("org.gnome.Hitori", deleteData = false))),
         )
     }
 
@@ -45,7 +59,7 @@ class TaskQueueTest {
     @Test
     fun duplicatesAreQueuedOnce() {
         assertEquals(
-            listOf(FlatpakTask.UpdateAll, Install(listOf("org.xfce.mousepad")), FlatpakTask.RefreshCatalog),
+            listOf(FlatpakTask.UpdateAll, FlatpakTask.RefreshCatalog, Install(listOf("org.xfce.mousepad"))),
             queue(FlatpakTask.UpdateAll, Install(listOf("org.xfce.mousepad")), FlatpakTask.UpdateAll, FlatpakTask.RefreshCatalog, Install(listOf("org.xfce.mousepad"))),
         )
         // What runs now isn't queued again.
@@ -81,7 +95,7 @@ class TaskQueueTest {
     @Test
     fun alpineAddsWaitAsOne() {
         assertEquals(
-            listOf(AlpineInstall(listOf("foot", "htop", "mc")), FlatpakTask.UpdateAll),
+            listOf(FlatpakTask.UpdateAll, AlpineInstall(listOf("foot", "htop", "mc"))),
             queue(AlpineInstall(listOf("foot", "htop")), FlatpakTask.UpdateAll, AlpineInstall(listOf("htop", "mc"))),
         )
         // What is being added now isn't added again.
@@ -115,7 +129,7 @@ class TaskQueueTest {
     @Test
     fun aPackageTakenOutOfTheWaitingAlpineAdd() {
         val q = queue(AlpineInstall(listOf("htop", "mc")), FlatpakTask.UpdateAll)
-        assertEquals(listOf(AlpineInstall(listOf("mc")), FlatpakTask.UpdateAll), TaskQueue.withoutAlpinePackage(q, "htop"))
+        assertEquals(listOf(FlatpakTask.UpdateAll, AlpineInstall(listOf("mc"))), TaskQueue.withoutAlpinePackage(q, "htop"))
         assertEquals(listOf(FlatpakTask.UpdateAll), TaskQueue.withoutAlpinePackage(TaskQueue.withoutAlpinePackage(q, "htop"), "mc"))
     }
 

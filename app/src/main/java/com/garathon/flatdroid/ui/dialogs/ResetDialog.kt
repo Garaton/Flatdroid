@@ -3,7 +3,6 @@ package com.garathon.flatdroid.ui.dialogs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -20,12 +19,13 @@ import com.garathon.flatdroid.R
 import com.garathon.flatdroid.setup.ResetMode
 import com.garathon.flatdroid.ui.common.RadioRow
 import com.garathon.flatdroid.ui.theme.FlatdroidTheme
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /** Confirms a reset of the Alpine environment; keeping Flatpaks is the default. */
 @Composable
 fun ResetDialog(onConfirm: (ResetMode) -> Unit, onDismiss: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf(ResetMode.KEEP_FLATPAKS) }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.reset_title)) },
         text = {

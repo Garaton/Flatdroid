@@ -437,14 +437,14 @@ class FlatpakTaskService : Service() {
             }
             FlatpakTask.BaselineAll -> baseline(env, FlatpakInstallation(env.flatpakDir, env.arch).appIds())
             is FlatpakTask.Uninstall -> {
-                // The apps whose runtimes may go first, then the unused runtimes, then the apps whose
-                // runtimes stay: a runtime they use is still in use when the unused ones go.
-                val (keep, remove) = task.apps.partition { it.keepRuntimes }
-                if (remove.isNotEmpty()) {
-                    run(env, FlatpakCommands.uninstall(remove.map { it.appId }))
-                    run(env, FlatpakCommands.uninstallUnused, getString(R.string.task_removing_unused))
-                }
-                if (keep.isNotEmpty()) run(env, FlatpakCommands.uninstall(keep.map { it.appId }))
+                // One transaction, so the repository is pruned once: the apps, their own extensions, and
+                // the runtimes only the apps whose runtimes may go used (read before they go). An app
+                // that keeps its runtimes keeps them for the others too; runtimes nothing used before
+                // wait for the next update.
+                val installation = FlatpakInstallation(env.flatpakDir, env.arch)
+                val freeing = task.apps.filterNot { it.keepRuntimes }.map { it.appId }
+                val refs = (task.appIds.flatMap(installation::ownExtensionRefs) + installation.freedRuntimeRefs(freeing)).distinct()
+                run(env, FlatpakCommands.uninstall(task.appIds, refs))
                 for (app in task.apps) removeAppFiles(app.appId, app.deleteData)
                 IntegrityGuard(applicationContext).cleanOrphans()
             }
