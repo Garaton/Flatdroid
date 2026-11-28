@@ -240,6 +240,9 @@ class FlatpakLauncher(private val context: Context) {
             AlpineRoot.of(program, rootfs, emptyApp, arch, BuildConfig.ALPINE_BRANCH, alpineBefore!!.l2sBinds, bwrap)
         }
         val checkAlpine = alpineProgram != null && userSettings?.checkAlpine != false
+        // The app's terminal always opens in the app home, whatever home the app is set to: a
+        // shell there can't reach the shared home, Android's storage or a temporary home.
+        if (shellSession) settings = settings.copy(homeModeChoice = HomeMode.PRIVATE)
         // Android's storage as the home needs All files access; without it the app gets the shared home.
         if (settings.homeMode == HomeMode.ANDROID && !SharedHome.broadAccess(context)) {
             settings = settings.copy(homeModeChoice = HomeMode.SHARED)
