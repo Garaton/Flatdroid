@@ -26,6 +26,7 @@ import com.garathon.flatdroid.ui.home.FlatdroidStorage.Part
 import com.garathon.flatdroid.storage.sizes.SavedSizes
 import com.garathon.flatdroid.storage.sizes.StorageSizes
 import com.garathon.flatdroid.storage.tasks.StorageTasks
+import com.garathon.flatdroid.util.debug.DebugLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
 
 /** A launch on hold while the user answers a question. */
 data class PendingLaunch(
@@ -298,6 +300,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     AppData.settingsFile(context, appId).delete()
                 }
                 File(AppData.root(context), appId).delete()
+            } catch (e: IOException) {
+                DebugLog.w { "Could not delete $appId's files: $e" }
             } finally {
                 if (appId in SavedSizes.appIds(context)) SavedSizes.changed(context, appId) else SavedSizes.forget(context, appId)
             }
@@ -326,6 +330,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             SavedSizes.forget(context, appId)
             try {
                 change()
+            } catch (e: IOException) {
+                DebugLog.w { "Could not delete $appId's files: $e" }
             } finally {
                 SavedSizes.changed(context, appId)
             }
@@ -347,6 +353,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     change(context, appId)
                     // Nothing left of it: its folder goes too.
                     File(AppData.root(context), appId).delete()
+                } catch (e: IOException) {
+                    // What is left stays listed; the other apps are still cleared.
+                    DebugLog.w { "Could not delete $appId's files: $e" }
                 } finally {
                     // Measured again only if something is left (the other of its home and settings).
                     if (appId in SavedSizes.appIds(context)) SavedSizes.changed(context, appId) else SavedSizes.forget(context, appId)

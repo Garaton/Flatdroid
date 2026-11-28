@@ -31,10 +31,12 @@ fun TarFs.useOwnGroupTree(dir: File) {
 /**
  * Deletes [file] and, for a real directory, everything below it, without following symlinks.
  * Kotlin's File.deleteRecursively() follows symlinked directories, and a rootfs holds symlinks
- * with absolute targets that resolve on the host. Throws if anything is left.
+ * with absolute targets that resolve on the host. A directory an app made read-only is given
+ * back to its owner first, or its files couldn't be removed. Throws if anything is left.
  */
 fun TarFs.deleteTree(file: File) {
     if (!isSymlink(file) && file.isDirectory) {
+        if (!file.canRead() || !file.canWrite() || !file.canExecute()) chmod(file, 0x1c0)
         file.listFiles()?.forEach { deleteTree(it) }
     }
     if (!file.delete() && (isSymlink(file) || file.exists())) {
