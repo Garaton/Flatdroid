@@ -2,13 +2,15 @@
 # Builds libfdshm.so, the shm_open preload for the Wayland helpers (fdshm.c), libfdmemfd.so,
 # its memfd_create alone for apps on kernels without memfd, and libfdstatx.so, syscall() with
 # statx's mount ID and fstatfs() on O_PATH descriptors for Alpine's commands on kernels before 5.8
-# (fdstatx.c), for one Android ABI:
+# (fdstatx.c), and on x86_64 libfdlegacy.so, epoll_wait, poll and select made with the newer calls
+# Android's app filter doesn't trap (fdlegacy.c), for one Android ABI:
 # shared libraries without a C library, loaded into musl and glibc programs. They may need only
 # __errno_location from the program's libc.
 #
 #   build-fdshm.sh <abi> <ndk dir> <output dir>
 #
-# abi: arm64-v8a or x86_64. Outputs <output dir>/libfdshm.so, libfdmemfd.so and libfdstatx.so.
+# abi: arm64-v8a or x86_64. Outputs <output dir>/libfdshm.so, libfdmemfd.so and libfdstatx.so, and
+# libfdlegacy.so for x86_64.
 set -eu
 
 API=24
@@ -54,4 +56,5 @@ build() {
 build libfdshm.so "" "fchmod memfd_create shm_open shm_unlink"
 build libfdmemfd.so -DFDSHM_MEMFD_ONLY "memfd_create"
 build libfdstatx.so "" "fstatfs syscall" fdstatx.c
+[ "$ABI" != x86_64 ] || build libfdlegacy.so "" "epoll_wait poll select" fdlegacy.c
 [ $fail -eq 0 ] || exit 1

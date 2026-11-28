@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.proot
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -350,15 +351,27 @@ class ProotCommandTest {
     }
 
     @Test
-    fun memfdFallbackBindsTheLibraryAndPreloadsItForEveryProcess() {
-        val binds = Fdshm.withMemfdFallback(flatpakBinds, "/lib/libfdmemfd.so", "/session/etc/ld.so.preload")
+    fun preloadsBindTheLibrariesAndListThemForEveryProcess() {
+        val libraries = listOf("/lib/libfdmemfd.so" to Fdshm.MEMFD_APP_PATH, "/lib/libfdlegacy.so" to Fdlegacy.APP_PATH)
+        val binds = AppPreload.withLibraries(flatpakBinds, libraries, "/session/etc/ld.so.preload")
         val argv = ProotCommand.flatpak(paths, binds, emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv
         assertTrue("--bind=/lib/libfdmemfd.so:/.flatdroid/fdmemfd.so" in argv)
+        assertTrue("--bind=/lib/libfdlegacy.so:/.flatdroid/fdlegacy.so" in argv)
         assertTrue("--bind=/session/etc/ld.so.preload:/etc/ld.so.preload" in argv)
-        assertEquals("/.flatdroid/fdmemfd.so\n", Fdshm.PRELOAD_LIST)
+        assertEquals("/.flatdroid/fdmemfd.so\n/.flatdroid/fdlegacy.so\n", AppPreload.list(libraries))
         // The rest stays: the generated /etc files and the binds before it.
-        assertEquals(flatpakBinds.etc, binds.etc - Fdshm.PRELOAD_FILE)
-        assertEquals(flatpakBinds.extra, binds.extra.dropLast(1))
+        assertEquals(flatpakBinds.etc, binds.etc - AppPreload.FILE)
+        assertEquals(flatpakBinds.extra, binds.extra.dropLast(2))
+        // No libraries, no file.
+        assertEquals(flatpakBinds, AppPreload.withLibraries(flatpakBinds, emptyList(), "/session/etc/ld.so.preload"))
+    }
+
+    @Test
+    fun legacyCallsAreAnsweredOnlyOnFilteredX86() {
+        assertTrue(Fdlegacy.needed("x86_64", 26))
+        assertTrue(Fdlegacy.needed("x86_64", 37))
+        assertFalse(Fdlegacy.needed("x86_64", 25))
+        assertFalse(Fdlegacy.needed("aarch64", 37))
     }
 
     @Test(expected = IllegalArgumentException::class)

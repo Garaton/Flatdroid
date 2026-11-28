@@ -4,7 +4,7 @@ Android app (`com.garathon.flatdroid`, Kotlin, GPL-3.0-or-later) that installs F
 
 ## Hard rules
 
-- **Never create git commits or push.** When a commit is due (unit tests pass, or a feature works on the phone), stop, summarise what changed, propose a commit message, and wait.
+- **Never create git commits or push.** When a commit is due (unit tests pass, or a feature works on the phone), stop, summarise what changed, propose a commit message (see Commits), and wait.
 - **No forks or copied code** from other projects without explicit approval. To propose one, give the repository plus alternatives (with one of the alternatives being no fork), each with pros and cons.
 - **Mark anything untested as (verify)** in code comments and in what you report; keep confirmed and planned apart.
 - **Never describe proot, a setting or a home mode as a sandbox.** It narrows exposure; it doesn't isolate.
@@ -18,6 +18,29 @@ Android app (`com.garathon.flatdroid`, Kotlin, GPL-3.0-or-later) that installs F
 - When a tool or library is the wrong fit, recommend an alternative instead of chasing its problems.
 - The owner tests on the phone and pastes output back; give exact commands, one block per session (Termux, Alpine, adb, in app, etc).
   - Give the owner commands for testing on both ARM phones and X86 wayland through ADB, if the tests are the same merge them (ARM+X86 individual tests vs. ARM+X86 install -> tests).
+
+## Commits
+
+- The owner commits, and may retitle or edit the proposed message.
+- Format: a title line, a blank line, a bullet list (one bullet per change), a blank line, then `Co-Authored-By: <model>` (e.g. `Claude Opus 5.5 <noreply@anthropic.com>`) and no other trailer. No prose paragraphs.
+- Every line at most 80 characters; a wrapped bullet continues on the next line indented two spaces, under its text.
+- A bullet says what changed for the user or the code, with the cause or a measured effect where it matters (`…: 1.2 to 0.93 of a core`). Tests get one bullet of their own (`- Tests: …`).
+- The title names the main changes, comma-separated, without a trailing period.
+- The message goes in the reply and in the milestone's overview, at the end of the part it covers.
+
+Example:
+
+```
+proot EXITKILL, the task bar's progress line on its own surface
+
+- proot patch 0007: PTRACE_O_EXITKILL with --kill-on-exit, so tracees
+  die with a killed or crashed proot instead of running their stopped
+  syscall untranslated
+- BusyLineView: an opaque SurfaceView above the window, so the window
+  isn't redrawn every frame (88% to about 27% of a core during a task)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+```
 
 ## Environment
 

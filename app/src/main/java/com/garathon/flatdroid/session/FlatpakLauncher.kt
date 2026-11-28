@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -59,7 +60,9 @@ import com.garathon.flatdroid.launcher.ProotExit
 import com.garathon.flatdroid.launcher.PlanResult
 import com.garathon.flatdroid.launcher.RootLayout
 import com.garathon.flatdroid.flatpak.InstalledApps
+import com.garathon.flatdroid.proot.AppPreload
 import com.garathon.flatdroid.proot.DevNodes
+import com.garathon.flatdroid.proot.Fdlegacy
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.Fdshm
 import com.garathon.flatdroid.proot.Fdv4l2
@@ -458,10 +461,17 @@ class FlatpakLauncher(private val context: Context) {
             // An Alpine program gets the library without cameras too: it stands in for the device
             // event socket Android refuses, which Alpine's libudev needs (Fdv4l2).
             val preload = cameraBinds.isNotEmpty() || alpineRoot != null
-            // Kernels without memfd: the app's processes get memfd_create's fallback (Fdshm).
-            val memfdFallback = alpineRoot == null && !SessionScript.kernelHasMemfd(Os.uname().release)
-            val preloadList = File(etcDir, Fdshm.PRELOAD_FILE)
-            if (memfdFallback) preloadList.writeTextAtomically(Fdshm.PRELOAD_LIST, durable = false)
+            // Preloaded into a Flatpak's processes: memfd_create's fallback on kernels without memfd
+            // (Fdshm), and the wait calls Android's app filter doesn't trap on x86_64 (Fdlegacy).
+            val libDir = File(env.paths().fdshm).parentFile
+            val appPreloads = if (alpineRoot != null) emptyList() else listOfNotNull(
+                (File(libDir, Fdshm.MEMFD_LIBRARY).path to Fdshm.MEMFD_APP_PATH)
+                    .takeUnless { SessionScript.kernelHasMemfd(Os.uname().release) },
+                (File(libDir, Fdlegacy.LIBRARY).path to Fdlegacy.APP_PATH)
+                    .takeIf { Fdlegacy.needed(arch, Build.VERSION.SDK_INT) },
+            )
+            val preloadList = File(etcDir, AppPreload.FILE)
+            if (appPreloads.isNotEmpty()) preloadList.writeTextAtomically(AppPreload.list(appPreloads), durable = false)
             fun forSession(plan: LaunchPlan) = plan.copy(
                 binds = plan.binds.copy(
                     fakeProc = procStandIns,
@@ -469,10 +479,7 @@ class FlatpakLauncher(private val context: Context) {
                     fdv4l2 = preload,
                 ).let { binds ->
                     if (hidden.isEmpty()) binds else binds.copy(hiddenProc = hidden, emptyDir = emptyDir.path)
-                }.let { binds ->
-                    if (!memfdFallback) binds
-                    else Fdshm.withMemfdFallback(binds, File(File(env.paths().fdshm).parentFile, Fdshm.MEMFD_LIBRARY).path, preloadList.path)
-                },
+                }.let { binds -> AppPreload.withLibraries(binds, appPreloads, preloadList.path) },
                 environment = if (!preload) plan.environment
                     else plan.environment + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) + (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD])),
             )
