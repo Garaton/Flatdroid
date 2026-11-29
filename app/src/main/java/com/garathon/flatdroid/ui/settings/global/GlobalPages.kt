@@ -176,7 +176,7 @@ fun GlobalOverviewPage(s: GlobalPageState) = SettingsPageColumn(null) {
     }
 
     // Starts a session: only while nothing else runs.
-    SettingsCard(title = stringResource(R.string.settings_section_tools)) {
+    SettingsCard(title = stringResource(R.string.settings_section_tools), developer = true) {
         Text(stringResource(R.string.settings_alpine_shell_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick = { s.env.onAlpineShell(s.settings.alpineShellUser) }, enabled = s.env.canStartSession) {
             Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))

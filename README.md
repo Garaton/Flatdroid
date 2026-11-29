@@ -2,7 +2,12 @@
 
 <img src="assets/flatdroid_icon.png" alt="Flatdroid Logo" width="300">
 
-An Android based Flatpak runner which uses proot to provide the needed environment for Flatpaks to run.
+[![Latest release](https://img.shields.io/github/v/release/Garaton/Flatdroid)](https://github.com/Garaton/Flatdroid/releases/latest)
+[![License](https://img.shields.io/github/license/Garaton/Flatdroid)](LICENSE)
+[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](#installation)
+[![CI](https://github.com/Garaton/Flatdroid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Garaton/Flatdroid/actions/workflows/ci.yml)
+
+An Android based Flatpak runner which uses PRoot to provide the needed environment for Flatpaks to run.
 
 ## Contents
 
@@ -10,7 +15,7 @@ An Android based Flatpak runner which uses proot to provide the needed environme
 - [Installation](#installation)
 - [Screenshots](#screenshots)
 - [Features](#features)
-- [Tested Apps](#tested apps)
+- [Notable Tested Apps](#notable-tested-apps)
 - [Building](#building)
 - [Methodology](#methodology)
 - [Security](#security)
@@ -19,11 +24,11 @@ An Android based Flatpak runner which uses proot to provide the needed environme
 
 ## Overview
 
-Flatdroid runs Linux desktop Flatpak apps from Flathub on Android phones, with no root. It sets up a small Alpine Linux environment inside the app using proot, and uses the `flatpak` CLI to download and update apps. It then launches each app with its own launcher, as Flatpak's normal sandbox can't run on Android (bwrap needs namespaces). Apps draw to a virtual Wayland/X11 display that you view with a VNC viewer.
+Flatdroid runs Linux desktop Flatpak apps from Flathub on Android phones, with no root. It sets up a small Alpine Linux environment inside the app using PRoot, and uses the `flatpak` CLI to download and update apps. It then launches each app with its own launcher, as Flatpak's normal sandbox can't run on Android (bwrap needs namespaces). Apps draw to a virtual Wayland/X11 display.
 
 The app creates and uses `Documents/Flatdroid` as its home directory.
 
-Some apps (VLC/Firefox) may have issues that can be fixed by adding environment variables to their launch (turn on developer options in the settings to see them). These app fixes are found within `AppEnvironmentFixes.txt`.
+Some apps may have issues that can be fixed by changing settings, adding environment variables (developer option), or launch arguments. These app fixes are found within `AppFixes.md`.
 
 This is an almost entirely vibe-coded app in order to train my agentic coding skills, this README however is written by a human who has verified everything stated herein (written doesn't mean Claude didn't tell me 500 times to include specific sections until I relented). Expect there to be issues, and me (the maintainer) to not have a complete knowledge of the codebase, but if you make a GitHub issue I will respond (given 2 weeks).
 
@@ -47,19 +52,21 @@ Requirements:
 
 ## Features
 
-Using Flatdroid, a user is able to install and launch Flatpaks apps on their Android device.
+Using Flatdroid, a user is able to install and launch Flatpak apps on their Android device.
 
-In order to install, at the home screen you hit the + icon on the topbar, and enter the Flatpak ID from [Flathub](https://flathub.org/) (Flathub is currently the only supported source), this will then begin installation and Flatdroid's own Flatpak setup, once it is done it will appear in your Flatpak list.
+In order to install, at the home screen you hit the + icon on the top bar which opens the built-in [Flathub](https://flathub.org/) browser. From here you are able to install any apps that you want to.
 
-In order to launch and use a Flatpak, you tap the Flatpak within the home screen, and after it has been fully launched, you can hit "Open app" in order to view and interact with the Flatpak. Once you are finished with the Flatpak you can may exit through the Flatpak itself, or stop the Flatpak using Flatdroid.
+In order to launch and use a Flatpak, you select the Flatpak within the home screen, and after it has been fully launched, it will automatically enter the viewer for you to interact with the Flatpak. Once you are finished with the Flatpak you may exit through the Flatpak itself, or stop the Flatpak using Flatdroid. You may only open one app at a time, this is an intentional design decision for security.
 
-In order to update, at the home screen you hit the refresh icon, this will first update all alpine packages, and then update all Flatpaks. Updating may take a while even after the download has been finished so please be patient.
+In order to update, at the home screen you hit the refresh icon, this will first update all Alpine packages, and then update all Flatpaks. Updating may take a while even after the download has been finished so please be patient.
 
-In order to uninstall you go into the per-app settings, scroll to the bottom and select "Uninstall...".
+In order to uninstall you go to the bottom of the per-app settings overview and select "Uninstall...".
 
 ### Settings Presets
 
-Currently there are three security settings presets:
+Currently there are two presets, one for security and one for performance.
+
+Security presets:
 
 - Performant
     - Assumes all Flatpaks are trusted.
@@ -79,15 +86,29 @@ Currently there are three security settings presets:
         - Longer launch/install/update times
         - Common functionality might be hampered
         - Limit shared files as much as possible
+        - Reject convenience
+
+Performance presets (affects resolution, FPS, audio quality, and camera quality):
+
+- Battery
+    - Most CPU saving measures are turned on.
+    - 50% resolution 75% interface.
+- Balanced
+    - Between quality and battery, with sane defaults.
+    - 75% resolution 125% interface.
+- Quality
+    - Every quality setting at its maximum, uses the most CPU.
+    - 100% resolution 150% interface.
+        - 100% resolution might lead to FPS under 60, in that case it is recommended for you to use the resolution and interface combo on Balanced.
 
 ### Flatpak File Access
 
-There are three home modes for apps:
+There are four home modes for apps:
 
 - Shared Home
     - The home is found at `Documents/Flatdroid` in Android's shared storage.
     - On Android 11+ only files made by Flatdroid can be seen within this folder unless all file access is turned on.
-        - To get around this you are able to "import" files into the shared home through Android's file picker, this is done through the download icon on the home screen.
+        - To get around this you are able to "import" files into the shared home through Android's file picker. This is done through either the file upload icon on the home screen, or the storage screen with **Add files**/**Add a zip**.
     - Default home mode for Performant and Default.
     - Shared by all apps that use it.
 - App Home
@@ -100,7 +121,7 @@ There are three home modes for apps:
     - Private home except that it only exists per session and is deleted afterwards.
     - When a session ends you have the option to export what was made.
 - Android Home (requires all file access)
-    - Sets the home to Androids shared home.
+    - Sets the home to Android's shared storage.
     - Most lenient, and therefore most dangerous.
 
 You can also optionally per-app mount all of Android's shared storage to `/sdcard` so you can access more than just `Documents/Flatdroid` (needs all files access).
@@ -109,7 +130,7 @@ You can also optionally per-app mount all of Android's shared storage to `/sdcar
 
 #### Embedded Browser
 
-Hitting the '+' icon on the home screen pulls up an embedded Flathub browser for you to easily search for and install new Flatpaks. You can sort based on popular, total installs, latest updated/added, and name.
+Hitting the '+' icon on the home screen pulls up an embedded Flathub browser for you to easily search for and install new Flatpaks. You can sort based on popular, name, latest updated/added, and random.
 
 #### Manual Install
 
@@ -117,7 +138,7 @@ Within the browser you can hit the '[->]' icon to open up a dialog that allows y
 
 #### Flathub Browsing
 
-If you want to browse instead from Flathub you can grant Flatdroid access to flathub.org links. After that is done when you hit "Install" on Flathub you are prompted to open Flatdroid when that is done you can install the Flatpak from there.
+If you want to browse instead from Flathub you can grant Flatdroid access to flathub.org links. After that is done when you hit "Install" on Flathub you are prompted to open Flatdroid. And once open you can install the Flatpak from there.
 
 ### Embedded VNC Viewer
 
@@ -127,7 +148,7 @@ The reason this is safer is because the VNC connection isn't exposed to the rest
 
 #### Controls
 
-Topbar Buttons:
+Top bar Buttons:
 
 - The back button takes you back to the Flatpak list.
 - Keyboard on tap brings up the keyboard, keyboard on hold brings up the extra keys by itself (or puts it down with a keyboard up).
@@ -145,7 +166,34 @@ User Controls:
 - Two finger dragging allows you to pan a zoomed in screen, with there also being support for fling panning.
 - Three finger tap opens up the keyboard.
 
+### Home Screen Shortcuts
+
+If you want to access apps more quickly you are able to add shortcuts to them on your home screen. In order to do this you go to the settings for that app, and select "Add to home screen", after that you will be prompted to add a shortcut, once you say yes it gets added to your home screen.
+
+### Non-Flatpak Applications
+
+Flatdroid supports other forms of applications, more specifically it supports Alpine packages, and, to an extent, AppImages.
+
+#### Alpine Packages
+
+This is the more integrated alternative app format, once in the browser if you select the terminal icon from the top bar you can enter any Alpine package you wish to download, and as long as it comes with a .desktop file it can run.
+
+Alpine packages install and uninstall faster, and generally have the same security hardening as Flatdroid does for Flatpaks so you aren't putting yourself in any more danger if you choose to use these (as long as you keep Alpine safe launch on).
+
+Notable app:
+- OBS (obs-studio), the Flatpak for OBS is x86_64 only, so if you're using an ARM device and wish to run OBS through Flatdroid this is how you would do it.
+
+#### AppImages
+
+Flatdroid supports AppImages purely through the Gear Lever Flatpak (it.mijorus.gearlever), and has no native support.
+
+To get Gear Lever working you need to set `APPIMAGE_EXTRACT_AND_RUN=1` in **Environment variables**, the home mode to **App home**, and either turn on **Force X11** or **Xwayland** (Xwayland is recommended as it will support both Wayland and X11). Once that is done you can import the AppImages you want to use into Gear Lever's App home, open it with Gear Lever, then use that AppImage.
+
+Due to this being a very roundabout way to use AppImages expect a lot of instability.
+
 ### Export/Import Flatdroid Data
+
+Most of these options are found on the storage page for per-app or Flatdroid settings.
 
 You are able to export/import:
 
@@ -154,6 +202,8 @@ You are able to export/import:
 - All Flatpak settings.
 - Individual files to shared/app homes.
 - Groups of files via zips to the shared home (Flatdroid unzips the files).
+
+You can also access per-app homes through Android's file picker under Flatdroid.
 
 ### flatdroid-sync
 
@@ -186,17 +236,53 @@ Dependencies: `zip`, `unzip`.
 
 ### Alpine Terminal
 
-In case you want to modify the Alpine environment yourself, if this is to check issues, or otherwise you have been given shell access to the Alpine proot. This is not a terminal emulator like Termux, you have no consistent environment variables, or working directory, you fire one shell command at a time and your state resets each time.
+In case you want to modify/access Flatdroid's Alpine environment yourself, you have been given shell access to the Alpine PRoot.
 
-## Tested Apps
+The shell is a developer feature (turn on developer settings), found at the bottom of the overview page for Flatdroid settings as "Open Alpine shell". On first run you will be prompted to install the Alpine package for `foot`, and once installed it will open a minimal Flatdroid viewer session where you can do what you want.
 
-Apps which have been tested and work well for mobile use.
+This is also available for individual apps, which allows you to modify files in its app home without using the app itself. This is found at the bottom of the per-app overview.
 
-Obsidian, Firefox based browsers (refer to `AppFixes.md`), Chromium based browsers, LibreOffice, KdenLive, Audacity, Foliate, Kate, VS Code, VSCodium, Konsole, Gear Lever (refer to `AppFixes.md`) (AppImage support), VLC, LocalSend, KTorrent, Unofficial Homestuck Collection, Prism Launcher (it is highly recommended to use hardware input controls when you get in Minecraft).
+## Notable Tested Apps
+
+Notable apps which have been tested by the Flatdroid team (me), and their status:
+
+- Works - Is able to run, and works well from the viewer.
+- Starts - It runs, but it doesn't work well with the viewer.
+- Broken - Doesn't work/run, either intentionally, or too much effort.
+- \[Status\] w/ Fixes - Refer to `AppFixes.md` to get it running.
+
+| App | Status | Note |
+|---|---|---|
+| Obsidian (`md.obsidian.Obsidian`) | Works | |
+| Firefox based browsers | Works w/ Fixes | Firefox (`org.mozilla.firefox`), Floorp (`one.ablaze.floorp`), LibreWolf (`io.gitlab.librewolf-community`), Zen (`app.zen_browser.zen`), etc.<br>You need to manually disable Firefox's sandboxes (allow web pages the same access as the app), after that they work. |
+| Chromium based browsers | Works | Google Chrome (`com.google.Chrome`), Brave (`com.brave.Browser`), Ungoogled Chromium (`io.github.ungoogled_software.ungoogled_chromium`), etc.<br>As with Firefox the sandbox is disabled, but Flatdroid does this for you. |
+| Gear Lever (`it.mijorus.gearlever`) | Works w/ Fixes | Don't expect all AppImages to work well |
+| LibreOffice (`org.libreoffice.LibreOffice`) | Works | |
+| ONLYOFFICE (`org.onlyoffice.desktopeditors`) | Works | |
+| Kdenlive (`org.kde.kdenlive`) | Works | |
+| Audacity (`org.audacityteam.Audacity`) | Works | |
+| VS Code (`com.visualstudio.code`) | Works | |
+| VSCodium (`com.vscodium.codium`) | Works | |
+| VLC (`org.videolan.VLC`) | Works w/ Fixes | |
+| Unofficial Homestuck Collection (`dev.bambosh.UnofficialHomestuckCollection`) | Works | Electron swap is needed (internet). |
+| Prism Launcher (`org.prismlauncher.PrismLauncher`) | Starts w/ Fixes | Minecraft runs however it is recommended for you to use a hardware keyboard and mouse. |
+| OBS Studio (Alpine package `obs-studio`) | Starts | Everything works, the UI isn't meant for phones. |
+| Steam (`com.valvesoftware.Steam`) | Broken | It requires too much access, and too many app specific fixes to run. Just use GameNative. |
+| Bazaar (`io.github.kolunmi.Bazaar`)<br>Flatseal (`com.github.tchx84.Flatseal`) | Broken | Requires access to the `flatpak` CLI, and Flatdroid already does its job. |
+
+Also works:
+
+Foliate, Kate, Mousepad, Konsole, foot, Kwi, LocalSend, KTorrent, GNOME Camera, Kamoso, Pokete, Alpaca.
+
+Also starts:
+
+SuperTux 2, FreeCAD, melonDS, DBeaver, Snes9x, bsnes.
+
+If a Flatpak isn't listed here, and it supports your architecture, it likely also works. Randomized Flatpak testing and edge-case implementations have been done so most Flatpaks should be supported (if you encounter a faulty Flatpak please create an issue).
 
 ## Building
 
-- Requirements: Android SDK platform-tools, platforms;android-37, build-tools 36, NDK 30, JDK 21, CMake 3.22.1, make, git, curl, gawk, readelf.
+- Requirements: Android SDK platforms;android-37.1, build-tools 36, NDK 30, JDK 17+, `make`, `git`, `curl`, `gawk`, `readelf`, `sha256sum`, `b2sum`. platform-tools (for installing with `adb`).
 - Clone the repository: `git clone https://github.com/Garaton/Flatdroid.git`.
 - Build: In the base directory: `./gradlew assemble[architecture]["Release" or "Debug"]`.
   - ex: `./gradlew assembleArm64Debug`
@@ -205,12 +291,12 @@ Obsidian, Firefox based browsers (refer to `AppFixes.md`), Chromium based browse
 
 Notes:
 
-- The first build will need internet access to pull patched repositories.
+- The first build needs internet access to download proot, talloc, Gradle's dependencies and JDK 25.
 - You need to sign release builds with your own key in order to install them.
 
 ## Methodology
 
-Alpine rootfs and proot are used to install packages and run the Flatpak CLI for install, update, and uninstall. Flatpaks are launched outside of Alpine with a custom launcher under their own proot.
+Alpine rootfs and PRoot are used to install packages and run the Flatpak CLI for install, update, and uninstall. Flatpaks are launched outside of Alpine with a custom launcher under their own PRoot.
 
 Flatpak Needs:
 
@@ -220,17 +306,17 @@ Flatpak Needs:
 
 Issues:
 
-- bwrap and proot have compatibility issues so base `flatpak run` doesn't work (custom launcher used).
+- bwrap and PRoot have compatibility issues so base `flatpak run` doesn't work (custom launcher used).
 
 How it Works:
 
-- proot is used to bind needed flatpak runtime data, and Documents/Flatdroid on flatpak launch.
-- proot fakes success on namespaces, but Android doesn't have namespaces, which creates bwrap incompatibility.
+- PRoot is used to bind needed flatpak runtime data, and Documents/Flatdroid on flatpak launch.
+- PRoot fakes success on namespaces, but Android doesn't have namespaces, which creates bwrap incompatibility.
 - Flatpaks are launched through a custom launcher to get around bwrap and other issues.
 - Xvnc + Openbox for X11, and wayvnc + labwc for Wayland, are used for display management.
 - PulseAudio is used for audio/microphone.
-- PipeWire, WirePlumber, xdg-desktop-portal, GStreamer, xdg-dbus-proxy are used for camera.
-- Software only rendering.
+- PipeWire, WirePlumber, xdg-desktop-portal, and GStreamer are used for portal based camera.
+- xdg-dbus-proxy grants apps their own session bus.
 
 ## Security
 
@@ -240,35 +326,69 @@ Issues:
     - This does not bypass Android's own sandbox.
     - Flatpaks are not isolated from each other.
     - Electron and WebKit run without their own sandboxes as well.
-- If a Flatpak escapes proot, it will have access to everything Flatdroid has access to.
+- If a Flatpak escapes PRoot, it will have access to everything Flatdroid has access to.
 
 Hardening:
 
-- Every Flatpak launch runs with a seccomp filter and non-dumpable proot. This makes Flatpaks reaching the full extent of Flatdroid's permissions more difficult.
-- Under normal conditions a Flatpak only has access to the files bound to it's proot.
+- Every Flatpak launch runs with a seccomp filter and non-dumpable PRoot. This makes Flatpaks reaching the full extent of Flatdroid's permissions more difficult.
+- Under normal conditions a Flatpak only has access to the files bound to its PRoot.
 - Different "Home Modes" to limit accessible files even more.
 - Embedded VNC viewer to avoid putting the VNC instance anywhere on localhost.
 - Per-Flatpak permissions, with the ability to also disable permissions.
-- Optional per launch check to see if a Flatpak's files were modified by another process.
+- Optional safe launch to check if a Flatpak's files were modified by another process.
 - Other miscellaneous low cost hardening.
 
 Flatdroid does not collect, and does not care to collect any of your own personal data.
 
 ## Contributing
 
-| placeholder |
+### Filing Issues
 
-Commit messages must be 80 characters maximum per line.
+Include:
 
-AI usage must be disclosed.
+- Flatdroid version
+- Android version
+- Phone/Hardware
+- Architecture
 
-PRoot patches are to be kept to a minimum. Patches must be submitted by themselves or only with the feature they are coupled to. And the patch must be duly justified to why it wasn't pushed upstream, and what the patch contributes to Flatdroid.
+If Applicable:
+
+- Affected Flathub app ID
+- Any other information you can provide (Flatdroid logs)
+
+If it's a security report, don't open a public issue, instead refer to `SECURITY.md`.
+
+### AppFixes.md
+
+If an app doesn't work but you are able to change Flatdroid settings, the app's environment variables/launch arguments, or use the Alpine terminal, with that being able to fix the app. Please create a pull request with the listed requirements/steps in `AppFixes.md`.
+
+### Rules
+
+- Commit messages are 80 characters maximum per line.
+- AI usage is allowed, but must be disclosed.
+- Big features that would affect the user/workflow need explicit approval through an issue first there the UI and workflow changes would be discussed.
+    - Examples of what would need approval:
+        - Adding virtual controllers
+        - Support for snaps
+        - Support for other distros
+        - Viewer changes
+    - Examples of what wouldn't need approval:
+        - Bug fixes
+        - Optimizations
+        - App support
+- In your pull request, if the change affects performance provide benchmarks of before and after with Flatdroid version, Android version, Phone/Hardware, and Architecture.
+
+### Restrictions
+
+PRoot patches are to be kept to a minimum. Patches must be submitted by themselves or only with the feature they are coupled to. And you must justify why the patch wasn't sent upstream, and what it uniquely contributes to Flatdroid.
+
+Per-app hacks are to be avoided. Fixes should instead be general enough to apply to multiple apps, and if there's a way to support the app without changing Flatdroid's code the fix should go in `AppFixes.md`. App specific fixes will only be accepted if the app is popular enough to warrant supporting it, and `AppFixes.md` would not work, even then it is still highly unlikely to be accepted.
 
 ## Acknowledgments
 
 Flatdroid builds on and uses these projects:
 
-- [Termux PRoot](https://github.com/termux/proot): GPL-2.0-or-later, built from a pinned commit with small patches in `native/patches/`
+- [Termux PRoot](https://github.com/termux/proot): GPL-2.0-or-later, built from a pinned commit (found in `native/build-proot.sh`) with small patches in `native/patches/`
 - [talloc](https://talloc.samba.org/talloc/doc/html/index.html): LGPL-3.0-or-later
 - [Alpine Linux](https://alpinelinux.org/): rootfs and packages
 - [Flatpak](https://flatpak.org/): LGPL-2.1-or-later
