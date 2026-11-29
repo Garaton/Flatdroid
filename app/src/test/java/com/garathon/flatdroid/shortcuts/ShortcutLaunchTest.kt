@@ -18,7 +18,7 @@ class ShortcutLaunchTest {
     fun theSameAppIsShown() {
         assertEquals(Decision.Open, ShortcutLaunch.decide(app, SessionState.Running(app), busy = false))
         assertEquals(Decision.Open, ShortcutLaunch.decide(app, SessionState.Starting(app, ""), busy = false))
-        assertEquals(Decision.Open, ShortcutLaunch.decide(app, SessionState.FilesChanged(app, ""), busy = false))
+        assertEquals(Decision.Open, ShortcutLaunch.decide(app, SessionState.FilesChanged(app, emptyList()), busy = false))
     }
 
     @Test

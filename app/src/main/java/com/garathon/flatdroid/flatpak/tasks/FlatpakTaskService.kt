@@ -199,6 +199,9 @@ class FlatpakTaskService : Service() {
                 // The clean-up's commands don't wait for the network.
                 gate?.close()
                 error = e.message ?: e.toString()
+                // Stopped before any Flatpak command (an update's file check, say): no deployment
+                // changed, so no baselines are owed. Recording them next would also hide this error.
+                if (!flatpakRan) baselineMarker?.delete()
                 // As after a cancel: a Cancel pressed now must not cut the clean-up short (the marker goes either way).
                 if (began) withContext(NonCancellable) { runInterruptible { cleanUpAfter(task) } }
             } finally {
@@ -408,7 +411,7 @@ class FlatpakTaskService : Service() {
             FlatpakTask.UpdateAll -> {
                 // An update reuses every file it doesn't change, so a changed one would end up in the new
                 // commit's baseline: check what is installed first.
-                requireIntact(FlatpakInstallation(env.flatpakDir, env.arch).appIds(), R.string.task_update_files_changed)
+                requireIntact(FlatpakInstallation(env.flatpakDir, env.arch).appIds(), R.string.task_update_files_changed, FlatpakTasks::changedBeforeUpdate)
                 updateAlpine(env)
                 // Unused runtimes first, so they aren't downloaded again only to be removed; skipped
                 // (it starts Flatpak under proot for nothing) when every installed branch is in use.
@@ -568,14 +571,16 @@ class FlatpakTaskService : Service() {
 
     /**
      * With the file check on, fails the task with [message] (naming the affected packages) unless
-     * every deployment [appIds] use matches its baseline; the changed paths go to the task's log.
+     * every deployment [appIds] use matches its baseline; the changed paths go to the task's log,
+     * and to [onChanged] when the user is asked about them.
      */
-    private fun requireIntact(appIds: List<String>, message: Int) {
+    private fun requireIntact(appIds: List<String>, message: Int, onChanged: (List<IntegrityGuard.Problem>) -> Unit = {}) {
         if (!checkFilesOn(this) || appIds.isEmpty()) return
         FlatpakTasks.newCommand(getString(R.string.task_checking_files))
         val problems = IntegrityGuard(applicationContext).verifyAll(appIds, ::logCheckProgress)
         if (problems.isEmpty()) return
         logProblems(problems)
+        onChanged(problems)
         throw IOException(getString(message, problems.joinToString(", ") { it.ref.name }))
     }
 
@@ -701,15 +706,20 @@ class FlatpakTaskService : Service() {
 
     /**
      * Deploys an earlier task never finished ([FlatpakInstallation.unfinishedDeploys]): no Flatpak
-     * runs now (one task at a time, none during a session). A failure is logged, the task goes on.
+     * runs now (one task at a time, none during a session). Not through [run]: it downloads
+     * nothing, so it doesn't wait for Wi-Fi, and it changes no deployment. A failure is logged,
+     * the task goes on.
      */
     private fun removeUnfinishedDeploys(env: AlpineEnvironment) {
         val installation = FlatpakInstallation(env.flatpakDir, env.arch)
         val left = installation.unfinishedDeploys().takeIf { it.isNotEmpty() } ?: return
-        try {
-            run(env, FlatpakCommands.removeUnfinishedDeploys(left.map(installation::alpinePath)), getString(R.string.task_cleaning_up))
-        } catch (e: IOException) {
-            FlatpakTasks.log(getString(R.string.task_log_cleanup_failed, e.message ?: e.toString()))
+        val command = FlatpakCommands.removeUnfinishedDeploys(left.map(installation::alpinePath))
+        FlatpakTasks.newCommand(getString(R.string.task_cleaning_up))
+        FlatpakTasks.log("$ ${command.joinToString(" ")}", status = false)
+        val result = env.run(command, timeoutSeconds = TIMEOUT_SECONDS, onLine = FlatpakTasks::output)
+        if (result.timedOut || result.exitCode != 0) {
+            val error = if (result.timedOut) getString(R.string.task_timed_out) else result.output.lines().lastOrNull { it.isNotBlank() } ?: "exit ${result.exitCode}"
+            FlatpakTasks.log(getString(R.string.task_log_cleanup_failed, error))
         }
     }
 

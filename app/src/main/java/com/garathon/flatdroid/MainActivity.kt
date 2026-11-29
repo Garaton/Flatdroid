@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.lifecycleScope
 import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.alpine.AlpineEnvironment
@@ -88,6 +89,8 @@ import com.garathon.flatdroid.setup.SetupStep
 import com.garathon.flatdroid.ui.setup.CommandState
 import com.garathon.flatdroid.ui.dialogs.ElectronDialog
 import com.garathon.flatdroid.ui.dialogs.FilesChangedDialog
+import com.garathon.flatdroid.flatpak.integrity.ChangedPackage
+import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.ui.dialogs.PackagesDialog
 import com.garathon.flatdroid.ui.home.HomeScreen
 import com.garathon.flatdroid.ui.home.LaunchCover
@@ -522,9 +525,21 @@ class MainActivity : ComponentActivity() {
         }
         (session.state as? SessionState.FilesChanged)?.let { changed ->
             FilesChangedDialog(
-                changed, nameOf(changed.appId),
+                stringResource(R.string.files_changed_title, nameOf(changed.appId)), stringResource(R.string.session_files_changed),
+                remember(changed) { ChangedPackage.of(changed.problems) }, stringResource(R.string.session_reinstall),
                 onReinstall = { SessionController.ended(null); startDownload(FlatpakTask.Reinstall(changed.appId)) },
+                // Kept: the app starts again by the user's tap, as the check now passes.
+                onKeep = { SessionController.ended(null); keepChanges(changed.problems) {} },
                 onDismiss = { SessionController.ended(null) },
+            )
+        }
+        task.changedBeforeUpdate?.let { problems ->
+            FilesChangedDialog(
+                stringResource(R.string.update_files_changed_title), stringResource(R.string.update_files_changed_text),
+                remember(problems) { ChangedPackage.of(problems) }, stringResource(R.string.update_files_changed_reinstall),
+                onReinstall = { FlatpakTasks.answerChanged(); reinstallThenUpdate(problems) },
+                onKeep = { FlatpakTasks.answerChanged(); keepChanges(problems) { startDownload(FlatpakTask.UpdateAll) } },
+                onDismiss = FlatpakTasks::answerChanged,
             )
         }
         home.launchQuestions?.let { questions ->
@@ -545,11 +560,11 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { home.launchQuestions = null },
             )
         }
-        home.meteredQuestion?.let { task ->
+        home.meteredQuestion?.let { tasks ->
             MobileDataDialog(
                 // The answer holds for this network, so a download already waiting on it follows it too.
-                onDownload = { home.meteredQuestion = null; MobileDataConsent.allowNow(this); FlatpakTaskService.mobileDataChanged(); startTask(task) },
-                onWait = { home.meteredQuestion = null; MobileDataConsent.waitNow(this); FlatpakTaskService.mobileDataChanged(); startTask(task) },
+                onDownload = { home.meteredQuestion = null; MobileDataConsent.allowNow(this); FlatpakTaskService.mobileDataChanged(); tasks.forEach(::startTask) },
+                onWait = { home.meteredQuestion = null; MobileDataConsent.waitNow(this); FlatpakTaskService.mobileDataChanged(); tasks.forEach(::startTask) },
                 onDismiss = { home.meteredQuestion = null },
             )
         }
@@ -909,11 +924,30 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Starts a task that downloads, first doing what the mobile data setting says on a metered connection. */
-    private fun startDownload(task: FlatpakTask) {
+    private fun startDownload(task: FlatpakTask) = startDownloads(listOf(task))
+
+    /** [startDownload] for [tasks], in order, with one question for all of them. */
+    private fun startDownloads(tasks: List<FlatpakTask>) {
         when (mobileDataPolicy()) {
-            MobileData.ALWAYS -> startTask(task)
-            MobileData.ASK -> home.meteredQuestion = task
+            MobileData.ALWAYS -> tasks.forEach(::startTask)
+            MobileData.ASK -> home.meteredQuestion = tasks
             MobileData.NEVER -> Toast.makeText(this, R.string.mobile_data_blocked, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Records [problems]' changed files as the originals ([IntegrityGuard.keep]), then [then]. */
+    private fun keepChanges(problems: List<IntegrityGuard.Problem>, then: () -> Unit) {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { IntegrityGuard(this@MainActivity).keep(problems) }
+            then()
+        }
+    }
+
+    /** Reinstalls what [problems] changed, through as few apps as cover it, then updates everything. */
+    private fun reinstallThenUpdate(problems: List<IntegrityGuard.Problem>) {
+        lifecycleScope.launch {
+            val apps = withContext(Dispatchers.IO) { IntegrityGuard(this@MainActivity).appsToReinstall(problems) }
+            startDownloads(apps.map(FlatpakTask::Reinstall) + FlatpakTask.UpdateAll)
         }
     }
 

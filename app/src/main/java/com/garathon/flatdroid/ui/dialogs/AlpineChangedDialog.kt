@@ -2,17 +2,9 @@ package com.garathon.flatdroid.ui.dialogs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.garathon.flatdroid.R
@@ -22,8 +14,8 @@ import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /**
  * Alpine safe launch found changes ([AlpineChanges]): which files, and the two ways on. Reinstall
- * gives a new Alpine (Flatpaks kept); Keep it trusts the change. It can't be dismissed: nothing
- * runs in Alpine until one is chosen.
+ * gives a new Alpine (Flatpaks kept); Keep changes trusts the change after a second question. It
+ * can't be dismissed: nothing runs in Alpine until one is chosen.
  */
 @Composable
 fun AlpineChangedDialog(changes: AlpineChanges.Pending, onReinstall: () -> Unit, onKeep: () -> Unit) {
@@ -33,17 +25,10 @@ fun AlpineChangedDialog(changes: AlpineChanges.Pending, onReinstall: () -> Unit,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.alpine_changed_text, changes.program))
-                Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
-                    for (path in changes.paths) {
-                        Text(path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                    }
-                    val more = changes.lines - changes.paths.size
-                    if (more > 0) Text(stringResource(R.string.alpine_changed_more, more), style = MaterialTheme.typography.bodySmall)
-                }
+                ChangedPathsList(listOf(PathGroup(null, changes.paths, changes.lines - changes.paths.size)))
             }
         },
-        confirmButton = { Button(onClick = onReinstall) { Text(stringResource(R.string.alpine_changed_reinstall)) } },
-        dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.alpine_changed_keep)) } },
+        confirmButton = { SafeLaunchButtons(stringResource(R.string.alpine_changed_reinstall), onReinstall, onKeep, onCancel = null) },
     )
 }
 

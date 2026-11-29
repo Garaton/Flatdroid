@@ -95,8 +95,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** The same while Android's permission dialog, opened by an Allow, is up. */
     @Volatile var launchPermission: LaunchQuestions? = null
 
-    /** An install or update waiting for the answer to the mobile data question. */
-    var meteredQuestion by mutableStateOf<FlatpakTask?>(null)
+    /** Installs or updates waiting for the answer to the mobile data question, in order. */
+    var meteredQuestion by mutableStateOf<List<FlatpakTask>?>(null)
 
     private val _installLink = MutableStateFlow<String?>(null)
 

@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.session
 
+import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.setup.PackageGroup
@@ -62,10 +63,11 @@ sealed interface SessionState {
     /** What the user agreed to (an Electron swap, Alpine packages) is being downloaded and put in place. */
     data class Preparing(val appId: String, val detail: String, val fraction: Float?) : SessionState
     /**
-     * The file check found changed files before launch; [detail] lists the affected packages and
-     * the launch was refused. The reinstall path restores them by [appId] (see FlatpakTask.Reinstall).
+     * The file check found changed files before launch ([problems]) and the launch was refused.
+     * The reinstall path restores them by [appId] (see FlatpakTask.Reinstall); keeping them
+     * records them again ([IntegrityGuard.keep]).
      */
-    data class FilesChanged(val appId: String, val detail: String) : SessionState, Question
+    data class FilesChanged(val appId: String, val problems: List<IntegrityGuard.Problem>) : SessionState, Question
 
     /** No session runs: a launch stopped to ask the user something, which stays up until answered. */
     sealed interface Question

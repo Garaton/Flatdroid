@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -232,18 +231,6 @@ fun PackagesDialog(offer: SessionState.PackagesOffer, appName: String, downloadM
             Text(stringResource(text, appName, downloadMb) + if (metered) "\n\n" + stringResource(R.string.packages_metered) else "")
         },
         confirmButton = { Button(onClick = onAccept) { Text(stringResource(R.string.electron_download)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-/** The file check found changed files: the launch was refused; Reinstall restores the packages. */
-@Composable
-fun FilesChangedDialog(state: SessionState.FilesChanged, appName: String, onReinstall: () -> Unit, onDismiss: () -> Unit) {
-    FlatdroidAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.files_changed_title, appName)) },
-        text = { SelectionContainer { Text(state.detail, style = MaterialTheme.typography.bodyMedium) } },
-        confirmButton = { Button(onClick = onReinstall) { Text(stringResource(R.string.session_reinstall)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

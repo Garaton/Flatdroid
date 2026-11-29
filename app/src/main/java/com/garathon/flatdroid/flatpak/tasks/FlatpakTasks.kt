@@ -2,6 +2,7 @@ package com.garathon.flatdroid.flatpak.tasks
 
 import android.content.Context
 import com.garathon.flatdroid.R
+import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.settings.MeteredWait
 import com.garathon.flatdroid.util.debug.DebugLog
@@ -85,6 +86,8 @@ data class FlatpakTaskUi(
     val queue: List<FlatpakTask> = emptyList(),
     /** A catalog refresh joined the running or waiting update ([TaskQueue.joinsUpdate]): the update refreshes the catalog at its end. */
     val catalogWithUpdate: Boolean = false,
+    /** What Update all's file check found changed, so it didn't update: asked about until answered ([FlatpakTasks.answerChanged]). */
+    val changedBeforeUpdate: List<IntegrityGuard.Problem>? = null,
 ) {
     /**
      * How far the running task is, for a progress bar: Flatpak's percent of the current step, or
@@ -292,6 +295,12 @@ object FlatpakTasks {
     internal fun progress(fraction: Float?) = _ui.update { it.copy(progress = fraction?.coerceIn(0f, 1f)) }
 
     internal fun cancelling(phase: String) = _ui.update { it.copy(phase = phase, cancelling = true, meteredWait = null) }
+
+    /** Update all found [problems] and stopped: the user is asked what to do. */
+    internal fun changedBeforeUpdate(problems: List<IntegrityGuard.Problem>) = _ui.update { it.copy(changedBeforeUpdate = problems) }
+
+    /** The question about [FlatpakTaskUi.changedBeforeUpdate] was answered or dismissed. */
+    fun answerChanged() = _ui.update { it.copy(changedBeforeUpdate = null) }
 
     internal fun meteredWait(wait: MeteredWait?) = _ui.update { if (it.running == null || it.cancelling) it else it.copy(meteredWait = wait) }
 

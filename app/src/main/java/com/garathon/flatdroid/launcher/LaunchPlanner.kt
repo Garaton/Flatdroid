@@ -418,7 +418,7 @@ class LaunchPlanner(
      */
     private fun ldCache(base: File?, runtime: Deployment, deployments: List<Deployment>, extensions: List<Pair<String, MountedExtension>>): LdCache? {
         if (base == null) return null
-        if (!File(runtime.files, "bin/ldconfig").exists() || !File(runtime.files, "bin/sh").exists()) return null
+        if (!buildsLdCache(runtime.files)) return null
         fun paths(under: String) = extensions.filter { it.first == under }.mapNotNull { (b, ext) -> ext.addLdPath?.let { "$b/${ext.guestPath}/$it" } }
         val conf = (paths("/app") + listOf("include /app/etc/ld.so.conf", "/app/lib") + paths("/usr")).joinToString("\n", postfix = "\n")
         val key = sha256((deployments.map { it.dir.name } + conf).joinToString("\n")).take(16)
@@ -563,6 +563,9 @@ class LaunchPlanner(
 
     companion object {
         const val LD_CACHE = "ld.so.cache"
+
+        /** Whether a runtime with these [files] gets an [LdCache], bound over its `/etc/ld.so.cache`. */
+        fun buildsLdCache(files: File): Boolean = File(files, "bin/ldconfig").exists() && File(files, "bin/sh").exists()
         const val LD_CONF = "ld.so.conf"
 
         /**

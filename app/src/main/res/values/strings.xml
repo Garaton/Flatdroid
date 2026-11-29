@@ -342,7 +342,7 @@
     <string name="task_check_progress">Checking %1$s: %2$d/%3$d</string>
     <string name="task_log_changed">changed in %1$s: %2$s</string>
     <string name="task_log_removed_file">removed in %1$s: %2$s</string>
-    <string name="task_update_files_changed">Not updating: files of %1$s changed since they were installed, and an update would keep them. Start an affected app to reinstall what changed.</string>
+    <string name="task_update_files_changed">Not updating: files of %1$s changed since they were installed, and an update would keep them. Update all again to reinstall them or keep the changes.</string>
     <string name="task_reinstall_not_restored">Reinstalling didn\'t restore the changed files of %1$s: Flatpak reused its own local copy, which holds the same changes. Don\'t start the affected apps.</string>
     <string name="task_extra_data_changed_files">An extra-data script changed files of %1$s, which it may not. Reinstall the affected apps and don\'t start them before.</string>
     <string name="done_channel">Finished tasks</string>
@@ -457,8 +457,17 @@
     <string name="session_channel">Running app</string>
     <string name="session_checking_files">Checking: %1$s</string>
     <string name="session_listing_files">Listing: %1$s</string>
-    <string name="session_files_changed">Some files changed since this app was installed, so it was not started. Another app may have altered them. Reinstall restores the affected packages.</string>
-    <string name="session_files_changed_item" tools:ignore="PluralsCandidate">• %1$s: %2$d changed, %3$d removed</string>
+    <string name="session_files_changed">Some files changed since this app was installed, so it was not started. Another app may have altered them. Reinstall downloads the changed packages again.</string>
+    <string name="files_changed_package" tools:ignore="PluralsCandidate">%1$s (%2$s): %3$d changed, %4$d removed</string>
+    <string name="files_changed_kind_app">app</string>
+    <string name="files_changed_kind_runtime">runtime</string>
+    <string name="files_changed_removed_path">%1$s (removed)</string>
+    <string name="files_changed_keep">Keep changes</string>
+    <string name="files_changed_keep_title">Keep the changed files?</string>
+    <string name="files_changed_keep_text">The file check then takes them as the originals and stops reporting them. If another app made the changes, they stay in what runs. Keep only changes you made yourself.</string>
+    <string name="update_files_changed_title">Files changed before the update</string>
+    <string name="update_files_changed_text">These files changed since they were installed, so nothing was updated. Another app may have altered them. Reinstall downloads the changed packages again, then the update runs.</string>
+    <string name="update_files_changed_reinstall">Reinstall and update</string>
     <string name="session_reinstall">Reinstall</string>
     <string name="session_skip_check">Skip check</string>
     <string name="files_changed_title">%1$s\'s files changed</string>
@@ -544,7 +553,6 @@
     <string name="alpine_changed_text">While %1$s ran, these of Alpine\'s files changed. Flatdroid runs nothing in Alpine until you choose. Reinstalling Alpine keeps your Flatpaks and their data, and removes Alpine packages you added.</string>
     <string name="alpine_changed_more">and %1$d more</string>
     <string name="alpine_changed_reinstall">Reinstall Alpine</string>
-    <string name="alpine_changed_keep">Keep it</string>
     <string name="alpine_changed_refused">An Alpine program changed Alpine\'s files. Reinstall Alpine or keep it first.</string>
     <string name="launch_alpine_program_missing">This Alpine program isn\'t installed any more.</string>
     <string name="session_checking_alpine">Recording Alpine\'s files</string>

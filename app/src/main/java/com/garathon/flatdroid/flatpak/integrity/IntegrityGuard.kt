@@ -40,11 +40,13 @@ class IntegrityGuard(context: Context) {
          */
         val OVERRIDDEN_PATHS: Set<String> = LaunchPlanner.ETC_OVERRIDES.map { "etc/$it" }.toSet()
 
+        /** [OVERRIDDEN_PATHS], and `/etc/ld.so.cache` where the launcher binds its own over it ([LaunchPlanner.buildsLdCache]). */
+        fun overriddenPaths(files: File): Set<String> =
+            if (LaunchPlanner.buildsLdCache(files)) OVERRIDDEN_PATHS + "etc/${LaunchPlanner.LD_CACHE}" else OVERRIDDEN_PATHS
+
         /** How a changed `metadata` (beside `files/`) is reported among the changed paths. */
         const val METADATA = "../metadata"
     }
-
-    private val ignore = OVERRIDDEN_PATHS
 
     /**
      * Records the baseline of each deployment [appId] uses that doesn't have one yet (manifests are
@@ -79,7 +81,8 @@ class IntegrityGuard(context: Context) {
         if (check.metadataMatches(commit, metadata) == null) check.baselineMetadata(commit, metadata)
         if (check.hasBaseline(commit)) return
         val progress = starting()
-        check.baseline(commit, File(dir, "files"), ignore, progress)
+        val files = File(dir, "files")
+        check.baseline(commit, files, overriddenPaths(files), progress)
     }
 
     /**
@@ -122,6 +125,7 @@ class IntegrityGuard(context: Context) {
                 false -> true
             }
             val progress = { done: Int, total: Int -> onProgress(d.ref, done, total) }
+            val ignore = overriddenPaths(d.files)
             val diff = check.verify(d.dir.name, d.files, ignore, progress, cancelled)
             if (diff == null) {
                 // First time (or install predating the check): trust the current files as the baseline.
@@ -147,7 +151,36 @@ class IntegrityGuard(context: Context) {
      * baseline. Only those paths, and only where the same commit is still deployed; every other
      * file must match.
      */
-    fun adoptRedownloaded(problems: List<Problem>) {
+    fun adoptRedownloaded(problems: List<Problem>) = rerecord(problems)
+
+    /**
+     * The user keeps [problems]' changes: their paths (and metadata) are recorded again as they
+     * are now, so the check takes them as the originals. Every other file must still match.
+     */
+    fun keep(problems: List<Problem>) = rerecord(problems)
+
+    /**
+     * Installed apps whose reinstalls ([com.garathon.flatdroid.flatpak.tasks.FlatpakTask.Reinstall])
+     * together restore every deployment of [problems], as few as this finds: each changed app
+     * itself, then an app for each runtime or extension no chosen app uses yet.
+     */
+    fun appsToReinstall(problems: List<Problem>): List<String> {
+        val left = problems.map { it.deployment.dir.name }.toMutableSet()
+        val chosen = mutableListOf<String>()
+        val uses = installation.appIds().associateWith { id -> installation.deploymentsFor(id).map { it.dir.name }.toSet() }
+        fun choose(id: String) {
+            chosen += id
+            left -= uses[id].orEmpty()
+        }
+        problems.filter { it.deployment.kind == "app" && it.ref.name in uses }.forEach { choose(it.ref.name) }
+        for (p in problems) {
+            if (p.deployment.dir.name !in left) continue
+            uses.entries.firstOrNull { p.deployment.dir.name in it.value }?.let { choose(it.key) }
+        }
+        return chosen.distinct()
+    }
+
+    private fun rerecord(problems: List<Problem>) {
         for (p in problems) {
             val d = p.deployment
             if (!d.dir.isDirectory) continue

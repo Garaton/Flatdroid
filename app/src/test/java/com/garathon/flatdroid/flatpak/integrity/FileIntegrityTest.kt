@@ -182,4 +182,15 @@ class FileIntegrityTest {
         assertFalse(L2s.inStore("/sdcard/.l2s/.l2s.a0001", store))
         assertEquals(null, L2s.storedName("/sdcard/.l2s/.l2s.a0001", store))
     }
+
+    @Test
+    fun ldCacheIsLeftOutOnlyWhereTheLauncherBindsItsOwn() {
+        val files = tmp.newFolder("runtime")
+        assertFalse("etc/ld.so.cache" in IntegrityGuard.overriddenPaths(files))
+        File(files, "bin").mkdirs()
+        File(files, "bin/ldconfig").writeText("x")
+        File(files, "bin/sh").writeText("x")
+        val paths = IntegrityGuard.overriddenPaths(files)
+        assertTrue("etc/ld.so.cache" in paths && IntegrityGuard.OVERRIDDEN_PATHS.all { it in paths })
+    }
 }

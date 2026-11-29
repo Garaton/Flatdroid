@@ -741,9 +741,7 @@ class FlatpakLauncher(private val context: Context) {
             p.tampered.forEach { SessionController.log("[flatdroid] changed in ${p.ref.name}: ${FileIntegrity.escape(it)}") }
             p.removed.forEach { SessionController.log("[flatdroid] removed in ${p.ref.name}: ${FileIntegrity.escape(it)}") }
         }
-        val detail = context.getString(R.string.session_files_changed) + "\n" +
-            problems.joinToString("\n") { context.getString(R.string.session_files_changed_item, it.ref.name, it.tampered.size, it.removed.size) }
-        SessionController.filesChanged(SessionState.FilesChanged(appId, detail))
+        SessionController.filesChanged(SessionState.FilesChanged(appId, problems))
         return false
     }
 
