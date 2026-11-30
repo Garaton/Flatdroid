@@ -392,7 +392,7 @@ class SessionService : Service() {
         return NotificationCompat.Builder(this, ASK_CHANNEL_ID)
             .setSmallIcon(icon)
             .setContentTitle(getString(title, label(appId)))
-            .setContentText(getString(if (sensor == Sensor.SCREEN) R.string.ask_screen_notification else R.string.ask_request_notification))
+            .setContentText(getString(R.string.ask_request_notification))
             .setDeleteIntent(deny)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             // Its own group, so Android doesn't bundle it with the session's and hide its buttons.

@@ -80,7 +80,7 @@
     <string name="mobile_data_download">Download</string>
     <string name="mobile_data_blocked">Downloads on mobile data are off. Change this in Flatdroid\'s settings under Flatpak.</string>
     <string name="metered_pause_title">Continue on mobile data?</string>
-    <string name="metered_pause_text">The connection is metered now, so the download is paused. It goes on by itself on Wi-Fi.</string>
+    <string name="metered_pause_text">The connection is metered now, so the download is paused.</string>
     <string name="metered_continue">Continue on mobile data</string>
     <string name="metered_wait_wifi">Wait for Wi-Fi</string>
     <string name="settings_use_default">Use the default</string>
@@ -123,12 +123,12 @@
     <string name="storage_part_apps">Apps</string>
     <string name="storage_part_app_data">App data</string>
     <string name="app_settings_xwayland">Xwayland</string>
-    <string name="app_settings_xwayland_hint">Also offers X11 while the app runs on Wayland, for programs it starts that only use X11, such as a launcher\'s games. They run slower than with Force X11.</string>
+    <string name="app_settings_xwayland_hint">Offers X11 through Xwayland while the app runs on Wayland. Useful for apps which start X11 children. Runs worse than Force X11.</string>
     <string name="app_settings_terminal">Terminal</string>
-    <string name="app_settings_terminal_hint">A shell where the app runs, with the app\'s access but in its app home.</string>
-    <string name="app_settings_open_terminal">Open terminal</string>
-    <string name="app_settings_app_home_hint">Copies files you pick into the app home, or saves files from it to your phone.</string>
-    <string name="app_settings_app_data_hint">The app\'s own settings and data, without its home. The zip has desktop Flatpak\'s layout, so it can move to another device or a computer.</string>
+    <string name="app_settings_terminal_hint">Shell access to the app home under the same permissions as the app.</string>
+    <string name="app_settings_open_terminal">Open app shell</string>
+    <string name="app_settings_app_home_hint">Move files between the app home, and Android\'s storage.</string>
+    <string name="app_settings_app_data_hint">The data the app itself maintains between sessions. This could include it\'s own settings, information from previous sessions, etc.</string>
     <string name="storage_part_home">App home</string>
     <string name="storage_home_files">Files in app home</string>
     <string name="storage_part_homes">App homes</string>
@@ -220,8 +220,8 @@
     <string name="reset_keep">Keep installed Flatpaks</string>
     <string name="reset_remove">Remove Flatpaks, keep app data</string>
     <string name="reset_wipe">Wipe everything</string>
-    <string name="reset_keep_hint">Flatpaks and their data (settings, homes, etc) stay downloaded within Flatdroid to be used again after the reset. Alpine packages you added are downloaded and added again. Caches are cleared.</string>
-    <string name="reset_remove_hint">Flatpaks and all runtimes are removed, however their data stays (settings, home, etc). Caches are cleared.</string>
+    <string name="reset_keep_hint">Flatpaks and their data (settings, homes, etc) stay downloaded within Flatdroid to be used again after the reset. Alpine packages you added are downloaded and added again.</string>
+    <string name="reset_remove_hint">Flatpaks and all runtimes are removed, however their data stays (settings, home, etc).</string>
     <string name="reset_wipe_hint">Everything in Flatdroid is wiped (Alpine, Flatpak apps and data), and you start from a clean slate. The only thing that remains the same is Flatdroid\'s own global settings.</string>
     <string name="reset_confirm">Reset</string>
     <string name="cancel">Cancel</string>
@@ -342,9 +342,9 @@
     <string name="task_check_progress">Checking %1$s: %2$d/%3$d</string>
     <string name="task_log_changed">changed in %1$s: %2$s</string>
     <string name="task_log_removed_file">removed in %1$s: %2$s</string>
-    <string name="task_update_files_changed">Not updating: files of %1$s changed since they were installed, and an update would keep them. Update all again to reinstall them or keep the changes.</string>
-    <string name="task_reinstall_not_restored">Reinstalling didn\'t restore the changed files of %1$s: Flatpak reused its own local copy, which holds the same changes. Don\'t start the affected apps.</string>
-    <string name="task_extra_data_changed_files">An extra-data script changed files of %1$s, which it may not. Reinstall the affected apps and don\'t start them before.</string>
+    <string name="task_update_files_changed">Not updating: files of %1$s changed since they were installed.</string>
+    <string name="task_reinstall_not_restored">Reinstalling didn\'t restore the changed files of %1$s.</string>
+    <string name="task_extra_data_changed_files">An extra-data script changed files of %1$s, which it is not allowed to.</string>
     <string name="done_channel">Finished tasks</string>
     <plurals name="tasks_done">
         <item quantity="one">%1$d task done</item>
@@ -404,7 +404,7 @@
     <string name="task_timed_out">Timed out</string>
     <string name="task_alpine_installing">Adding Alpine packages: %1$s</string>
     <string name="task_alpine_removing">Removing Alpine packages: %1$s</string>
-    <string name="task_alpine_own_package">%1$s is one of Flatdroid\'s own packages and stays</string>
+    <string name="task_alpine_own_package">%1$s is one of Flatdroid\'s own packages and cannot be removed</string>
     <string name="task_log_done">(done)</string>
     <string name="task_log_failed">(%1$s)</string>
     <string name="task_log_cleanup_failed">(clean-up failed: %1$s)</string>
@@ -477,7 +477,6 @@
     <string name="screen_request_title">%1$s wants to share your screen</string>
     <string name="camera_request_title">%1$s wants to use the camera</string>
     <string name="ask_request_notification">Your answer holds until the app is closed. Swiping this away denies it.</string>
-    <string name="ask_screen_notification">Android asks next. Sharing stops when the app stops using the screen. Swiping this away denies it until the app is closed.</string>
     <string name="mic_launch_title">Allow %1$s to use the microphone?</string>
     <string name="mic_launch_text">Notifications are off, so Flatdroid can\'t ask when the app records. Your answer holds until the app is closed.</string>
     <string name="camera_launch_title">Allow %1$s to use the camera?</string>
@@ -511,7 +510,7 @@
     <string name="session_username">Username: %1$s</string>
     <string name="session_copy_password">Copy password</string>
     <string name="session_open_viewer">Open viewer</string>
-    <!-- Flatdroid's own viewer: the app itself is what opens. -->
+    <!-- Flatdroid\'s own viewer: the app itself is what opens. -->
     <string name="session_open_app">Open app</string>
     <string name="session_stop">Stop</string>
     <string name="session_ended">%1$s has closed.</string>
@@ -550,7 +549,7 @@
     <string name="security_alpine_safe_launch">Alpine safe launch</string>
     <string name="security_alpine_safe_launch_hint">Alpine programs can change Alpine\'s own files, which Flatdroid runs later with more access. Flatdroid records those files before each Alpine program starts and compares them when it ends. Off, a change goes unnoticed.</string>
     <string name="alpine_changed_title">Alpine was changed</string>
-    <string name="alpine_changed_text">While %1$s ran, these of Alpine\'s files changed. Flatdroid runs nothing in Alpine until you choose. Reinstalling Alpine keeps your Flatpaks and their data, and removes Alpine packages you added.</string>
+    <string name="alpine_changed_text">While %1$s ran, these of Alpine\'s files changed. Nothing will run until you make a decision. Reinstalling Alpine keeps your Flatpaks and Alpine apps (reinstalled after), it just takes some time.</string>
     <string name="alpine_changed_more">and %1$d more</string>
     <string name="alpine_changed_reinstall">Reinstall Alpine</string>
     <string name="alpine_changed_refused">An Alpine program changed Alpine\'s files. Reinstall Alpine or keep it first.</string>
