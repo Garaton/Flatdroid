@@ -2,7 +2,7 @@ package com.garathon.flatdroid.viewer
 
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.input.Keysyms
-import com.garathon.flatdroid.viewer.protocol.RfbClient
+import com.garathon.flatdroid.viewer.protocol.Display
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.concurrent.thread
@@ -19,7 +19,7 @@ import kotlin.math.sin
  * 128-line document it makes first), `pointer` (the pointer circling, no buttons), `watch` (no
  * input: an app that animates by itself).
  */
-class ViewerBench(private val settings: BenchSettings, private val client: RfbClient) {
+class ViewerBench(private val settings: BenchSettings, private val client: Display) {
     private val pending = ConcurrentLinkedQueue<Long>()
     private val latencies = mutableListOf<Long>()
     @Volatile private var measuring = false

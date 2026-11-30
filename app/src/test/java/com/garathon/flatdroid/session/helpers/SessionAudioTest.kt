@@ -27,7 +27,7 @@ class SessionAudioTest {
     @Test
     fun helpersGetSoundAndResampler() {
         assertEquals(
-            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off"),
+            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off", "off"),
             SessionScript.command("1000x1400", 30, sound = true, Resampler.FAST, sessionBus = true, camera = true),
         )
         assertEquals(
@@ -36,8 +36,8 @@ class SessionAudioTest {
             SessionScript.command("1000x1400", 30, sound = false, Resampler.STANDARD, sessionBus = false, camera = true).subList(5, 9),
         )
         // Xwayland only in a Wayland session.
-        assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = true, xwayland = true).last())
-        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = false, xwayland = true).last())
+        assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = true, xwayland = true)[16])
+        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = false, xwayland = true)[16])
     }
 
     @Test
@@ -94,8 +94,13 @@ class SessionAudioTest {
         // labwc always runs behind a filter without Internet sockets, whatever the viewer: it parses what the app sends.
         val lines = text.lines().map { it.trim() }
         val labwc = lines.filter { "/usr/bin/labwc" in it }
-        assertEquals(2, labwc.size)
+        assertEquals(3, labwc.size)
         assertTrue(labwc.all { " --no-inet -- /usr/bin/labwc" in it })
+        // Frames straight from labwc (debug builds' prototype): labwc sets the output's mode, no wayvnc is waited for.
+        assertTrue(lines.any { it == "\"/usr/bin/wlr-randr ${'$'}wl_mode\" &" })
+        assertTrue("[ \"${'$'}direct_frames\" = on ] || wait_socket /run/flatdroid/vnc/wayvncctl wayvnc" in lines)
+        assertEquals("on", SessionScript.command("1000x1400", 30, false, Resampler.FAST, true, wayland = true, directFrames = true)[17])
+        assertEquals("off", SessionScript.command("1000x1400", 30, false, Resampler.FAST, true, wayland = true, externalViewer = true, directFrames = true)[17])
         // Flatdroid's viewer: wayvnc starts under labwc, on a Unix socket, with no login.
         assertTrue("-f ${'$'}frame_rate -u /run/flatdroid/vnc/vnc.sock" in text)
         // An external viewer: wayvnc listens on the port with the login, so the script starts it (after the output's mode is set), unfiltered.

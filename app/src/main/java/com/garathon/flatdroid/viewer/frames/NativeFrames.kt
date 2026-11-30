@@ -34,8 +34,9 @@ import java.io.InputStream
  * session's processes moved to slow cores). Nothing is shown until [useSurface]. Android 10 and later.
  */
 @RequiresApi(Build.VERSION_CODES.Q)
-class NativeFrames private constructor(private val descriptor: ParcelFileDescriptor) : PixelSink, FrameDrawer {
-    private val fd = descriptor.fd
+class NativeFrames private constructor(private val descriptor: ParcelFileDescriptor?) : PixelSink, FrameDrawer, SharedFrame {
+    /** The connection read from; -1 for frames the compositor copies into shared memory ([share]). */
+    private val fd = descriptor?.fd ?: -1
 
     override val input = object : InputStream() {
         // The buffer is the frame's own (one per connection); 0 once the connection ended.
@@ -65,8 +66,8 @@ class NativeFrames private constructor(private val descriptor: ParcelFileDescrip
     private val rounded = Rect()
 
     /** The connection ended (reading thread). */
-    fun close() {
-        runCatching { descriptor.close() }
+    override fun close() {
+        runCatching { descriptor?.close() }
         Handler(Looper.getMainLooper()).post {
             useSurface(null)
             val handle = frame
@@ -104,6 +105,28 @@ class NativeFrames private constructor(private val descriptor: ParcelFileDescrip
         if (posting.isEmpty) return
         val start = if (postMeter != null) System.nanoTime() else 0L
         post(frame, posting.left, posting.top, posting.right, posting.bottom)
+        postMeter?.invoke(System.nanoTime() - start)
+    }
+
+    /**
+     * The frame becomes [width]×[height] of shared memory, all black: the descriptor the compositor
+     * copies frames into ([memfd], else ashmem), as RGBX or, with [bgra], as XRGB8888's bytes (blue
+     * first). The caller closes it once sent. Reading thread.
+     */
+    override val keepsPixels get() = false
+
+    override fun share(width: Int, height: Int, memfd: Boolean, bgra: Boolean): ParcelFileDescriptor {
+        val fd = share(frame, width, height, memfd, bgra)
+        if (fd < 0) throw IOException("no shared memory for a ${width}x$height screen")
+        this.width = width
+        this.height = height
+        return ParcelFileDescriptor.adoptFd(fd)
+    }
+
+    /** The compositor changed the shared frame within this rectangle: shown now. Reading thread. */
+    override fun posted(fb: Framebuffer, left: Int, top: Int, right: Int, bottom: Int) {
+        val start = if (postMeter != null) System.nanoTime() else 0L
+        post(frame, left, top, right, bottom)
         postMeter?.invoke(System.nanoTime() - start)
     }
 
@@ -183,11 +206,18 @@ class NativeFrames private constructor(private val descriptor: ParcelFileDescrip
             }.onFailure { DebugLog.w { "Viewer: no native frames: $it" } }.getOrNull()
         }
 
+        /** A [NativeFrames] the compositor copies into ([share]), or null where it can't run. */
+        fun shared(): NativeFrames? = runCatching {
+            System.loadLibrary("fdview")
+            NativeFrames(null)
+        }.onFailure { DebugLog.w { "Viewer: no native frames: $it" } }.getOrNull()
+
         @JvmStatic private external fun readByte(fd: Int, frame: Long): Int
         @JvmStatic private external fun readBytes(fd: Int, frame: Long, to: ByteArray, offset: Int, length: Int): Int
         @JvmStatic private external fun create(): Long
         @JvmStatic private external fun destroy(frame: Long)
         @JvmStatic private external fun resize(frame: Long, width: Int, height: Int): Boolean
+        @JvmStatic private external fun share(frame: Long, width: Int, height: Int, memfd: Boolean, bgra: Boolean): Int
         @JvmStatic private external fun readRect(fd: Int, frame: Long, x: Int, y: Int, width: Int, height: Int): Int
         @JvmStatic private external fun moveRect(frame: Long, sx: Int, sy: Int, x: Int, y: Int, width: Int, height: Int)
         @JvmStatic private external fun profile(frame: Long, bands: Int, columns: Boolean, out: IntArray)

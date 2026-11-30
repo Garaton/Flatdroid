@@ -22,6 +22,7 @@ import com.garathon.flatdroid.settings.UserSettings
 import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.viewer.ViewerSize
+import com.garathon.flatdroid.viewer.ViewerDebug
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -84,6 +85,7 @@ class AlpineShell(private val context: Context) {
                     "${width}x$height", frameRate, sound = false, Resampler.FAST, sessionBus = false,
                     clipboard = app.sharesClipboard, wayland = true, externalViewer = externalViewer,
                     interfaceSize = app.interfaceSize, memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = true,
+                    directFrames = ViewerDebug.frameSource(context.cacheDir) != null,
                 ),
                 sound = false,
                 Fdsec.Filter(extraSyscalls = security.extraSyscallFilter),

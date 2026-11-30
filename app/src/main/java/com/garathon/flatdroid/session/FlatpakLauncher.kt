@@ -108,6 +108,7 @@ import com.garathon.flatdroid.util.io.httpDownload
 import com.garathon.flatdroid.util.io.sha256
 import com.garathon.flatdroid.util.io.writeAtomically
 import com.garathon.flatdroid.util.io.writeTextAtomically
+import com.garathon.flatdroid.viewer.ViewerDebug
 import java.io.File
 import java.io.IOException
 import java.util.TimeZone
@@ -393,6 +394,7 @@ class FlatpakLauncher(private val context: Context) {
                     externalViewer = externalViewer, interfaceSize = if (plan.scales) settings.interfaceSize else 100,
                     memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = plan.terminal, glx = plan.glx,
                     xwayland = plan.xwayland,
+                    directFrames = ViewerDebug.frameSource(context.cacheDir) != null,
                 ),
                 audio,
                 Fdsec.Filter(extraSyscalls = security.extraSyscallFilter),

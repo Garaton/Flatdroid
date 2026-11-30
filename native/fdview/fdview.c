@@ -2,20 +2,28 @@
  * The embedded viewer's frames: RFB pixels read from the socket straight into one frame in memory,
  * and each update's changed area copied from it into the next buffer of a surface's queue, which
  * Android's compositor shows as it is (placed and scaled by the compositor, nothing drawn by the
- * app). Called from viewer/frames/NativeFrames.kt, on Android 10 and later only.
+ * app). Called from viewer/frames/NativeFrames.kt, on Android 10 and later only. The frame can
+ * also be shared memory the compositor copies into itself ([share]), so nothing is read at all.
  */
 #include <android/hardware_buffer.h>
 #include <android/native_window_jni.h>
+#include <android/sharedmem.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define FN(name) Java_com_garathon_flatdroid_viewer_frames_NativeFrames_##name
 #define BYTES_PER_PIXEL 4
+/* Android's HAL_PIXEL_FORMAT_BGRA_8888: a compositor's XRGB8888 frame as it is in memory. The
+ * layer is opaque, so the unused byte is never read as alpha. */
+#define FORMAT_BGRA_8888 5
 
 #define INPUT_SIZE (256 * 1024)
 
@@ -30,7 +38,10 @@ struct frame {
     pthread_mutex_t lock;
     pthread_mutex_t posting;
     uint8_t *pixels; /* width x height, no padding */
+    size_t mapped; /* the pixels' size when they are a shared mapping ([share]); 0 when allocated */
     int width, height;
+    int format; /* the window's buffers' format: RGBX, or BGRA for a shared XRGB8888 frame */
+    int window_format; /* the format its buffers were set to */
     ANativeWindow *window;
     int window_width, window_height; /* the size its buffers were set to */
     /* The connection's reading (one reading thread): few system calls for many small rows. Each connection has its own frame, so a reader still unwinding from the last one can't share it. */
@@ -106,6 +117,13 @@ JNIEXPORT jlong JNICALL FN(create)(JNIEnv *env, jclass cls) {
     return (jlong)(intptr_t)f;
 }
 
+static void release_pixels(struct frame *f) {
+    if (f->mapped != 0) munmap(f->pixels, f->mapped);
+    else free(f->pixels);
+    f->pixels = NULL;
+    f->mapped = 0;
+}
+
 /* The connection ended and the window is gone. */
 JNIEXPORT void JNICALL FN(destroy)(JNIEnv *env, jclass cls, jlong handle) {
     (void)env; (void)cls;
@@ -113,7 +131,7 @@ JNIEXPORT void JNICALL FN(destroy)(JNIEnv *env, jclass cls, jlong handle) {
     if (f->window != NULL) ANativeWindow_release(f->window);
     pthread_mutex_destroy(&f->lock);
     pthread_mutex_destroy(&f->posting);
-    free(f->pixels);
+    release_pixels(f);
     free(f);
 }
 
@@ -123,11 +141,48 @@ JNIEXPORT jboolean JNICALL FN(resize)(JNIEnv *env, jclass cls, jlong handle, jin
     struct frame *f = FRAME(handle);
     uint8_t *pixels = calloc((size_t)width * (size_t)height, BYTES_PER_PIXEL);
     if (pixels == NULL) return JNI_FALSE;
-    free(f->pixels);
+    release_pixels(f);
     f->pixels = pixels;
     f->width = width;
     f->height = height;
+    f->format = AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
     return JNI_TRUE;
+}
+
+/*
+ * A new size whose pixels are shared memory, all black: memfd ([memfd], kernel 3.17 and later) or
+ * ashmem. The descriptor, for the compositor to copy frames into, or -1. The caller owns it; the
+ * frame keeps its own mapping.
+ */
+JNIEXPORT jint JNICALL FN(share)(JNIEnv *env, jclass cls, jlong handle, jint width, jint height, jboolean memfd, jboolean bgra) {
+    (void)env; (void)cls;
+    struct frame *f = FRAME(handle);
+    if (width <= 0 || height <= 0) return -1;
+    size_t size = (size_t)width * (size_t)height * BYTES_PER_PIXEL;
+    int fd;
+    if (memfd) {
+        /* Sealed against shrinking: the compositor can't take pages from under this process. */
+        fd = (int)syscall(__NR_memfd_create, "flatdroid-frame", 1 /* MFD_CLOEXEC */ | 2 /* MFD_ALLOW_SEALING */);
+        if (fd >= 0 && (ftruncate(fd, (off_t)size) != 0 || fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0)) {
+            close(fd);
+            fd = -1;
+        }
+    } else {
+        fd = ASharedMemory_create("flatdroid-frame", size);
+    }
+    if (fd < 0) return -1;
+    void *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (pixels == MAP_FAILED) {
+        close(fd);
+        return -1;
+    }
+    release_pixels(f);
+    f->pixels = pixels;
+    f->mapped = size;
+    f->width = width;
+    f->height = height;
+    f->format = bgra ? FORMAT_BGRA_8888 : AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+    return fd;
 }
 
 /* Reads a Raw rectangle from fd into the frame; 0, or -1 when the connection ended. */
@@ -196,7 +251,7 @@ JNIEXPORT jboolean JNICALL FN(attach)(JNIEnv *env, jclass cls, jlong handle, job
     pthread_mutex_lock(&f->lock);
     ANativeWindow *old = f->window;
     f->window = window;
-    f->window_width = f->window_height = 0;
+    f->window_width = f->window_height = f->window_format = 0;
     pthread_mutex_unlock(&f->lock);
     if (old != NULL) ANativeWindow_release(old); /* a post still holding it keeps its own reference */
     return surface == NULL || window != NULL;
@@ -217,9 +272,10 @@ JNIEXPORT void JNICALL FN(post)(JNIEnv *env, jclass cls, jlong handle, jint left
     int resized = 0;
     if (window != NULL) {
         ANativeWindow_acquire(window);
-        resized = f->width != f->window_width || f->height != f->window_height;
+        resized = f->width != f->window_width || f->height != f->window_height || f->format != f->window_format;
         f->window_width = f->width;
         f->window_height = f->height;
+        f->window_format = f->format;
     }
     pthread_mutex_unlock(&f->lock);
     if (window == NULL || f->pixels == NULL) {
@@ -227,7 +283,12 @@ JNIEXPORT void JNICALL FN(post)(JNIEnv *env, jclass cls, jlong handle, jint left
         pthread_mutex_unlock(&f->posting);
         return;
     }
-    if (resized) ANativeWindow_setBuffersGeometry(window, f->width, f->height, AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
+    if (resized) ANativeWindow_setBuffersGeometry(window, f->width, f->height, f->format);
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right > f->width) right = f->width;
+    if (bottom > f->height) bottom = f->height;
+    if (right <= left || bottom <= top) left = top = right = bottom = 0;
     ANativeWindow_Buffer out;
     ARect dirty = { left, top, right, bottom };
     if (ANativeWindow_lock(window, &out, &dirty) == 0) {

@@ -38,7 +38,7 @@ import com.garathon.flatdroid.viewer.input.ScrollSpeed
 import com.garathon.flatdroid.viewer.input.TouchGestures
 import com.garathon.flatdroid.viewer.input.ViewerKeys
 import com.garathon.flatdroid.viewer.protocol.Rfb
-import com.garathon.flatdroid.viewer.protocol.RfbClient
+import com.garathon.flatdroid.viewer.protocol.Display
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -217,7 +217,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private val gestures = TouchGestures(this, config.scaledTouchSlop.toFloat(), ViewerConnection.WHEEL_NOTCH)
 
     /** The connection's client, from the last frame: a scroll measurement reads its framebuffer. */
-    private var client: RfbClient? = null
+    private var client: Display? = null
     /**
      * While an app's scroll speed down or across is still being learnt
      * ([ViewerConnection.measuringScroll]), a drag is measured that way ([Measure]). The drag
@@ -318,7 +318,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     // ---- Frames
 
-    override fun frame(client: RfbClient, frames: FrameDrawer) {
+    override fun frame(client: Display, frames: FrameDrawer) {
         this.client = client
         if (frames !== this.frames) {
             this.frames?.useSurface(null)
@@ -372,7 +372,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         if (!onSurface) invalidate()
     }
 
-    /** Places the frame on the surface as [matrix] says. Under [RfbClient.frameLock]. */
+    /** Places the frame on the surface as [matrix] says. Under [Display.frameLock]. */
     private fun showFrame() {
         if (frameWidth == 0) return
         destination.set(0f, 0f, frameWidth.toFloat(), frameHeight.toFloat())

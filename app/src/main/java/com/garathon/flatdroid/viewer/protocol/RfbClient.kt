@@ -76,13 +76,13 @@ class RfbClient(
     private val copyRectMeter: ((pixels: Int, nanos: Long) -> Unit)? = null,
     /** Takes the pixels instead of [framebuffer], and is what the connection is read through. */
     private val pixelSink: PixelSink? = null,
-) {
+) : Display {
     private val input = DataInputStream(pixelSink?.input ?: input.buffered(64 * 1024))
     private val sendLock = Any()
     /** Held while an update is written into [framebuffer]; whoever copies it out holds it too. */
-    val frameLock = Any()
+    override val frameLock = Any()
 
-    var framebuffer: Framebuffer = Framebuffer(1, 1)
+    override var framebuffer: Framebuffer = Framebuffer(1, 1)
         private set
     var name: String = ""
         private set
@@ -125,9 +125,9 @@ class RfbClient(
         send(Rfb.updateRequest(incremental, left, top, width.coerceIn(0, fb.width - left), height.coerceIn(0, fb.height - top)))
     }
 
-    fun key(down: Boolean, keysym: Int) = send(Rfb.keyEvent(down, keysym))
+    override fun key(down: Boolean, keysym: Int) = send(Rfb.keyEvent(down, keysym))
 
-    fun pointer(buttons: Int, x: Int, y: Int) = send(Rfb.pointerEvent(buttons, x, y))
+    override fun pointer(buttons: Int, x: Int, y: Int) = send(Rfb.pointerEvent(buttons, x, y))
 
     /** Asks the server for a new desktop size; it answers with a desktop-size update (or refuses it, keeping the size). */
     fun resize(width: Int, height: Int) {

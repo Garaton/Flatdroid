@@ -2,7 +2,7 @@ package com.garathon.flatdroid.viewer
 
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.frames.TileFrames
-import com.garathon.flatdroid.viewer.protocol.RfbClient
+import com.garathon.flatdroid.viewer.protocol.Display
 import java.io.File
 import java.util.Locale
 import java.util.Properties
@@ -41,6 +41,16 @@ object ViewerDebug {
     /** `clickReleaseMs=10`: how long a tap holds the button, read at each tap (tuning). */
     fun clickReleaseMs(cacheDir: File): Long? = read(cacheDir).getProperty("clickReleaseMs")?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
 
+    /**
+     * `frames=ext` or `frames=wlr`: a Wayland session's frames straight from the compositor, through
+     * `ext-image-copy-capture-v1` or `wlr-screencopy-unstable-v1`, without wayvnc (prototype; read
+     * at launch and when the viewer connects). Null: wayvnc, as in release builds.
+     */
+    fun frameSource(cacheDir: File): String? = read(cacheDir).getProperty("frames")?.trim()?.takeIf { it == "ext" || it == "wlr" }
+
+    /** `shm=ashmem`: the shared frame is ashmem instead of memfd ([frameSource]). */
+    fun memfdFrames(cacheDir: File): Boolean = read(cacheDir).getProperty("shm")?.trim() != "ashmem"
+
     /** `tiles=192`: [TileFrames] of that size, whatever the device could do. */
     fun tileSize(cacheDir: File): Int? = read(cacheDir).getProperty("tiles")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 
@@ -57,7 +67,7 @@ object ViewerDebug {
 
 
     /** Starts the benchmark, if the file asks for one; [zoom] zooms the view in for it. */
-    fun connected(client: RfbClient, cacheDir: File, zoom: (Float) -> Unit) {
+    fun connected(client: Display, cacheDir: File, zoom: (Float) -> Unit) {
         since = 0L
         bench = BenchSettings.from(read(cacheDir))?.let { settings ->
             if (settings.zoom > 1f) zoom(settings.zoom)

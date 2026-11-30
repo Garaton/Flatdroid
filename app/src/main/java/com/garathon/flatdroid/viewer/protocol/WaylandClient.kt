@@ -46,17 +46,39 @@ object WaylandWire {
 
     private fun int(value: Int) = ByteBuffer.allocate(4).order(ORDER).putInt(value).array()
 
-    /** An XKB keymap with [keysyms], each on its own key: key code 9 (Wayland's 1) for the first. */
+    /**
+     * An XKB keymap with [keysyms], each on its own key: key code 9 (Wayland's 1) for the first.
+     * Shift, Control, Alt and Super keys among them also set their modifier.
+     */
     fun keymap(keysyms: List<Int>): String {
         val codes = keysyms.indices.joinToString("") { "<K${it + 1}> = ${it + 9}; " }
         val symbols = keysyms.withIndex().joinToString("") { (i, keysym) -> "key <K${i + 1}> {[ 0x${keysym.toString(16)} ]}; " }
+        val modifiers = MODIFIERS.entries.joinToString("") { (modifier, keys) ->
+            val on = keysyms.withIndex().filter { it.value in keys }.joinToString(", ") { "<K${it.index + 1}>" }
+            if (on.isEmpty()) "" else "modifier_map $modifier { $on }; "
+        }
         return "xkb_keymap {\n" +
             "xkb_keycodes \"flatdroid\" { minimum = 8; maximum = 255; $codes};\n" +
             "xkb_types \"flatdroid\" { include \"complete\" };\n" +
             "xkb_compatibility \"flatdroid\" { include \"complete\" };\n" +
-            "xkb_symbols \"flatdroid\" { $symbols};\n" +
+            "xkb_symbols \"flatdroid\" { $symbols$modifiers};\n" +
             "};\n"
     }
+
+    /** The modifier keys' keysyms: Shift, Control, Alt (and Meta), Super. */
+    val MODIFIERS = mapOf(
+        "Shift" to setOf(0xffe1, 0xffe2), "Control" to setOf(0xffe3, 0xffe4),
+        "Mod1" to setOf(0xffe9, 0xffea, 0xffe7, 0xffe8), "Mod4" to setOf(0xffeb, 0xffec),
+    )
+
+    /**
+     * What a keyboard that types everything starts with ([WaylandClient]'s `typesAll`): printable
+     * ASCII, the modifiers, editing and movement keys, F1 to F12. Others are added as typed, which
+     * resets the modifiers held.
+     */
+    val COMMON_KEYSYMS: List<Int> = (0x20..0x7e).toList() + MODIFIERS.values.flatten() +
+        listOf(0xff08, 0xff09, 0xff0d, 0xff1b, 0xffff, 0xff50, 0xff51, 0xff52, 0xff53, 0xff54, 0xff55, 0xff56, 0xff57, 0xff63) +
+        (0xffbe..0xffc9).toList()
 
     /** A received message: its [body] holds the arguments. */
     class Event(val target: Int, val opcode: Int, val body: ByteBuffer) {
@@ -122,6 +144,12 @@ class WaylandClient(
     private val refresh: Int?,
     private val keymapDir: File,
     private val onWindows: ((Int) -> Unit)? = null,
+    /**
+     * Every key and the pointer go through this client: no VNC server takes them (frames straight
+     * from the compositor). The keyboard starts with [WaylandWire.COMMON_KEYSYMS] mapped, so a
+     * modifier held isn't reset by a new keymap.
+     */
+    private val typesAll: Boolean = false,
 ) {
     private val socket = LocalSocket()
     private val sender: ExecutorService = Executors.newSingleThreadExecutor()
@@ -170,10 +198,14 @@ class WaylandClient(
     private var pointerName = 0
     private var pointers = 0
     private var pointer = 0
+    /** RFB's buttons mask last sent through [pointer]. */
+    private var pointerButtons = 0
     /** The output's scale (Interface size), from its head. */
     @Volatile private var outputScale = 1f
     /** The keymap's keysyms: each on the key code of its index + 1. */
     private var mapped = emptyList<Int>()
+    /** The modifier keys held: the compositor keeps no state for a virtual keyboard, the client sends it. */
+    private val held = HashSet<Int>()
 
     private var toplevelsName = 0
     private var toplevels = 0
@@ -231,6 +263,17 @@ class WaylandClient(
         }
         val code = mapped.indexOf(keysym) + 1
         send(WaylandWire.message(keyboard, KEYBOARD_KEY, SystemClock.uptimeMillis().toInt(), code, if (down) 1 else 0))
+        if (WaylandWire.MODIFIERS.values.any { keysym in it }) {
+            if (down) held += keysym else held -= keysym
+            sendModifiers()
+        }
+    }
+
+    /** The modifiers [held], as XKB's real modifier mask (Shift 1, Control 4, Mod1 8, Mod4 64). */
+    private fun sendModifiers() {
+        var mask = 0
+        for ((modifier, keys) in WaylandWire.MODIFIERS) if (held.any { it in keys }) mask = mask or (MODIFIER_MASKS[modifier] ?: 0)
+        send(WaylandWire.message(keyboard, KEYBOARD_MODIFIERS, mask, 0, 0, 0))
     }
 
     /**
@@ -246,10 +289,7 @@ class WaylandClient(
      */
     fun scroll(x: Int, y: Int, width: Int, height: Int, down: Int, right: Int) = post {
         if (pointers == 0) return@post
-        if (pointer == 0) {
-            pointer = id()
-            send(WaylandWire.message(pointers, POINTERS_CREATE, seat, pointer))
-        }
+        ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         // Every time: wayvnc moves the same pointer (a tap elsewhere), and the scroll goes where the pointer is.
         send(WaylandWire.message(pointer, POINTER_MOTION_ABSOLUTE, time, x, y, width, height))
@@ -257,6 +297,37 @@ class WaylandClient(
         if (down != 0) send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_VERTICAL, fixed(down * SCROLL_STEP)))
         if (right != 0) send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_HORIZONTAL, fixed(right * SCROLL_STEP)))
         send(WaylandWire.message(pointer, POINTER_FRAME))
+    }
+
+    /**
+     * The pointer at ([x], [y]) of a [width]×[height] output with RFB's [buttons] mask held (bits 0
+     * to 2 the left, middle and right buttons, 3 to 6 a wheel notch up, down, left, right), where no
+     * VNC server takes it ([typesAll]).
+     */
+    fun pointer(buttons: Int, x: Int, y: Int, width: Int, height: Int) = post {
+        if (pointers == 0 || width <= 0 || height <= 0) return@post
+        ensurePointer()
+        val time = SystemClock.uptimeMillis().toInt()
+        send(WaylandWire.message(pointer, POINTER_MOTION_ABSOLUTE, time, x.coerceIn(0, width - 1), y.coerceIn(0, height - 1), width, height))
+        val changed = buttons xor pointerButtons
+        BUTTONS.forEachIndexed { bit, code ->
+            if (changed and (1 shl bit) != 0) send(WaylandWire.message(pointer, POINTER_BUTTON, time, code, if (buttons and (1 shl bit) != 0) 1 else 0))
+        }
+        WHEEL.forEachIndexed { i, (axis, notch) ->
+            val bit = 1 shl (BUTTONS.size + i)
+            if (changed and buttons and bit != 0) {
+                send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_WHEEL))
+                send(WaylandWire.message(pointer, POINTER_AXIS, time, axis, fixed(notch)))
+            }
+        }
+        send(WaylandWire.message(pointer, POINTER_FRAME))
+        pointerButtons = buttons
+    }
+
+    private fun ensurePointer() {
+        if (pointer != 0) return
+        pointer = id()
+        send(WaylandWire.message(pointers, POINTERS_CREATE, seat, pointer))
     }
 
     /** The scroll stopped (the finger lifted without a fling, or the fling ended). */
@@ -421,6 +492,12 @@ class WaylandClient(
             keyboards = id()
             bind(keyboardName, KEYBOARD_MANAGER, keyboards)
             canType = true
+            if (typesAll) {
+                keyboard = id()
+                send(WaylandWire.message(keyboards, KEYBOARDS_CREATE, seat, keyboard))
+                mapped = WaylandWire.COMMON_KEYSYMS
+                sendKeymap()
+            }
         }
         if (seat != 0 && pointerName != 0) {
             pointers = id()
@@ -478,6 +555,8 @@ class WaylandClient(
     }
 
     private fun sendKeymap() {
+        // A new keymap resets the compositor's view of the keys: nothing is held any more.
+        held.clear()
         val bytes = WaylandWire.keymap(mapped).toByteArray() + 0
         val file = File.createTempFile("keymap", null, keymapDir)
         try {
@@ -557,18 +636,26 @@ class WaylandClient(
         const val KEYBOARDS_CREATE = 0
         const val KEYBOARD_KEYMAP = 0
         const val KEYBOARD_KEY = 1
+        const val KEYBOARD_MODIFIERS = 2
+        val MODIFIER_MASKS = mapOf("Shift" to 1, "Control" to 4, "Mod1" to 8, "Mod4" to 64)
         /** The keymap format: XKB's text. */
         const val XKB_V1 = 1
         const val HEAD_SCALE = 8
         const val POINTERS_CREATE = 0
         const val POINTER_MOTION_ABSOLUTE = 1
+        const val POINTER_BUTTON = 2
         const val POINTER_AXIS = 3
         const val POINTER_FRAME = 4
         const val POINTER_AXIS_SOURCE = 5
         const val POINTER_AXIS_STOP = 6
         const val AXIS_VERTICAL = 0
         const val AXIS_HORIZONTAL = 1
+        const val AXIS_SOURCE_WHEEL = 0
         const val AXIS_SOURCE_FINGER = 1
+        /** Linux's codes of RFB's buttons 1 to 3: left, middle, right. */
+        val BUTTONS = listOf(0x110, 0x112, 0x111)
+        /** RFB's wheel buttons 4 to 7: the axis and one notch's distance (as libinput's 15 degrees). */
+        val WHEEL = listOf(AXIS_VERTICAL to -15f, AXIS_VERTICAL to 15f, AXIS_HORIZONTAL to -15f, AXIS_HORIZONTAL to 15f)
         const val TOPLEVEL_LIST_TOPLEVEL = 0
         const val TOPLEVEL_CLOSED = 0
         const val TOPLEVEL_DESTROY = 0

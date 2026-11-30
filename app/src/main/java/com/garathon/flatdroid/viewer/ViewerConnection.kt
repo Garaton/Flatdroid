@@ -10,13 +10,17 @@ import com.garathon.flatdroid.session.HiddenPause
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.frames.FrameDrawer
 import com.garathon.flatdroid.viewer.frames.NativeFrames
+import com.garathon.flatdroid.viewer.frames.SharedFrame
+import com.garathon.flatdroid.viewer.frames.SharedPixels
 import com.garathon.flatdroid.viewer.frames.TileFrames
 import com.garathon.flatdroid.viewer.input.Keysyms
 import com.garathon.flatdroid.viewer.input.ScrollSpeed
+import com.garathon.flatdroid.viewer.protocol.Display
 import com.garathon.flatdroid.viewer.protocol.Framebuffer
 import com.garathon.flatdroid.viewer.protocol.RfbClient
 import com.garathon.flatdroid.viewer.protocol.RfbListener
 import com.garathon.flatdroid.viewer.protocol.WaylandClient
+import com.garathon.flatdroid.viewer.protocol.WaylandFrames
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -27,8 +31,8 @@ import java.util.concurrent.TimeUnit
 
 /** Where the connection's news goes: the viewer on screen. Called on the main thread. */
 interface ViewerSink {
-    /** An update of [client]'s is complete: show it through [frames] (hold [RfbClient.frameLock] meanwhile). */
-    fun frame(client: RfbClient, frames: FrameDrawer)
+    /** An update of [client]'s is complete: show it through [frames] (hold [Display.frameLock] meanwhile). */
+    fun frame(client: Display, frames: FrameDrawer)
     /** The app copied [text]: for Android's clipboard. */
     fun clipboard(text: String)
     /** Android's clipboard text for an app pasting, or null (none, or Android won't give it now). */
@@ -70,6 +74,10 @@ object ViewerConnection {
     private var path: String? = null
     private var socket: LocalSocket? = null
     @Volatile private var client: RfbClient? = null
+    /** Frames straight from the compositor, without wayvnc (debug builds' prototype: [ViewerDebug.frameSource]). */
+    @Volatile private var direct: WaylandFrames? = null
+    /** [client] or [direct]: what frames and input go through. */
+    @Volatile private var display: Display? = null
     @Volatile private var frames: FrameDrawer? = null
 
     // Main thread only.
@@ -92,7 +100,7 @@ object ViewerConnection {
         socketPath: String, cacheDir: File, waylandSocket: String? = null,
         shareClipboard: Boolean = false, outputRefresh: Int? = null, appId: String? = null,
     ) {
-        if (path == socketPath && client != null) return
+        if (path == socketPath && display != null) return
         close()
         path = socketPath
         wayland = waylandSocket != null
@@ -101,16 +109,76 @@ object ViewerConnection {
         val saved = speedKey?.let { speeds() }
         speed = ScrollSpeed(speedKey?.let { saved?.getProperty(it) })
         speedAcross = ScrollSpeed(speedKey?.let { saved?.getProperty("$it$ACROSS") })
-        waylandClient = waylandSocket?.let { socket ->
+        val source = ViewerDebug.frameSource(cacheDir).takeIf { waylandSocket != null }
+        val input = waylandSocket?.let { socket ->
             // The windows are counted for the app HiddenPause was attached to (every app, not only those that pause while hidden).
             WaylandClient(
                 socket, ::androidText.takeIf { shareClipboard }, outputRefresh?.let { it * 1000 }, cacheDir,
-                onWindows = HiddenPause::windows.takeIf { HiddenPause.attached },
+                onWindows = HiddenPause::windows.takeIf { HiddenPause.attached }, typesAll = source != null,
             ).apply { start() }
         }
+        waylandClient = input
         sender = Executors.newSingleThreadExecutor()
+        if (source != null && waylandSocket != null && input != null) {
+            val memfd = ViewerDebug.memfdFrames(cacheDir)
+            Thread({ readDirect(waylandSocket, source == "ext", memfd, cacheDir, input) }, "viewer-reader").start()
+            return
+        }
         val socket = LocalSocket().also { socket = it }
         Thread({ read(socket, socketPath, cacheDir) }, "viewer-reader").start()
+    }
+
+    /**
+     * [read]'s counterpart for frames straight from the compositor ([WaylandFrames]): no VNC server,
+     * input through [input]'s virtual keyboard and pointer. (verify: prototype.)
+     */
+    private fun readDirect(waylandSocket: String, extCapture: Boolean, memfd: Boolean, cacheDir: File, input: WaylandClient) {
+        var error: String? = null
+        val tileSize = ViewerDebug.tileSize(cacheDir)
+        // As read(): the viewer's own frame from Android 10, else the framebuffer copied into tiles.
+        val nativeFrames = if (tileSize == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) NativeFrames.shared() else null
+        val native: SharedFrame? = nativeFrames ?: SharedPixels.create()
+        lateinit var source: WaylandFrames
+        if (native != null) {
+            val meter = ViewerDebug.rawMeter()
+            source = WaylandFrames(waylandSocket, extCapture, memfd, native, input) { bytes ->
+                meter?.invoke(bytes, 0L)
+                ViewerDebug.updateDone()
+                if (!framePosted) {
+                    framePosted = true
+                    main.post { frameArrived(source) }
+                }
+            }
+            direct = source
+            try {
+                frames = nativeFrames ?: TileFrames(tileSize ?: TileFrames.SIZE)
+                DebugLog.i { "Viewer: drawing through ${frames?.javaClass?.simpleName}" }
+                DebugLog.i { "Viewer: connected to ${source.name}" }
+                display = source
+                ViewerDebug.connected(source, cacheDir) { zoom -> main.postDelayed({ sink?.zoomTo(zoom) }, 1_000) }
+                main.post { if (direct === source) awaiting = true }
+                source.capture()
+                source.run()
+            } catch (_: EOFException) {
+                // The compositor stopped the capture or closed the connection: the session is ending.
+            } catch (e: IOException) {
+                if (direct === source) error = e.message ?: e.javaClass.simpleName
+            } catch (e: RuntimeException) {
+                if (direct === source) error = e.message ?: e.javaClass.simpleName
+            }
+            source.close()
+            native.close()
+        } else {
+            error = "no native frames"
+        }
+        main.post {
+            if (native == null || direct === source) {
+                DebugLog.i { "Viewer: disconnected${error?.let { ": $it" }.orEmpty()}" }
+                val current = sink
+                close()
+                current?.closed(error)
+            }
+        }
     }
 
     private fun read(socket: LocalSocket, socketPath: String, cacheDir: File) {
@@ -129,6 +197,7 @@ object ViewerConnection {
             client.connect()
             DebugLog.i { "Viewer: connected to ${client.name} (${client.framebuffer.width}x${client.framebuffer.height})" }
             this.client = client
+            display = client
             if (clipboardOffered) client.announceClipboard()
             ViewerDebug.connected(client, cacheDir) { zoom -> main.postDelayed({ sink?.zoomTo(zoom) }, 1_000) }
             // TigerVNC draws the pointer into the screen for a client whose last pointer position
@@ -147,6 +216,7 @@ object ViewerConnection {
                         main.post { frameArrived(client) }
                     }
                 }
+
 
                 override fun pointerMoved(x: Int, y: Int) {
                     pointerX = x
@@ -216,23 +286,25 @@ object ViewerConnection {
         }
     }
 
-    private fun frameArrived(client: RfbClient) {
+    private fun frameArrived(display: Display) {
         framePosted = false
-        if (this.client !== client) return
+        if (this.display !== display) return
         awaiting = false
-        frames?.let { sink?.frame(client, it) }
+        frames?.let { sink?.frame(display, it) }
         requestIfWanted()
     }
 
     /** Asks for the next update if none is out and someone is looking. Main thread. */
     private fun requestIfWanted() {
-        val client = client ?: return
+        val display = display ?: return
         if (awaiting || !shown) return
         awaiting = true
-        send { requestNow(client) }
+        send { requestNow(display) }
     }
 
-    private fun requestNow(client: RfbClient) {
+    private fun requestNow(display: Display) {
+        if (display is WaylandFrames) return display.capture()
+        val client = display as? RfbClient ?: return
         val r = region
         if (r == null) client.requestUpdate() else client.requestUpdate(x = r[0], y = r[1], width = r[2], height = r[3])
     }
@@ -256,10 +328,10 @@ object ViewerConnection {
         shown = visible
         SessionController.viewerVisible(visible)
         // Nobody sees the output while hidden: the apps needn't draw more than about once a second.
-        client?.framebuffer?.let { fb -> waylandClient?.hidden(!visible, fb.width, fb.height) }
+        display?.framebuffer?.let { fb -> waylandClient?.hidden(!visible, fb.width, fb.height) }
         if (visible) {
             val frames = frames
-            if (frames != null) client?.let { sink.frame(it, frames) } // what arrived while hidden
+            if (frames != null) display?.let { sink.frame(it, frames) } // what arrived while hidden
             requestIfWanted()
         }
     }
@@ -320,7 +392,7 @@ object ViewerConnection {
         pointer(buttons, (pointerX + dx).coerceIn(0, width - 1), (pointerY + dy).coerceIn(0, height - 1))
     }
 
-    fun pointer(buttons: Int, x: Int, y: Int) = client?.let { c ->
+    fun pointer(buttons: Int, x: Int, y: Int) = display?.let { c ->
         input()
         this.buttons = buttons
         pointerX = x
@@ -330,7 +402,7 @@ object ViewerConnection {
 
     fun key(down: Boolean, keysym: Int) {
         input()
-        if (Keysyms.outsideKeymap(keysym)) typed(down, keysym) else client?.let { c -> send { c.key(down, keysym) } }
+        if (Keysyms.outsideKeymap(keysym)) typed(down, keysym) else display?.let { c -> send { c.key(down, keysym) } }
     }
 
     /**
@@ -340,10 +412,14 @@ object ViewerConnection {
     fun typed(down: Boolean, keysym: Int) {
         input()
         val wayland = waylandClient?.takeIf { it.canType }
-        if (wayland != null) wayland.key(down, keysym) else client?.let { c -> send { c.key(down, keysym) } }
+        if (wayland != null) wayland.key(down, keysym) else display?.let { c -> send { c.key(down, keysym) } }
     }
 
-    fun resize(width: Int, height: Int) = client?.let { c -> send { c.resize(width, height) } }
+    fun resize(width: Int, height: Int) {
+        // Straight from the compositor: the output's mode is set directly, and the capture follows it (verify).
+        if (direct != null) return waylandClient?.outputResized(width, height) ?: Unit
+        client?.let { c -> send { c.resize(width, height) } }
+    }
 
     /** Touch scrolls go in small steps ([scrollSteps]): on Wayland, where the compositor offers a virtual pointer. */
     val scrollsInSteps: Boolean get() = waylandClient?.canScroll == true
@@ -368,7 +444,7 @@ object ViewerConnection {
     fun measuringScroll(across: Boolean): Boolean {
         val speed = if (across) speedAcross else speed
         // On Wayland only once the virtual pointer is there: until then the typical unit is a notch's.
-        if (!wayland || scrollsInSteps) client?.framebuffer?.let { speed.setup(if (across) it.width else it.height, typicalUnit) }
+        if (!wayland || scrollsInSteps) display?.framebuffer?.let { speed.setup(if (across) it.width else it.height, typicalUnit) }
         return speed.measuring
     }
 
@@ -415,7 +491,7 @@ object ViewerConnection {
     /** Scrolls [down] and [right] steps at ([x], [y]) ([WaylandClient.scroll]). */
     fun scrollSteps(x: Int, y: Int, down: Int, right: Int) {
         input()
-        val fb = client?.framebuffer ?: return
+        val fb = display?.framebuffer ?: return
         waylandClient?.scroll(x, y, fb.width, fb.height, down, right)
     }
 
@@ -459,6 +535,9 @@ object ViewerConnection {
         val socket = socket
         this.socket = null
         client = null
+        direct?.close()
+        direct = null
+        display = null
         frames = null
         path = null
         region = null
