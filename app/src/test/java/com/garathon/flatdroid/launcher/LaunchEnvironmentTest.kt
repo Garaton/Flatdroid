@@ -23,7 +23,9 @@ class LaunchEnvironmentTest {
         // Software rendering is the default: Qt Quick gets its backend, GTK 4 cairo.
         assertEquals("software", env["QT_QUICK_BACKEND"])
         assertEquals("cairo", env["GSK_RENDERER"])
-        assertEquals(31, env.size)
+        // Python writes no byte code into the deployment, which safe launch would report.
+        assertEquals("1", env["PYTHONDONTWRITEBYTECODE"])
+        assertEquals(32, env.size)
     }
 
     @Test

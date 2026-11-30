@@ -92,6 +92,9 @@ object LaunchEnvironment {
             // none): without this its window stays black. Only Flutter reads it.
             "FLUTTER_LINUX_RENDERER" to "software",
             "ALSOFT_DRIVERS" to "pulse",
+            // Python writes byte code beside a module it imports, and /app, /usr and Alpine's /usr
+            // are writable here (read-only under Flatpak): safe launch would report the new files.
+            "PYTHONDONTWRITEBYTECODE" to "1",
         )
         if (wayland) {
             env.remove("DISPLAY")
@@ -148,14 +151,12 @@ object LaunchEnvironment {
 
     /**
      * An Alpine program's differences: Alpine's PATH (busybox is in /bin), no FLATPAK_ID (it isn't
-     * one), Mesa in software as a Flatpak's GL.default runs, settings in a file, and no Python byte
-     * code: Python would write it into Alpine's /usr, which Alpine safe launch reports as a change.
+     * one), Mesa in software as a Flatpak's GL.default runs, and settings in a file.
      */
     private fun alpineAdjusted(env: LinkedHashMap<String, String>) {
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         env.remove("FLATPAK_ID")
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
         // GLib's keyfile backend in XDG_CONFIG_HOME: there is no dconf service on the session bus.
         env["GSETTINGS_BACKEND"] = "keyfile"
     }
