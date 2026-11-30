@@ -36,6 +36,22 @@ class AppSettingsTest {
     }
 
     @Test
+    fun standaloneXFollowsTheExternalViewerUntilSet() {
+        val store = AppSettingsStore(File(tmp.root, "x.properties"))
+        val unset = store.load()
+        assertFalse(unset.standaloneX(externalViewer = false))
+        assertTrue(unset.standaloneX(externalViewer = true))
+        // Set either way, it stays so whatever the viewer.
+        for (choice in listOf(true, false)) {
+            store.save(AppSettings(standaloneXChoice = choice))
+            val loaded = store.load()
+            assertEquals(choice, loaded.standaloneXChoice)
+            assertEquals(choice, loaded.standaloneX(externalViewer = false))
+            assertEquals(choice, loaded.standaloneX(externalViewer = true))
+        }
+    }
+
+    @Test
     fun aCustomSizeIsKeptWhileAShareIsChosen() {
         val file = File(tmp.root, "b.properties")
         AppSettingsStore(file).save(AppSettings(Resolution.HALF, customWidth = 480, customHeight = 720, lastOpened = 5L))

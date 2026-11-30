@@ -203,7 +203,8 @@ fun ElectronDialog(offer: SessionState.ElectronOffer, appName: String, deviceArc
         text = {
             Text(
                 offer.problem?.let { stringResource(R.string.electron_cannot, appName, offer.fromArch, it) }
-                    ?: stringResource(R.string.electron_offer, appName, offer.version ?: "?", offer.fromArch, deviceArch),
+                    ?: (stringResource(R.string.electron_offer, appName, offer.version ?: "?", offer.fromArch, deviceArch) +
+                        if (offer.changed) "\n\n" + stringResource(R.string.electron_changed) else ""),
             )
         },
         confirmButton = {

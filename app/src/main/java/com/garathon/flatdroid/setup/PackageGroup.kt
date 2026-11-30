@@ -20,14 +20,11 @@ enum class PackageGroup(
     @StringRes val adding: Int,
 ) {
     /**
-     * Xvnc and Openbox, for an app that only takes X11 (or is set to Force X11): 32 packages, 54 MiB
-     * installed. Mesa's DRI driver links (136 KiB, beside the `libgallium` setup has) are for Xvnc's
-     * GLX, offered when the session draws through GL ([com.garathon.flatdroid.launcher.LaunchPlan.glx]).
-     * They are among [files]: an Alpine that has Xvnc from before (from an older setup, without the
-     * group's virtual package) is asked for the group at its next X11 launch, which adds only them.
+     * Xvnc and Openbox, for an X11 app set to Standalone X server: 32 packages, 54 MiB installed.
+     * Mesa's DRI driver links its GLX needs are setup's, as Xwayland's needs them too.
      */
     X11(
-        listOf("tigervnc", "openbox", "mesa-dri-gallium"), listOf("usr/bin/Xvnc", "usr/bin/openbox", "usr/lib/dri/swrast_dri.so"), downloadMb = 14,
+        listOf("tigervnc", "openbox"), listOf("usr/bin/Xvnc", "usr/bin/openbox"), downloadMb = 14,
         R.string.packages_x11_title, R.string.packages_x11_text, R.string.packages_adding_x11,
     ),
 

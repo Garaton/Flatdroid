@@ -418,6 +418,17 @@ object ViewerConnection {
      */
     fun pointerBy(buttons: Int, dx: Int, dy: Int, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
+        val wayland = waylandClient
+        if (direct != null && wayland != null) {
+            // Relative, so an app holding the pointer locked still gets the motion; the compositor's
+            // pointer session says where it ends up.
+            input()
+            this.buttons = buttons
+            pointerX = (pointerX + dx).coerceIn(0, width - 1)
+            pointerY = (pointerY + dy).coerceIn(0, height - 1)
+            wayland.pointerBy(buttons, dx, dy)
+            return
+        }
         pointer(buttons, (pointerX + dx).coerceIn(0, width - 1), (pointerY + dy).coerceIn(0, height - 1))
     }
 

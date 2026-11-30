@@ -205,6 +205,12 @@ data class AppSettings(
      * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting.
      */
     val xwayland: Boolean = false,
+    /**
+     * An X11 app (one that takes only X11, or set to Force X11) runs on its own X server (Xvnc and
+     * Openbox) instead of Xwayland in a Wayland session. A developer setting. Null, until the user
+     * sets it: on while an external VNC viewer is ([standaloneX]), as it is without developer options.
+     */
+    val standaloneXChoice: Boolean? = null,
     /** On Wayland, how large the app draws everything, in percent ([INTERFACE_SIZES]); X11 apps keep their size. Null follows [defaults] ([interfaceSize]). */
     val interfaceSizeChoice: Int? = null,
     /** How GTK 4 and Qt Quick apps draw; null follows [defaults] ([rendering]). */
@@ -222,6 +228,8 @@ data class AppSettings(
     val homeMode: HomeMode get() = homeModeChoice ?: defaults.homeMode
     val resolution: Resolution get() = resolutionChoice ?: defaults.resolution
     val interfaceSize: Int get() = interfaceSizeChoice ?: defaults.interfaceSize
+    /** [standaloneXChoice], or with none, whether an external VNC viewer is on ([externalViewer]): Xwayland would need wayvnc then, which costs more than Xvnc. */
+    fun standaloneX(externalViewer: Boolean): Boolean = standaloneXChoice ?: externalViewer
     val rendering: Rendering get() = renderingChoice ?: defaults.rendering
     val sharesClipboard: Boolean get() = clipboard ?: defaults.clipboard
     val sendsNotifications: Boolean get() = notifications ?: defaults.notifications
@@ -395,6 +403,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
             launchArgs = LaunchArgs.parse(props.getProperty(KEY_LAUNCH_ARGS).orEmpty()),
             forceX11 = props.getProperty(KEY_FORCE_X11) == "true",
             xwayland = props.getProperty(KEY_XWAYLAND) == "true",
+            standaloneXChoice = props.getProperty(KEY_STANDALONE_X)?.toBooleanStrictOrNull(),
             continueWhileHidden = props.getProperty(KEY_CONTINUE_HIDDEN) == "true",
             interfaceSizeChoice = props.getProperty(KEY_INTERFACE_SIZE)?.toIntOrNull()?.takeIf { it in AppSettings.INTERFACE_SIZES && it != appDefaults.interfaceSize },
             renderingChoice = Rendering.entries.firstOrNull { it.key == props.getProperty(KEY_RENDERING) }?.takeIf { it != appDefaults.rendering },
@@ -437,6 +446,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         if (settings.launchArgs.isNotEmpty()) props.setProperty(KEY_LAUNCH_ARGS, LaunchArgs.format(settings.launchArgs))
         if (settings.forceX11) props.setProperty(KEY_FORCE_X11, "true")
         if (settings.xwayland) props.setProperty(KEY_XWAYLAND, "true")
+        settings.standaloneXChoice?.let { props.setProperty(KEY_STANDALONE_X, it.toString()) }
         settings.interfaceSizeChoice?.let { props.setProperty(KEY_INTERFACE_SIZE, it.toString()) }
         settings.renderingChoice?.let { props.setProperty(KEY_RENDERING, it.key) }
         if (settings.continueWhileHidden) props.setProperty(KEY_CONTINUE_HIDDEN, "true")
@@ -496,6 +506,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private const val KEY_LAUNCH_ARGS = "launch.args"
         private const val KEY_FORCE_X11 = "display.x11"
         private const val KEY_XWAYLAND = "display.xwayland"
+        private const val KEY_STANDALONE_X = "display.xvnc"
         private const val KEY_INTERFACE_SIZE = "display.interfaceSize"
         private const val KEY_RENDERING = "display.rendering"
         private const val KEY_CONTINUE_HIDDEN = "session.continueWhileHidden"

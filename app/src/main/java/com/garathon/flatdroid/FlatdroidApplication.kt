@@ -91,6 +91,13 @@ class FlatdroidApplication : Application() {
         val env = AlpineEnvironment.get(this)
         // Without the installation every swap and cache would look orphaned; a reset handles those.
         if (!env.isInstalled() || !env.flatpakDir.isDirectory) return
+        // A Flatpak task was cut off (killed mid-reinstall, say): an app it had uninstalled to install
+        // again isn't there until the task is finished, and would lose its Electron swap and caches.
+        // Cleaned at the next start instead.
+        if (AppData.taskMarker(this).exists()) {
+            DebugLog.i("Leftover clean-up waits for an unfinished Flatpak task")
+            return
+        }
         try {
             val removed = Leftovers(
                 installation = FlatpakInstallation(env.flatpakDir, env.arch),

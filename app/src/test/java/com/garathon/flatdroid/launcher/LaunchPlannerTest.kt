@@ -201,14 +201,14 @@ class LaunchPlannerTest {
     }
 
     @Test
-    fun onlyAppsWithoutX11GetAWaylandSession() {
+    fun waylandAppsGetWaylandAndForceX11GoesToX11() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")
-        fun plan(id: String, sockets: String, force: Boolean = false): LaunchPlan {
+        fun plan(id: String, sockets: String, force: Boolean = false, standaloneX: Boolean = false): LaunchPlan {
             val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
             File(files, "bin").mkdirs()
             File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
-            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(forceX11 = force)))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(forceX11 = force, standaloneX = standaloneX)))
         }
         for (sockets in listOf("wayland;", "wayland;fallback-x11;", "x11;wayland;")) {
             val app = plan("org.example.App" + sockets.length, sockets)
@@ -219,30 +219,37 @@ class LaunchPlannerTest {
             assertEquals("/run/flatdroid/wayland/wayland-0", app.environment["WAYLAND_DISPLAY"])
             assertEquals(null, app.environment["DISPLAY"])
         }
-        // Force X11, for an app that takes both.
+        // Force X11, for an app that takes both: Xwayland, without the Wayland socket, at 100%.
         val forced = plan("org.example.Forced", "x11;wayland;", force = true)
-        assertFalse(forced.wayland)
+        assertTrue(forced.wayland)
+        assertTrue(forced.xwayland)
         assertEquals(null, forced.binds.waylandSockets)
         assertTrue(forced.binds.x11Sockets!!.endsWith("/x11"))
-        assertEquals(":1", forced.environment["DISPLAY"])
-        // An app that takes only Wayland keeps it: the setting is ignored.
-        assertTrue(plan("org.example.WaylandOnly", "wayland;", force = true).wayland)
-        val x11Only = plan("org.example.X11Only", "x11;")
-        assertFalse(x11Only.wayland)
-        assertEquals(":1", x11Only.environment["DISPLAY"])
+        assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, forced.environment["DISPLAY"])
+        assertFalse(forced.scales)
+        // With a standalone X server: Xvnc.
+        val standalone = plan("org.example.ForcedXvnc", "x11;wayland;", force = true, standaloneX = true)
+        assertFalse(standalone.wayland)
+        assertEquals(null, standalone.binds.waylandSockets)
+        assertEquals(":1", standalone.environment["DISPLAY"])
+        // An app that takes only Wayland keeps it: both settings are ignored.
+        assertTrue(plan("org.example.WaylandOnly", "wayland;", force = true, standaloneX = true).let { it.wayland && !it.xwayland })
+        // A Wayland app's own setting is ignored without Force X11.
+        assertEquals(wayland.path, plan("org.example.Unforced", "x11;wayland;", standaloneX = true).binds.waylandSockets)
     }
 
     @Test
-    fun anX11AppWithXwaylandRunsInAWaylandSession() {
+    fun anX11AppRunsOnXwaylandInAWaylandSession() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")
-        fun plan(id: String, sockets: String, xwayland: Boolean = true, terminal: Boolean = false): LaunchPlan {
+        fun plan(id: String, sockets: String, xwayland: Boolean = false, terminal: Boolean = false, standaloneX: Boolean = false): LaunchPlan {
             val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
             File(files, "bin").mkdirs()
             File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
-            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(xwayland = xwayland, terminal = terminal)))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(xwayland = xwayland, terminal = terminal, standaloneX = standaloneX)))
         }
-        for (sockets in listOf("x11;", "fallback-x11;")) {
+        // By default: an app that asks for no display at all is treated as an X11 one.
+        for (sockets in listOf("x11;", "fallback-x11;", "pulseaudio;")) {
             val app = plan("org.example.X" + sockets.length, sockets)
             assertTrue(sockets, app.wayland)
             assertTrue(app.xwayland)
@@ -255,18 +262,22 @@ class LaunchPlannerTest {
             assertFalse(app.scales)
             assertFalse(app.glx)
         }
-        val off = plan("org.example.Off", "x11;", xwayland = false)
-        assertFalse(off.wayland)
-        assertEquals(":1", off.environment["DISPLAY"])
-        assertTrue(off.scales)
-        // An app that takes Wayland too stays on it and keeps the Interface size.
-        val both = plan("org.example.Both", "x11;wayland;")
+        // A standalone X server: Xvnc.
+        val standalone = plan("org.example.Standalone", "x11;", standaloneX = true)
+        assertFalse(standalone.wayland)
+        assertFalse(standalone.xwayland)
+        assertEquals(":1", standalone.environment["DISPLAY"])
+        // An app that takes Wayland too stays on it, and offers Xwayland only with its setting, keeping
+        // the Interface size (its X11 windows are stretched).
+        assertFalse(plan("org.example.Plain", "x11;wayland;").xwayland)
+        val both = plan("org.example.Both", "x11;wayland;", xwayland = true)
+        assertTrue(both.xwayland)
         assertEquals(wayland.path, both.binds.waylandSockets)
+        assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, both.environment["DISPLAY"])
         assertTrue(both.scales)
-        // Without X11 asked for, the setting adds no session of its own.
-        assertFalse(plan("org.example.Neither", "pulseaudio;").wayland)
-        // A terminal app that takes X11 gets Xwayland's display; its terminal still scales.
-        val terminal = plan("org.example.Terminal", "x11;", terminal = true)
+        // A terminal app that takes X11 gets Xwayland's display with the setting; its terminal still scales.
+        assertEquals(null, plan("org.example.TerminalOff", "x11;", terminal = true).environment["DISPLAY"])
+        val terminal = plan("org.example.Terminal", "x11;", xwayland = true, terminal = true)
         assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, terminal.environment["DISPLAY"])
         assertTrue(terminal.scales)
     }
@@ -299,17 +310,19 @@ class LaunchPlannerTest {
     }
 
     @Test
-    fun onlyAnX11SessionDrawnThroughGlGetsGlx() {
+    fun onlyAStandaloneX11SessionDrawnThroughGlGetsGlx() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")
-        fun plan(id: String, sockets: String, software: Boolean): LaunchPlan {
+        fun plan(id: String, sockets: String, software: Boolean, standaloneX: Boolean = true): LaunchPlan {
             val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
             File(files, "bin").mkdirs()
             File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
-            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(softwareRendering = software)))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(softwareRendering = software, standaloneX = standaloneX)))
         }
         assertTrue(plan("org.example.GlX11", "x11;", software = false).glx)
         assertFalse(plan("org.example.SoftwareX11", "x11;", software = true).glx)
+        // Xwayland's GLX is its own.
+        assertFalse(plan("org.example.GlXwayland", "x11;", software = false, standaloneX = false).glx)
         assertFalse(plan("org.example.GlWayland", "wayland;", software = false).glx)
     }
 

@@ -331,6 +331,32 @@ class WaylandClient(
         pointerButtons = buttons
     }
 
+    /**
+     * The pointer moved by ([dx], [dy]) with RFB's [buttons] mask held, where no VNC server takes it
+     * ([typesAll]). Relative, unlike [pointer]: an app holding the pointer locked (a game steering the
+     * view, X11 games through Xwayland) gets only relative motion; the compositor drops an absolute
+     * move then, and sends no relative motion for one.
+     */
+    fun pointerBy(buttons: Int, dx: Int, dy: Int) = post {
+        if (pointers == 0) return@post
+        ensurePointer()
+        val time = SystemClock.uptimeMillis().toInt()
+        if (dx != 0 || dy != 0) send(WaylandWire.message(pointer, POINTER_MOTION, time, fixed(dx.toFloat()), fixed(dy.toFloat())))
+        val changed = buttons xor pointerButtons
+        BUTTONS.forEachIndexed { bit, code ->
+            if (changed and (1 shl bit) != 0) send(WaylandWire.message(pointer, POINTER_BUTTON, time, code, if (buttons and (1 shl bit) != 0) 1 else 0))
+        }
+        WHEEL.forEachIndexed { i, (axis, notch) ->
+            val bit = 1 shl (BUTTONS.size + i)
+            if (changed and buttons and bit != 0) {
+                send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_WHEEL))
+                send(WaylandWire.message(pointer, POINTER_AXIS, time, axis, fixed(notch)))
+            }
+        }
+        send(WaylandWire.message(pointer, POINTER_FRAME))
+        pointerButtons = buttons
+    }
+
     private fun ensurePointer() {
         if (pointer != 0) return
         pointer = id()
@@ -709,6 +735,7 @@ class WaylandClient(
         const val XKB_V1 = 1
         const val HEAD_SCALE = 8
         const val POINTERS_CREATE = 0
+        const val POINTER_MOTION = 0
         const val POINTER_MOTION_ABSOLUTE = 1
         const val POINTER_BUTTON = 2
         const val POINTER_AXIS = 3

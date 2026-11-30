@@ -291,8 +291,11 @@ class AlpineSetup(
     companion object {
         /**
          * labwc and wlr-randr are the Wayland session: the compositor and what sets the output's
-         * size (Flatdroid's viewer takes labwc's frames itself). X11's (Xvnc, Openbox), a terminal
-         * app's (foot) and wayvnc (for an external viewer) are added at first use ([PackageGroup]). labwc and Openbox need a font: without one their title bars
+         * size (Flatdroid's viewer takes labwc's frames itself); X11 apps run on its Xwayland, whose
+         * GLX needs Mesa's DRI driver links (mesa-dri-gallium, 136 KiB; an Alpine set up earlier
+         * gets them at its next update, as the X11 group had them). Xvnc and Openbox (Standalone X
+         * server), a terminal app's foot and wayvnc (for an external viewer) are added at first use
+         * ([PackageGroup]). labwc and Openbox need a font: without one their title bars
          * collapse to a few pixels. ostree repairs the Flatpak repository after
          * an interrupted removal (FlatpakTaskService). dbus and xdg-dbus-proxy give apps their session bus
          * (SessionBus); PipeWire, WirePlumber, the portal and GStreamer's PipeWire elements carry
@@ -301,7 +304,7 @@ class AlpineSetup(
         val PACKAGES = listOf(
             "flatpak", "ostree", "labwc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
             "dbus", "xdg-dbus-proxy", "pipewire", "wireplumber", "xdg-desktop-portal", "gst-plugin-pipewire", "gstreamer-tools", "gst-plugins-good",
-            "pipewire-tools",
+            "pipewire-tools", "mesa-dri-gallium",
         )
 
         /**
@@ -331,9 +334,13 @@ class AlpineSetup(
 
         /** An apk command with [args], its cache at [APK_CACHE], without progress bars. */
         fun apkCommand(args: List<String>) = listOf("/sbin/apk") + args + listOf("--no-progress", "--cache-dir", APK_CACHE)
-        /** Free space setup needs: the minirootfs, and the package cache plus installed packages. */
+        /**
+         * Free space setup needs: the minirootfs, and the package cache plus installed packages, both
+         * there at once until the cache is deleted (Alpine 3.24: about 130 MiB downloaded, 370 MiB
+         * installed, on either architecture).
+         */
         private const val ROOTFS_BYTES = 20L shl 20
-        private const val PACKAGES_BYTES = 600L shl 20
+        private const val PACKAGES_BYTES = 500L shl 20
         private const val REMOTE_ADD_ATTEMPTS = 3
         /** Per attempt: remote-add takes under a second when the network answers. */
         private const val REMOTE_ADD_TIMEOUT_SECONDS = 2 * 60L

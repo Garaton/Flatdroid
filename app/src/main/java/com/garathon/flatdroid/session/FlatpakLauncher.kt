@@ -182,6 +182,9 @@ class FlatpakLauncher(private val context: Context) {
                 SessionController.preparing(appId, detail, fraction)
             }
         }
+        val record = SetupController.settings(context).load()?.security?.checkFilesBeforeLaunch == true
+        if (record) SessionController.preparing(appId, context.getString(R.string.task_recording_baseline), null)
+        IntegrityGuard(context).swapBuilt(appId, record)
     }
 
     /**
@@ -257,16 +260,7 @@ class FlatpakLauncher(private val context: Context) {
         var plan = when (val result = plan(appId, settings, userSettings)) {
             is PlanResult.Ready -> result.plan
             is PlanResult.ElectronSwapNeeded -> {
-                SessionController.offerElectron(
-                    SessionState.ElectronOffer(
-                        appId, result.version, result.binaryArch,
-                        problem = when {
-                            result.version == null -> context.getString(R.string.electron_version_unknown)
-                            result.hasNativeModules -> context.getString(R.string.electron_native_modules, result.binaryArch)
-                            else -> null
-                        },
-                    )
-                )
+                offerElectron(appId, result)
                 return false
             }
             else -> throw LaunchException(describe(result))
@@ -282,6 +276,14 @@ class FlatpakLauncher(private val context: Context) {
         // Installed from the terminal: extra data still to unpack, checked first (above), then
         // everything again, in case the script changed another package's files.
         if (alpineRoot == null && applyExtraData(appId, record = checkOn && !fileCheckSkipped) && checkOn && !fileCheckSkipped && !checkFiles(appId)) return false
+        // The check removed a changed Electron swap: it is offered again, saying why.
+        if (swapRemoved) {
+            when (val result = plan(appId, settings, userSettings)) {
+                is PlanResult.ElectronSwapNeeded -> offerElectron(appId, result, changed = true)
+                else -> throw LaunchException(describe(result))
+            }
+            return false
+        }
 
         SessionController.starting(appId, context.getString(R.string.session_preparing_files))
         val home = prepareHome(appId, settings.homeMode)
@@ -708,6 +710,21 @@ class FlatpakLauncher(private val context: Context) {
 
     /** Whether the last [checkFiles] was skipped by the user. */
     private var fileCheckSkipped = false
+    /** Whether the last [checkFiles] removed the app's Electron swap, whose files had changed. */
+    private var swapRemoved = false
+
+    /** Asks before preparing the Electron swap [result] needs, or says why none can work. [changed]: the earlier one was removed by the file check. */
+    private fun offerElectron(appId: String, result: PlanResult.ElectronSwapNeeded, changed: Boolean = false) = SessionController.offerElectron(
+        SessionState.ElectronOffer(
+            appId, result.version, result.binaryArch,
+            problem = when {
+                result.version == null -> context.getString(R.string.electron_version_unknown)
+                result.hasNativeModules -> context.getString(R.string.electron_native_modules, result.binaryArch)
+                else -> null
+            },
+            changed = changed,
+        )
+    )
 
     /**
      * Runs the extra-data scripts of [appId]'s deployments that haven't run ([ExtraData]): Flatdroid
@@ -739,27 +756,29 @@ class FlatpakLauncher(private val context: Context) {
      * offer in [SessionController].
      */
     private fun checkFiles(appId: String): Boolean {
+        swapRemoved = false
         val cancelled = AtomicBoolean(false)
         // False once the check is over (done, skipped or stopped): workers still finishing a file
         // must not put "Checking files" back over the launch or the ended session.
         val checking = AtomicBoolean(true)
         SessionController.onSkipFileCheck = { cancelled.set(true) }
-        val problems = try {
-            IntegrityGuard(context).verify(
-                appId,
-                onProgress = { ref, done, total ->
-                    // Throttled: a per-file UI emission would flood the flow over a large runtime.
-                    // 0 of 0: the deployment's files are still being listed.
-                    // No counts in the text (the notification and the pinned row would show them cut off or stale): the dial has them, the log gets the total.
-                    val detail = if (total == 0) context.getString(R.string.session_listing_files, ref.name)
-                        else context.getString(R.string.session_checking_files, ref.name)
-                    if (total > 0 && done == total && checking.get()) SessionController.log("[flatdroid] Checked $total files: ${ref.name}")
-                    if (checking.get() && !cancelled.get() && (done == total || done % 500 == 0))
-                        SessionController.starting(appId, detail, skippable = true, fraction = if (total > 0) done.toFloat() / total else null)
-                },
-                // Skip, or Stop (which interrupts this thread): either ends the walk and the hashing at once.
-                cancelled = { cancelled.get() || Thread.currentThread().isInterrupted },
-            )
+        val guard = IntegrityGuard(context)
+        fun progress(name: String, done: Int, total: Int) {
+            // Throttled: a per-file UI emission would flood the flow over a large runtime.
+            // 0 of 0: the deployment's files are still being listed.
+            // No counts in the text (the notification and the pinned row would show them cut off or stale): the dial has them, the log gets the total.
+            val detail = if (total == 0) context.getString(R.string.session_listing_files, name)
+                else context.getString(R.string.session_checking_files, name)
+            if (total > 0 && done == total && checking.get()) SessionController.log("[flatdroid] Checked $total files: $name")
+            if (checking.get() && !cancelled.get() && (done == total || done % 500 == 0))
+                SessionController.starting(appId, detail, skippable = true, fraction = if (total > 0) done.toFloat() / total else null)
+        }
+        // Skip, or Stop (which interrupts this thread): either ends the walk and the hashing at once.
+        val stop = { cancelled.get() || Thread.currentThread().isInterrupted }
+        val swapName = "Electron ($appId)"
+        val (problems, swapDiff) = try {
+            val problems = guard.verify(appId, onProgress = { ref, done, total -> progress(ref.name, done, total) }, cancelled = stop)
+            problems to if (stop()) null else guard.verifySwap(appId, onProgress = { done, total -> progress(swapName, done, total) }, cancelled = stop)
         } finally {
             checking.set(false)
             SessionController.onSkipFileCheck = null
@@ -769,6 +788,13 @@ class FlatpakLauncher(private val context: Context) {
         // Skip drops the check entirely and launches, even if an earlier deployment already flagged.
         fileCheckSkipped = cancelled.get()
         if (cancelled.get()) return true
+        if (swapDiff?.clean == false) {
+            swapDiff.tampered.forEach { SessionController.log("[flatdroid] changed in $swapName: ${FileIntegrity.escape(it)}") }
+            swapDiff.removed.forEach { SessionController.log("[flatdroid] removed in $swapName: ${FileIntegrity.escape(it)}") }
+            electronSwap(appId).delete()
+            guard.forgetSwap(appId)
+            swapRemoved = true
+        }
         if (problems.isEmpty()) return true
         for (p in problems) {
             p.tampered.forEach { SessionController.log("[flatdroid] changed in ${p.ref.name}: ${FileIntegrity.escape(it)}") }
@@ -934,6 +960,8 @@ class FlatpakLauncher(private val context: Context) {
             extraArgs = if (developerOptions) settings.launchArgs else emptyList(),
             forceX11 = settings.forceX11,
             xwayland = developerOptions && settings.xwayland,
+            // Unset, or without developer options: on with an external viewer.
+            standaloneX = if (developerOptions) settings.standaloneX(user?.externalViewer == true) else user?.externalViewer == true,
             electronSwap = app?.takeIf { alpine == null }?.let { electronSwap(appId).preparedFor(it) },
             wholeDev = settings.wholeDev,
             flatpakInfo = alpine == null && !settings.withoutFlatpakInfo,

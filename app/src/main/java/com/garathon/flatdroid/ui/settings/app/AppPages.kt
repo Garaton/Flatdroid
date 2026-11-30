@@ -394,14 +394,23 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
                 stringResource(if (app.waylandAndX11) R.string.app_settings_force_x11_hint else R.string.app_settings_force_x11_unavailable),
             )
         }
-        // A Wayland session's own X11: for programs the app starts that take only X11, or for an app
-        // that takes only X11, which then runs in a Wayland session.
-        if (app.wayland || app.terminal || app.x11) {
+        val forcedX11 = s.settings.forceX11 && app.waylandAndX11 && !app.terminal
+        // An X11 app runs on Xwayland in a Wayland session, or on its own X server (Xvnc).
+        if (!app.terminal && (forcedX11 || !app.wayland)) {
+            SwitchRow(
+                s.settings.standaloneX(s.env.externalViewer), { v -> s.editSettings { copy(standaloneXChoice = v) } },
+                stringResource(R.string.app_settings_standalone_x),
+                stringResource(R.string.app_settings_standalone_x_hint),
+                developer = true,
+            )
+        }
+        // A Wayland session's own X11, for programs the app starts that take only X11.
+        if (app.wayland || app.terminal) {
             SwitchRow(
                 s.settings.xwayland, { v -> s.editSettings { copy(xwayland = v) } },
                 stringResource(R.string.app_settings_xwayland),
-                stringResource(if (app.wayland || app.terminal) R.string.app_settings_xwayland_hint else R.string.app_settings_xwayland_x11_hint),
-                enabled = !(s.settings.forceX11 && app.waylandAndX11 && !app.terminal),
+                stringResource(R.string.app_settings_xwayland_hint),
+                enabled = !forcedX11,
                 developer = true,
             )
         }

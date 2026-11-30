@@ -122,9 +122,10 @@
     <string name="storage_part_runtimes">Runtimes</string>
     <string name="storage_part_apps">Apps</string>
     <string name="storage_part_app_data">App data</string>
-    <string name="app_settings_xwayland">Xwayland</string>
-    <string name="app_settings_xwayland_hint">Offers X11 through Xwayland while the app runs on Wayland. Useful for apps which start X11 children. Runs worse than Force X11.</string>
-    <string name="app_settings_xwayland_x11_hint">Runs the app in a Wayland session through Xwayland instead of Xvnc. Uses more memory and the Interface size is not available.</string>
+    <string name="app_settings_xwayland">Also offer X11</string>
+    <string name="app_settings_xwayland_hint" formatted="false">Offers X11 through Xwayland while the app runs on Wayland, for apps that start X11 programs. Their windows look blurry at an Interface size other than 100%, and use more memory.</string>
+    <string name="app_settings_standalone_x">Standalone X server</string>
+    <string name="app_settings_standalone_x_hint">Runs the app on its own X server (Xvnc) instead of Xwayland, which may help an app that still misbehaves on X11. Uses more CPU in Flatdroid\'s viewer, but less with an external VNC viewer.</string>
     <string name="app_settings_terminal">Terminal</string>
     <string name="app_settings_terminal_hint">Shell access to the app home under the same permissions as the app.</string>
     <string name="app_settings_open_terminal">Open app shell</string>
@@ -438,6 +439,7 @@
     <string name="settings_viewer">Show apps in</string>
     <string name="settings_viewer_hint">The chosen VNC viewer for interacting with Flatpaks. Flatdroid\'s viewer is recommended due to its better security, resource usage, and compatibility with Flatdroid\'s features. However, external VNC viewer apps are supported.</string>
     <string name="settings_viewer_flatdroid">Flatdroid\'s viewer</string>
+    <string name="settings_viewer_external_x11">X11 apps then run on a standalone X server, which uses less CPU with an external viewer than Xwayland.</string>
     <string name="settings_viewer_external_warning">WARNING: The display is reachable on localhost:%1$d of this phone, so any app can try to connect. While Flatdroid\'s viewer uses an unreachable private socket.</string>
     <string name="settings_viewer_none">None chosen</string>
     <string name="settings_viewer_missing">%1$s (not installed)</string>
@@ -552,6 +554,7 @@
     <string name="electron_title">Download Electron for this device?</string>
     <string name="electron_offer">%1$s comes with Electron %2$s built for %3$s, which can\'t run on this %4$s device. Flatdroid can download Electron %2$s for this device from GitHub and use it with the app\'s own files.</string>
     <string name="electron_cannot">%1$s comes with Electron built for %2$s, which can\'t run on this device, and it can\'t be replaced: %3$s</string>
+    <string name="electron_changed">The Electron prepared earlier was removed because its files had changed.</string>
     <string name="electron_download">Download</string>
     <string name="electron_preparing">Preparing Electron</string>
     <string name="launch_terminal_failed">The app\'s terminal didn\'t start</string>
@@ -574,14 +577,14 @@
     <string name="settings_alpine_shell_user_hint">Root can add and remove Alpine\'s packages. The app user is the one Flatdroid\'s helpers run as. The shell sees all of Alpine and Flatpak\'s installation either way.</string>
     <string name="settings_alpine_shell_root">Root</string>
     <string name="settings_alpine_shell_app_user">App user</string>
-    <string name="packages_x11_title">Download X11?</string>
-    <string name="packages_x11_text">%1$s needs X11, which Flatdroid downloads the first time an app needs it (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_x11_title">Download the standalone X server?</string>
+    <string name="packages_x11_text">%1$s runs on its own X server (Xvnc), which Flatdroid downloads the first time an app needs it (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
     <string name="packages_terminal_title">Download a terminal?</string>
     <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
     <string name="packages_vnc_title">Download the VNC server?</string>
     <string name="packages_vnc_text">%1$s goes through a VNC server, for your VNC viewer or the developer setting. Flatdroid downloads it the first time it\'s needed (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
     <string name="packages_metered">You\'re on mobile data.</string>
-    <string name="packages_adding_x11">Downloading X11</string>
+    <string name="packages_adding_x11">Downloading the X server</string>
     <string name="packages_adding_terminal">Downloading the terminal</string>
     <string name="packages_adding_vnc">Downloading the VNC server</string>
     <string name="packages_failed">Couldn\'t download the packages: %1$s</string>

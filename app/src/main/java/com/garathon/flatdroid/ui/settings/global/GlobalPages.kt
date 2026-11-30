@@ -295,6 +295,7 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
         )
         if (s.settings.externalViewer) {
             Text(stringResource(R.string.settings_viewer_external_warning, SessionScript.VNC_PORT), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text(stringResource(R.string.settings_viewer_external_x11), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     SettingsCard {

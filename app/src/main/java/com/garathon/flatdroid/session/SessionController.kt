@@ -53,9 +53,10 @@ sealed interface SessionState {
     data class Stopping(val appId: String) : SessionState
     /**
      * The app ships Electron [version] for [fromArch]; the user is asked before Flatdroid
-     * downloads one for this device. [problem] is set when a swap can't work.
+     * downloads one for this device. [problem] is set when a swap can't work. [changed]: the file
+     * check removed the earlier swap, whose files had changed.
      */
-    data class ElectronOffer(val appId: String, val version: String?, val fromArch: String, val problem: String?) : SessionState, Question
+    data class ElectronOffer(val appId: String, val version: String?, val fromArch: String, val problem: String?, val changed: Boolean = false) : SessionState, Question
     /**
      * The app's session needs [group] in Alpine, which isn't there yet; the user is asked before
      * Flatdroid downloads it. [shell]: for the app's terminal

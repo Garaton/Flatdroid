@@ -74,6 +74,8 @@ class AppSettingsEnv(
     val onOpenHome: () -> Unit,
     /** The security level limits devices (an app asking for all devices gets the basic ones). */
     val limitDevices: Boolean,
+    /** An external VNC viewer is on: an X11 app's Standalone X server is on until the user sets it ([AppSettings.standaloneX]). */
+    val externalViewer: Boolean = false,
     /** Removes this app's Flatdroid settings file; the screen then closes. */
     val onResetFlatdroidSettings: () -> Unit,
     /** Nothing else runs, so the app's terminal can open ([onOpenTerminal]). */

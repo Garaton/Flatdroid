@@ -779,6 +779,7 @@ class MainActivity : ComponentActivity() {
                         onStorage = { action -> storage.storageAction(app.id, action) },
                         onOpenHome = { storage.openHomeInFiles(app.id) },
                         limitDevices = saved.security.limitDevices,
+                        externalViewer = saved.externalViewer,
                         onResetFlatdroidSettings = { store.delete(); go(target.parent ?: Screen.Home) },
                         canOpenTerminal = !sessionBusy && !taskRunning,
                         onOpenTerminal = { go(Screen.Home); continueLaunch(PendingLaunch(app.id, prepareElectron = false, shell = true)) },

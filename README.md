@@ -40,7 +40,7 @@ Requirements:
 
 - Version and Architecture: Android 7+ (minSdk 24), arm64-v8a (aka: aarch64) or x86_64.
 - Internet: For initial setup, and Flatpak downloading.
-- Storage Space: ~600 MB for initial required packages, and 0.4-1 GB per Flatpak runtime.
+- Storage Space: ~400 MB for initial required packages, and 0.4-1 GB per Flatpak runtime.
 
 ## Screenshots
 
