@@ -578,9 +578,12 @@
     <string name="packages_x11_text">%1$s needs X11, which Flatdroid downloads the first time an app needs it (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
     <string name="packages_terminal_title">Download a terminal?</string>
     <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_vnc_title">Download the VNC server?</string>
+    <string name="packages_vnc_text">%1$s goes through a VNC server, for your VNC viewer or the developer setting. Flatdroid downloads it the first time it\'s needed (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
     <string name="packages_metered">You\'re on mobile data.</string>
     <string name="packages_adding_x11">Downloading X11</string>
     <string name="packages_adding_terminal">Downloading the terminal</string>
+    <string name="packages_adding_vnc">Downloading the VNC server</string>
     <string name="packages_failed">Couldn\'t download the packages: %1$s</string>
     <string name="electron_version_unknown">Its Electron version could not be read.</string>
     <string name="electron_native_modules">It has native modules built for %1$s, which another Electron can\'t load.</string>

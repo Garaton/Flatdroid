@@ -56,11 +56,8 @@ class AlpineShell(private val context: Context) {
     fun run(userChoice: AlpineShellUser? = null): Boolean {
         ending = null
         if (!FlatdroidApplication.nonDumpable) throw LaunchException(context.getString(R.string.launch_dumpable))
-        SessionPackages.missing(context, listOf(PackageGroup.TERMINAL))?.let { group ->
-            SessionController.offerPackages(SessionState.PackagesOffer(ID, group))
-            return false
-        }
         val user = SetupController.settings(context).load()
+        if (SessionPackages.offerMissing(context, ID, PackageGroup.needed(waylandSession = true, terminal = true, wayvnc = user?.wayvnc == true))) return false
         val security = user?.security ?: SecuritySettings()
         // No settings of its own: an app's defaults (size, interface size, clipboard).
         val app = AppSettings(defaults = user?.appDefaults ?: AppDefaults())

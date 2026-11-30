@@ -22,6 +22,17 @@ object SessionPackages {
     }
 
     /**
+     * Before a launch: when a group [needed] isn't in Alpine yet, the user is asked about it for
+     * [appId] ([shell]: the app's terminal) and this answers true; the launch then stops, and goes
+     * on once the user agreed and the group was added.
+     */
+    fun offerMissing(context: Context, appId: String, needed: List<PackageGroup>, shell: Boolean = false): Boolean {
+        val group = missing(context, needed) ?: return false
+        SessionController.offerPackages(SessionState.PackagesOffer(appId, group, shell))
+        return true
+    }
+
+    /**
      * Adds [group] to Alpine for the session [sessionId], after the user agreed. Flatpak tasks wait
      * while a session is starting, so no other apk runs meanwhile.
      */
@@ -30,7 +41,7 @@ object SessionPackages {
         val cache = env.apkCacheDir.apply { mkdirs() }
         val command = AlpineSetup.apkCommand(group.addArgs(PackageGroup.ANDROID_MONOSPACE.isFile))
         SessionController.log("[flatdroid] $ ${command.joinToString(" ")}")
-        val preparing = context.getString(if (group == PackageGroup.X11) R.string.packages_adding_x11 else R.string.packages_adding_terminal)
+        val preparing = context.getString(group.adding)
         SessionController.preparing(sessionId, preparing, null)
         val lines = mutableListOf<String>()
         try {

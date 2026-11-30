@@ -290,23 +290,30 @@ class AlpineSetup(
 
     companion object {
         /**
-         * labwc, wayvnc and wlr-randr are the Wayland session: the compositor, its VNC server and
-         * what sets the output's size. X11's (Xvnc, Openbox) and a terminal app's (foot) are added
-         * at first use ([PackageGroup]). labwc and Openbox need a font: without one their title bars
+         * labwc and wlr-randr are the Wayland session: the compositor and what sets the output's
+         * size (Flatdroid's viewer takes labwc's frames itself). X11's (Xvnc, Openbox), a terminal
+         * app's (foot) and wayvnc (for an external viewer) are added at first use ([PackageGroup]). labwc and Openbox need a font: without one their title bars
          * collapse to a few pixels. ostree repairs the Flatpak repository after
          * an interrupted removal (FlatpakTaskService). dbus and xdg-dbus-proxy give apps their session bus
          * (SessionBus); PipeWire, WirePlumber, the portal and GStreamer's PipeWire elements carry
          * the camera (gst-plugins-good to split its JPEG frames), and pipewire-tools tells when an app uses it.
          */
         val PACKAGES = listOf(
-            "flatpak", "ostree", "labwc", "wayvnc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
+            "flatpak", "ostree", "labwc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
             "dbus", "xdg-dbus-proxy", "pipewire", "wireplumber", "xdg-desktop-portal", "gst-plugin-pipewire", "gstreamer-tools", "gst-plugins-good",
             "pipewire-tools",
         )
 
+        /**
+         * Packages earlier versions' setup added by name, now in a [PackageGroup]: still in an older
+         * Alpine's world under their own name, and still Flatdroid's there, not the user's
+         * ([com.garathon.flatdroid.alpine.programs.AlpinePrograms.FLATDROID_PACKAGES]).
+         */
+        val FORMER_PACKAGES = listOf("wayvnc")
+
         /** What the packages must have left in the rootfs (relative to it): the programs setup's later steps and every launch run. */
         val PACKAGE_FILES = listOf(
-            "usr/bin/flatpak", "usr/bin/ostree", "usr/bin/labwc", "usr/bin/wayvnc", "usr/bin/wlr-randr",
+            "usr/bin/flatpak", "usr/bin/ostree", "usr/bin/labwc", "usr/bin/wlr-randr",
             "usr/bin/pulseaudio", "usr/bin/dbus-daemon", "usr/bin/xdg-dbus-proxy", "usr/bin/pipewire", "usr/bin/wireplumber",
             "usr/bin/gst-launch-1.0", "usr/bin/pw-cli",
         )

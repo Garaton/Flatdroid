@@ -231,10 +231,12 @@ class AlpinePrograms(
 
         /**
          * Flatdroid's own packages as Alpine's world names them, never listed (their desktop files are
-         * the helpers'): setup's, and each group's virtual package. A group's package the user also
-         * added by name is in the world under its own name, so it is the user's.
+         * the helpers'): setup's (and those earlier setups added by name), and each group's virtual
+         * package. A group's package the user also added by name is in the world under its own name,
+         * so it is the user's.
          */
-        val FLATDROID_PACKAGES: Set<String> = (AlpineSetup.PACKAGES + PackageGroup.entries.map { it.virtualName }).toSet()
+        val FLATDROID_PACKAGES: Set<String> =
+            (AlpineSetup.PACKAGES + AlpineSetup.FORMER_PACKAGES + PackageGroup.entries.map { it.virtualName }).toSet()
 
         /** The packages the user added to the Alpine at [rootfs]: its world without Flatdroid's own (Alpine's own base packages are among them, which a fresh Alpine has anyway); empty when it can't be read. */
         fun userPackages(rootfs: File): List<String> = worldOf(rootfs).filter { it !in FLATDROID_PACKAGES && AlpinePackages.isPackageName(it) }

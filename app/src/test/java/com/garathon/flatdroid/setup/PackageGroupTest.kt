@@ -17,6 +17,10 @@ class PackageGroupTest {
         assertEquals(emptyList<PackageGroup>(), PackageGroup.needed(waylandSession = true, terminal = false))
         assertEquals(listOf(PackageGroup.X11), PackageGroup.needed(waylandSession = false, terminal = false))
         assertEquals(listOf(PackageGroup.TERMINAL), PackageGroup.needed(waylandSession = true, terminal = true))
+        // wayvnc only for a Wayland session that goes through it; an X11 session's VNC server is Xvnc.
+        assertEquals(listOf(PackageGroup.VNC), PackageGroup.needed(waylandSession = true, terminal = false, wayvnc = true))
+        assertEquals(listOf(PackageGroup.X11), PackageGroup.needed(waylandSession = false, terminal = false, wayvnc = true))
+        assertEquals(listOf(PackageGroup.VNC, PackageGroup.TERMINAL), PackageGroup.needed(waylandSession = true, terminal = true, wayvnc = true))
     }
 
     @Test

@@ -158,6 +158,9 @@ data class UserSettings(
     /** Wayland sessions go through wayvnc ([wayvncFramesSetting]), which counts only while developer options are on. */
     val wayvncFrames: Boolean get() = developerOptions && wayvncFramesSetting
 
+    /** A Wayland session needs wayvnc: for the external viewer, or [wayvncFrames] ([com.garathon.flatdroid.setup.PackageGroup.VNC]). */
+    val wayvnc: Boolean get() = externalViewer || wayvncFrames
+
     /** Xvnc's `-FrameRate`. The developer settings count only while developer options are on. */
     val frameRate: Int
         get() = when {

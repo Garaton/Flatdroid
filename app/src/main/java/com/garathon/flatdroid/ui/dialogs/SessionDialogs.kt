@@ -215,15 +215,13 @@ fun ElectronDialog(offer: SessionState.ElectronOffer, appName: String, deviceArc
 }
 
 /**
- * Asks before downloading X11 or a terminal into Alpine for [appName], each with its own text.
+ * Asks before downloading a [com.garathon.flatdroid.setup.PackageGroup] into Alpine for [appName], with the group's own text.
  * [metered]: on mobile data, which the text says.
  */
 @Composable
 fun PackagesDialog(offer: SessionState.PackagesOffer, appName: String, downloadMb: Int, metered: Boolean, onAccept: () -> Unit, onDismiss: () -> Unit) {
-    val (title, text) = when (offer.group) {
-        PackageGroup.X11 -> R.string.packages_x11_title to R.string.packages_x11_text
-        PackageGroup.TERMINAL -> R.string.packages_terminal_title to R.string.packages_terminal_text
-    }
+    val title = offer.group.questionTitle
+    val text = offer.group.questionText
     FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(title)) },

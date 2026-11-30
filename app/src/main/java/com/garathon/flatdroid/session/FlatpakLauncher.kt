@@ -271,11 +271,9 @@ class FlatpakLauncher(private val context: Context) {
             }
             else -> throw LaunchException(describe(result))
         }
-        // X11, or a terminal app's terminal, the first time an app needs them: the user is asked first.
-        SessionPackages.missing(context, PackageGroup.needed(plan.wayland, plan.terminal))?.let { group ->
-            SessionController.offerPackages(SessionState.PackagesOffer(appId, group, shell = shellSession))
-            return false
-        }
+        // X11, a terminal app's terminal, or wayvnc, the first time an app needs them: the user is asked first.
+        val needed = PackageGroup.needed(plan.wayland, plan.terminal, wayvnc = userSettings?.wayvnc == true)
+        if (SessionPackages.offerMissing(context, appId, needed, shell = shellSession)) return false
         if (!shellSession) store.update { it.copy(lastOpened = System.currentTimeMillis()) }
 
         // Alpine's files aren't the installation's: Alpine safe launch checks those.
