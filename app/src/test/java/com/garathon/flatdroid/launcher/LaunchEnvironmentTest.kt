@@ -20,12 +20,13 @@ class LaunchEnvironmentTest {
         assertFalse("LIBGL_ALWAYS_SOFTWARE" in env)
         // Flutter apps draw in software: GTK3 gets no GL context from Xvnc.
         assertEquals("software", env["FLUTTER_LINUX_RENDERER"])
-        // Software rendering is the default: Qt Quick gets its backend, GTK 4 cairo.
+        // Software rendering is the default: Qt Quick gets its backend, GTK 4 cairo, GTK 3 no GL.
         assertEquals("software", env["QT_QUICK_BACKEND"])
         assertEquals("cairo", env["GSK_RENDERER"])
+        assertEquals("disable", env["GDK_GL"])
         // Python writes no byte code into the deployment, which safe launch would report.
         assertEquals("1", env["PYTHONDONTWRITEBYTECODE"])
-        assertEquals(32, env.size)
+        assertEquals(33, env.size)
     }
 
     @Test
@@ -48,6 +49,7 @@ class LaunchEnvironmentTest {
         val gl = LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", emptyMap(), glDefault = null, softwareRendering = false)
         assertEquals("gl", gl["GSK_RENDERER"])
         assertFalse("QT_QUICK_BACKEND" in gl)
+        assertFalse("GDK_GL" in gl)
         val software = LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", emptyMap(), glDefault = null, softwareRendering = true)
         assertEquals("cairo", software["GSK_RENDERER"])
         assertEquals("software", software["QT_QUICK_BACKEND"])

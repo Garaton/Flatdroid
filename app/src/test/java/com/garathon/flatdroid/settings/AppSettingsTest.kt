@@ -36,6 +36,14 @@ class AppSettingsTest {
     }
 
     @Test
+    fun resetKeepsTheAppsUseAndWhatTheLauncherLearned() {
+        val store = AppSettingsStore(File(tmp.root, "r.properties"))
+        store.save(AppSettings(Resolution.HALF, lastOpened = 5L, launches = 3, usedMillis = 7L, newerElectronFlags = true, withoutFlatpakInfo = true, forceX11 = true))
+        store.reset()
+        assertEquals(AppSettings(lastOpened = 5L, launches = 3, usedMillis = 7L, newerElectronFlags = true, withoutFlatpakInfo = true), store.load())
+    }
+
+    @Test
     fun standaloneXFollowsTheExternalViewerUntilSet() {
         val store = AppSettingsStore(File(tmp.root, "x.properties"))
         val unset = store.load()

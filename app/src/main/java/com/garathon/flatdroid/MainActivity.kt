@@ -780,7 +780,16 @@ class MainActivity : ComponentActivity() {
                         onOpenHome = { storage.openHomeInFiles(app.id) },
                         limitDevices = saved.security.limitDevices,
                         externalViewer = saved.externalViewer,
-                        onResetFlatdroidSettings = { store.delete(); go(target.parent ?: Screen.Home) },
+                        onResetFlatdroidSettings = {
+                            // The app's use and what the launcher learned stay: they aren't settings.
+                            lifecycleScope.launch {
+                                val failure = withContext(Dispatchers.IO) {
+                                    try { store.reset(); null } catch (e: IOException) { e }
+                                }
+                                if (failure == null) go(target.parent ?: Screen.Home)
+                                else Toast.makeText(this@MainActivity, getString(R.string.storage_failed, failure.message ?: failure.toString()), Toast.LENGTH_LONG).show()
+                            }
+                        },
                         canOpenTerminal = !sessionBusy && !taskRunning,
                         onOpenTerminal = { go(Screen.Home); continueLaunch(PendingLaunch(app.id, prepareElectron = false, shell = true)) },
                     ),
@@ -789,18 +798,8 @@ class MainActivity : ComponentActivity() {
                         lifecycleScope.launch {
                             val failure = withContext(Dispatchers.IO) {
                                 try {
-                                    // Keep what the launcher manages: last opened, the Electron flags, /.flatpak-info and what the camera was seen used through.
                                     store.update { old ->
-                                        new.copy(
-                                            lastOpened = old.lastOpened,
-                                            launches = old.launches,
-                                            usedMillis = old.usedMillis,
-                                            newerElectronFlags = old.newerElectronFlags,
-                                            cameraPortalSeen = old.cameraPortalSeen,
-                                            cameraDeviceUsed = old.cameraDeviceUsed,
-                                            withoutFlatpakInfo = old.withoutFlatpakInfo,
-                                            wholeDev = if (developerOptions) new.wholeDev else old.wholeDev,
-                                        )
+                                        new.withLauncherState(old).copy(wholeDev = if (developerOptions) new.wholeDev else old.wholeDev)
                                     }
                                     null
                                 } catch (e: IOException) {

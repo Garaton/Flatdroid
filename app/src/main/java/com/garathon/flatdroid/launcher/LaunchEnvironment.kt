@@ -124,10 +124,13 @@ object LaunchEnvironment {
             }
         }
         // Qt Quick has the same choice: its software backend leaves out shader effects, Qt Quick 3D
-        // and GL items, and costs a fraction of the processor time of Mesa's.
+        // and GL items, and costs a fraction of the processor time of Mesa's. GTK 3 draws without
+        // GL anyway, but on an X display with GLX it loads Mesa at start for its GL areas (about
+        // 25 MB mapped, 0.2 s on a Cortex-A53); without it, those areas show an error instead.
         if (softwareRendering) {
             env["GSK_RENDERER"] = "cairo"
             env["QT_QUICK_BACKEND"] = "software"
+            env["GDK_GL"] = "disable"
         }
         if (flatpakContainer) env["container"] = "flatpak"
         if (kdePlatformTheme) env["QT_QPA_PLATFORMTHEME"] = "kde"

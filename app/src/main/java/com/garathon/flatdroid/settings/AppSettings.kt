@@ -225,6 +225,20 @@ data class AppSettings(
     /** What the settings the user hasn't changed follow; not saved (it comes from the security level). */
     val defaults: AppDefaults = AppDefaults(),
 ) {
+    /**
+     * These settings with what the launcher manages taken from [old]: the app's use (last opened,
+     * launches, time) and what it learned about the app. None of it is a setting the user chose.
+     */
+    fun withLauncherState(old: AppSettings) = copy(
+        lastOpened = old.lastOpened,
+        launches = old.launches,
+        usedMillis = old.usedMillis,
+        newerElectronFlags = old.newerElectronFlags,
+        cameraPortalSeen = old.cameraPortalSeen,
+        cameraDeviceUsed = old.cameraDeviceUsed,
+        withoutFlatpakInfo = old.withoutFlatpakInfo,
+    )
+
     val homeMode: HomeMode get() = homeModeChoice ?: defaults.homeMode
     val resolution: Resolution get() = resolutionChoice ?: defaults.resolution
     val interfaceSize: Int get() = interfaceSizeChoice ?: defaults.interfaceSize
@@ -456,6 +470,11 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
     }
 
     fun update(change: (AppSettings) -> AppSettings) = save(change(load()))
+
+    /** Back to the defaults, keeping what the launcher manages ([AppSettings.withLauncherState]). */
+    fun reset() {
+        if (file.isFile) save(AppSettings(defaults = appDefaults).withLauncherState(load()))
+    }
 
     fun delete() {
         file.delete()
