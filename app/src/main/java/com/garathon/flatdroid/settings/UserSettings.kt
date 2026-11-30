@@ -83,6 +83,11 @@ data class UserSettings(
     val customFrameRate: Int? = null,
     /** Developer setting: as many frames as Xvnc can send, overriding the others. */
     val uncappedFrameRate: Boolean = false,
+    /**
+     * Developer setting: Wayland sessions show their frames through wayvnc, as before frames came
+     * straight from the compositor ([wayvncFrames]).
+     */
+    val wayvncFramesSetting: Boolean = false,
     /** Developer setting: let Flatpak install vendor GPU runtimes (masked otherwise; see [commands]). */
     val installGpuRuntimes: Boolean = false,
     /** Developer setting: the audio player's buffer in milliseconds; null for [DEFAULT_AUDIO_LATENCY_MS]. */
@@ -149,6 +154,9 @@ data class UserSettings(
     val checkAlpine: Boolean get() = !developerOptions || alpineSafeLaunch
 
     val onlyMyLanguages: Boolean get() = flatpakLanguages != GuestFiles.ALL_LANGUAGES
+
+    /** Wayland sessions go through wayvnc ([wayvncFramesSetting]), which counts only while developer options are on. */
+    val wayvncFrames: Boolean get() = developerOptions && wayvncFramesSetting
 
     /** Xvnc's `-FrameRate`. The developer settings count only while developer options are on. */
     val frameRate: Int
@@ -254,6 +262,7 @@ class UserSettingsStore(private val file: File) {
             frameRate60 = props.getProperty(KEY_FRAME_RATE_60) == "true",
             customFrameRate = props.getProperty(KEY_CUSTOM_FRAME_RATE)?.toIntOrNull()?.takeIf { it in UserSettings.CUSTOM_FRAME_RATES },
             uncappedFrameRate = props.getProperty(KEY_UNCAPPED_FRAME_RATE) == "true",
+            wayvncFramesSetting = props.getProperty(KEY_WAYVNC_FRAMES) == "true",
             installGpuRuntimes = props.getProperty(KEY_GPU_RUNTIMES) == "true",
             customAudioLatencyMs = props.getProperty(KEY_AUDIO_LATENCY)?.toIntOrNull()?.takeIf { it in UserSettings.AUDIO_LATENCIES_MS },
             lowLatencyAudio = props.getProperty(KEY_LOW_LATENCY_AUDIO) == "true",
@@ -315,6 +324,7 @@ class UserSettingsStore(private val file: File) {
         if (settings.frameRate60) props.setProperty(KEY_FRAME_RATE_60, "true")
         settings.customFrameRate?.let { props.setProperty(KEY_CUSTOM_FRAME_RATE, it.toString()) }
         if (settings.uncappedFrameRate) props.setProperty(KEY_UNCAPPED_FRAME_RATE, "true")
+        if (settings.wayvncFramesSetting) props.setProperty(KEY_WAYVNC_FRAMES, "true")
         if (settings.installGpuRuntimes) props.setProperty(KEY_GPU_RUNTIMES, "true")
         settings.customAudioLatencyMs?.let { props.setProperty(KEY_AUDIO_LATENCY, it.toString()) }
         if (settings.lowLatencyAudio) props.setProperty(KEY_LOW_LATENCY_AUDIO, "true")
@@ -372,6 +382,7 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_FRAME_RATE_60 = "vnc.frameRate60"
         private const val KEY_CUSTOM_FRAME_RATE = "vnc.frameRate"
         private const val KEY_UNCAPPED_FRAME_RATE = "vnc.frameRateUncapped"
+        private const val KEY_WAYVNC_FRAMES = "display.wayvncFrames"
         private const val KEY_GPU_RUNTIMES = "flatpak.gpuRuntimes"
         private const val KEY_AUDIO_LATENCY = "audio.latencyMs"
         private const val KEY_LOW_LATENCY_AUDIO = "audio.lowLatency"

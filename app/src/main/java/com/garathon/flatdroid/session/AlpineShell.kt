@@ -22,7 +22,6 @@ import com.garathon.flatdroid.settings.UserSettings
 import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.viewer.ViewerSize
-import com.garathon.flatdroid.viewer.ViewerDebug
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -85,7 +84,7 @@ class AlpineShell(private val context: Context) {
                     "${width}x$height", frameRate, sound = false, Resampler.FAST, sessionBus = false,
                     clipboard = app.sharesClipboard, wayland = true, externalViewer = externalViewer,
                     interfaceSize = app.interfaceSize, memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = true,
-                    directFrames = ViewerDebug.frameSource(context.cacheDir) != null,
+                    directFrames = user?.wayvncFrames != true,
                 ),
                 sound = false,
                 Fdsec.Filter(extraSyscalls = security.extraSyscallFilter),
@@ -121,6 +120,7 @@ class AlpineShell(private val context: Context) {
                     waylandSocket = File(helpers.waylandDir, GuestPaths.WAYLAND_SOCKET).path,
                     shareClipboard = app.sharesClipboard,
                     outputRefresh = frameRate.takeIf { it <= SessionScript.MAX_OUTPUT_REFRESH },
+                    directFrames = user?.wayvncFrames != true,
                 ),
             )
             val code = shell.waitFor()

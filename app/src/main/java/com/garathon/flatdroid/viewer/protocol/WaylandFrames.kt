@@ -4,39 +4,52 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.frames.SharedFrame
+import com.garathon.flatdroid.viewer.frames.SharedPixels
 import java.io.EOFException
 import java.io.IOException
 
+/** What [WaylandFrames] reports, on its reading thread. */
+interface WaylandFramesListener {
+    /** A frame was shown; [damagedBytes] of it changed. */
+    fun frame(damagedBytes: Int)
+
+    /** The output is now [width]×[height]. */
+    fun resized(width: Int, height: Int)
+
+    /** The pointer's image is empty ([hidden]: the app hid it) or not. */
+    fun cursorHidden(hidden: Boolean)
+
+    /** The pointer is at ([x], [y]) of the output. */
+    fun pointerMoved(x: Int, y: Int)
+}
+
 /**
- * A Wayland session's frames straight from the compositor, without a VNC server: the compositor
- * copies what changed into shared memory ([frames]: from Android 10 the viewer's own frame, before
- * it copied out into the framebuffer), and says where; that area is then shown as an RFB update's
- * would be. Through `ext-image-copy-capture-v1`
- * ([extCapture]) or `wlr-screencopy-unstable-v1` with damage. Keys and the pointer go through
- * [input]'s virtual keyboard and pointer. (verify: prototype, measured against wayvnc.)
+ * A Wayland session's frames straight from the compositor through `ext-image-copy-capture-v1`,
+ * without a VNC server: the compositor copies what changed into shared memory ([frames]: from
+ * Android 10 the viewer's own frame, before it copied out into the framebuffer) and says where;
+ * that area is then shown as an RFB update's would be. Keys and the pointer go through [input]'s
+ * virtual keyboard and pointer. The pointer is never drawn into the frames: a capture session of
+ * its own says where it is and whether the app hid it, which is all the viewer needs of it.
  *
- * The next frame is asked for ([capture]) only after the last was posted, so the compositor never
+ * The next frame is asked for ([capture]) only after the last was shown, so the compositor never
  * writes into the frame while it is copied out, and one buffer is enough. Nothing from the
  * compositor is trusted (its socket's directory is the app's to change too): sizes are bounded, a
  * damaged area is clipped to the frame, and a message that makes no sense ends the connection.
+ * Shared memory is memfd (sealed against resizing) where the kernel has it, else ashmem.
  *
  * [run] reads on the calling thread until the connection ends; [capture], [key] and [pointer] may
  * be called from any thread.
  */
 class WaylandFrames(
     private val socketPath: String,
-    private val extCapture: Boolean,
     private val memfd: Boolean,
     private val frames: SharedFrame,
     private val input: WaylandClient,
-    /** A frame was posted (reading thread). */
-    private val onFrame: (damagedBytes: Int) -> Unit,
+    private val listener: WaylandFramesListener,
 ) : Display {
     override val frameLock = Any()
     @Volatile override var framebuffer = Framebuffer(1, 1, keepPixels = false)
         private set
-    /** Which protocol, for the log. */
-    val name get() = if (extCapture) "labwc (ext-image-copy-capture, ${if (memfd) "memfd" else "ashmem"})" else "labwc (wlr-screencopy, ${if (memfd) "memfd" else "ashmem"})"
 
     private val socket = LocalSocket()
     /** Every write and the state they depend on. */
@@ -48,9 +61,9 @@ class WaylandFrames(
     private var sync = 0
     private var shmName = 0
     private var outputName = 0
-    private var extManagerName = 0
-    private var extSourcesName = 0
-    private var wlrManagerName = 0
+    private var seatName = 0
+    private var managerName = 0
+    private var sourcesName = 0
     private var shm = 0
     private var output = 0
     private var manager = 0
@@ -59,13 +72,10 @@ class WaylandFrames(
     private var buffer = 0
     private var bufferWidth = 0
     private var bufferHeight = 0
-    /** The size and formats offered for the next buffer. */
+    /** The size and format offered for the next buffer: XBGR8888 if it is, else XRGB8888; 0 for neither. */
     private var offeredWidth = 0
     private var offeredHeight = 0
-    /** The format offered for the next buffer: XBGR8888 if it is, else XRGB8888; 0 for neither. */
     private var offeredFormat = 0
-    private var offeredStride = 0
-    /** The buffer's format. */
     private var bufferFormat = 0
     /** The frame being captured, 0 for none. */
     private var frame = 0
@@ -77,6 +87,9 @@ class WaylandFrames(
     private var damageTop = 0
     private var damageRight = 0
     private var damageBottom = 0
+    private val cursor = Cursor()
+    private var seat = 0
+    private var source = 0
 
     /** Reads until the connection ends; throws [EOFException] when the compositor stops the capture. */
     fun run() {
@@ -89,38 +102,32 @@ class WaylandFrames(
         val data = ByteArray(BUFFER)
         var length = 0
         val stream = socket.inputStream
-        while (!closed) {
-            val got = stream.read(data, length, data.size - length)
-            if (got < 0) throw EOFException()
-            // The compositor sends no descriptors this client asks for: any it sends are closed.
-            socket.ancillaryFileDescriptors?.forEach { runCatching { android.system.Os.close(it) } }
-            length += got
-            val (events, used) = WaylandWire.parse(data, length)
-            System.arraycopy(data, used, data, 0, length - used)
-            length -= used
-            if (length == data.size) throw IOException("Wayland message too long")
-            for (event in events) handle(event)
+        try {
+            while (!closed) {
+                val got = stream.read(data, length, data.size - length)
+                if (got < 0) throw EOFException()
+                // The compositor sends no descriptors this client asks for: any it sends are closed.
+                socket.ancillaryFileDescriptors?.forEach { runCatching { android.system.Os.close(it) } }
+                length += got
+                val (events, used) = WaylandWire.parse(data, length)
+                System.arraycopy(data, used, data, 0, length - used)
+                length -= used
+                if (length == data.size) throw IOException("Wayland message too long")
+                for (event in events) handle(event)
+            }
+        } finally {
+            synchronized(lock) { cursor.release() }
         }
     }
 
-    /** Asks for the next frame, once the last was posted. */
+    /** Asks for the next frame, once the last was shown. */
     fun capture() = synchronized(lock) {
         if (closed || frame != 0) return@synchronized
-        if (buffer == 0 && !extCapture && manager != 0) return@synchronized startWlr()
         if (buffer == 0) {
             wanted = true
             return@synchronized
         }
-        wanted = false
-        if (extCapture) {
-            frame = id()
-            send(WaylandWire.message(session, SESSION_CREATE_FRAME, frame))
-            send(WaylandWire.message(frame, FRAME_ATTACH_BUFFER, buffer))
-            if (fresh) send(WaylandWire.message(frame, FRAME_DAMAGE_BUFFER, 0, 0, bufferWidth, bufferHeight))
-            send(WaylandWire.message(frame, FRAME_CAPTURE))
-        } else {
-            startWlr()
-        }
+        startFrame()
     }
 
     override fun key(down: Boolean, keysym: Int) {
@@ -151,39 +158,50 @@ class WaylandFrames(
                 when (event.string()) {
                     "wl_shm" -> shmName = name
                     "wl_output" -> if (outputName == 0) outputName = name
-                    EXT_MANAGER -> extManagerName = name
-                    EXT_SOURCES -> extSourcesName = name
-                    WLR_MANAGER -> wlrManagerName = name
+                    "wl_seat" -> if (seatName == 0) seatName = name
+                    MANAGER -> managerName = name
+                    SOURCES -> sourcesName = name
                 }
             }
             sync -> if (sync != 0) {
                 sync = 0
                 bind()
             }
+            seat -> if (seat != 0 && event.opcode == SEAT_CAPABILITIES && event.int() and CAPABILITY_POINTER != 0) followPointer()
             session -> if (session != 0) sessionEvent(event)
             frame -> if (frame != 0) frameEvent(event)
-            else -> Unit // the output's, the shared memory's, the buffer's: nothing needed
+            cursor.session -> if (cursor.session != 0) cursorEvent(event)
+            cursor.capture -> if (cursor.capture != 0) cursorCaptureEvent(event)
+            cursor.frame -> if (cursor.frame != 0) cursorFrameEvent(event)
+            else -> Unit // the output's, the shared memory's, the buffers': nothing needed
         }
     }
 
     private fun bind() {
         if (shmName == 0 || outputName == 0) throw IOException("the compositor offers no shared memory or output")
+        if (managerName == 0 || sourcesName == 0) throw IOException("the compositor has no ext-image-copy-capture")
         shm = id().also { bind(shmName, "wl_shm", 1, it) }
         output = id().also { bind(outputName, "wl_output", 1, it) }
-        if (extCapture) {
-            if (extManagerName == 0 || extSourcesName == 0) throw IOException("the compositor has no ext-image-copy-capture")
-            manager = id().also { bind(extManagerName, EXT_MANAGER, 1, it) }
-            val sources = id().also { bind(extSourcesName, EXT_SOURCES, 1, it) }
-            val source = id()
-            send(WaylandWire.message(sources, SOURCES_CREATE_SOURCE, source, output))
-            session = id()
-            // No options: the pointer isn't painted into the frames.
-            send(WaylandWire.message(manager, MANAGER_CREATE_SESSION, session, source, 0))
-        } else {
-            if (wlrManagerName == 0) throw IOException("the compositor has no wlr-screencopy")
-            manager = id().also { bind(wlrManagerName, WLR_MANAGER, WLR_VERSION, it) }
-            if (wanted) startWlr()
-        }
+        manager = id().also { bind(managerName, MANAGER, 1, it) }
+        val sources = id().also { bind(sourcesName, SOURCES, 1, it) }
+        source = id()
+        send(WaylandWire.message(sources, SOURCES_CREATE_SOURCE, source, output))
+        session = id()
+        // No options: the pointer isn't painted into the frames.
+        send(WaylandWire.message(manager, MANAGER_CREATE_SESSION, session, source, 0))
+        // The pointer is followed once the seat has one ([followPointer]): its capabilities come first.
+        if (seatName != 0) seat = id().also { bind(seatName, "wl_seat", 1, it) }
+    }
+
+    /** The seat has a pointer (the input client's virtual one): its own capture session, once. */
+    private fun followPointer() {
+        if (cursor.session != 0) return
+        val pointer = id()
+        send(WaylandWire.message(seat, SEAT_GET_POINTER, pointer))
+        cursor.session = id()
+        send(WaylandWire.message(manager, MANAGER_CREATE_POINTER_CURSOR_SESSION, cursor.session, source, pointer))
+        cursor.capture = id()
+        send(WaylandWire.message(cursor.session, CURSOR_GET_CAPTURE_SESSION, cursor.capture))
     }
 
     private fun sessionEvent(event: WaylandWire.Event) {
@@ -192,84 +210,46 @@ class WaylandFrames(
                 offeredWidth = event.int()
                 offeredHeight = event.int()
             }
-            SESSION_SHM_FORMAT -> offer(event.int())
+            SESSION_SHM_FORMAT -> {
+                val format = event.int()
+                if (format == FORMAT_XBGR8888 || format == FORMAT_XRGB8888 && offeredFormat == 0) offeredFormat = format
+            }
             SESSION_DONE -> {
                 if (offeredFormat == 0) throw IOException("the compositor offers neither XBGR8888 nor XRGB8888 frames")
-                if (offeredWidth != bufferWidth || offeredHeight != bufferHeight || offeredFormat != bufferFormat) makeBuffer(offeredWidth, offeredHeight, offeredFormat)
-                offeredFormat = 0
-                if (wanted && frame == 0) {
-                    wanted = false
-                    // As capture(), already under the lock.
-                    frame = id()
-                    send(WaylandWire.message(session, SESSION_CREATE_FRAME, frame))
-                    send(WaylandWire.message(frame, FRAME_ATTACH_BUFFER, buffer))
-                    send(WaylandWire.message(frame, FRAME_DAMAGE_BUFFER, 0, 0, bufferWidth, bufferHeight))
-                    send(WaylandWire.message(frame, FRAME_CAPTURE))
+                if (offeredWidth != bufferWidth || offeredHeight != bufferHeight || offeredFormat != bufferFormat) {
+                    makeBuffer(offeredWidth, offeredHeight, offeredFormat)
                 }
+                offeredFormat = 0
+                if (wanted && frame == 0) startFrame()
             }
             SESSION_STOPPED -> throw EOFException()
         }
     }
 
-    private fun frameEvent(event: WaylandWire.Event) {
-        if (extCapture) {
-            when (event.opcode) {
-                FRAME_DAMAGE -> damage(event.int(), event.int(), event.int(), event.int())
-                FRAME_READY -> ready()
-                FRAME_FAILED -> {
-                    val reason = event.int()
-                    send(WaylandWire.message(frame, FRAME_DESTROY))
-                    frame = 0
-                    if (reason == FAILED_STOPPED) throw EOFException()
-                    // Buffer constraints changed: the session's done came first with the new ones.
-                    DebugLog.i { "Wayland frames: a capture failed ($reason)" }
-                    onFrame(0)
-                }
-            }
-        } else {
-            when (event.opcode) {
-                WLR_BUFFER -> {
-                    val format = event.int()
-                    val width = event.int()
-                    val height = event.int()
-                    val stride = event.int()
-                    val before = offeredFormat
-                    offer(format)
-                    if (offeredFormat != before) {
-                        offeredWidth = width
-                        offeredHeight = height
-                        offeredStride = stride
-                    }
-                }
-                WLR_BUFFER_DONE -> {
-                    val format = offeredFormat
-                    if (format == 0) throw IOException("the compositor offers neither XBGR8888 nor XRGB8888 frames")
-                    offeredFormat = 0
-                    if (offeredStride != offeredWidth * BYTES_PER_PIXEL) throw IOException("unexpected stride $offeredStride")
-                    if (offeredWidth != bufferWidth || offeredHeight != bufferHeight || format != bufferFormat) makeBuffer(offeredWidth, offeredHeight, format)
-                    send(WaylandWire.message(frame, WLR_COPY_WITH_DAMAGE, buffer))
-                }
-                WLR_DAMAGE -> damage(event.int(), event.int(), event.int(), event.int())
-                WLR_READY -> ready()
-                WLR_FAILED -> {
-                    send(WaylandWire.message(frame, WLR_DESTROY))
-                    frame = 0
-                    DebugLog.i("Wayland frames: a capture failed")
-                    onFrame(0)
-                }
-            }
-        }
-    }
-
-    /** A shared-memory format offered: XBGR8888 is the surface's own order, XRGB8888 is shown as BGRA. */
-    private fun offer(format: Int) {
-        if (format == FORMAT_XBGR8888 || format == FORMAT_XRGB8888 && offeredFormat == 0) offeredFormat = format
-    }
-
-    private fun startWlr() {
+    private fun startFrame() {
         wanted = false
         frame = id()
-        send(WaylandWire.message(manager, WLR_CAPTURE_OUTPUT, frame, 0, output))
+        send(WaylandWire.message(session, SESSION_CREATE_FRAME, frame))
+        send(WaylandWire.message(frame, FRAME_ATTACH_BUFFER, buffer))
+        if (fresh) send(WaylandWire.message(frame, FRAME_DAMAGE_BUFFER, 0, 0, bufferWidth, bufferHeight))
+        send(WaylandWire.message(frame, FRAME_CAPTURE))
+    }
+
+    private fun frameEvent(event: WaylandWire.Event) {
+        when (event.opcode) {
+            FRAME_DAMAGE -> damage(event.int(), event.int(), event.int(), event.int())
+            FRAME_READY -> ready()
+            FRAME_FAILED -> {
+                val reason = event.int()
+                send(WaylandWire.message(frame, FRAME_DESTROY))
+                frame = 0
+                if (reason == FAILED_STOPPED) throw EOFException()
+                // Buffer constraints changed (a new size): the session's done came first with the new
+                // ones, so the next capture has its buffer.
+                if (reason != FAILED_BUFFER_CONSTRAINTS) DebugLog.i { "Wayland frames: a capture failed ($reason)" }
+                listener.frame(0)
+            }
+        }
     }
 
     private fun damage(x: Int, y: Int, width: Int, height: Int) {
@@ -288,7 +268,7 @@ class WaylandFrames(
     }
 
     private fun ready() {
-        send(WaylandWire.message(frame, if (extCapture) FRAME_DESTROY else WLR_DESTROY))
+        send(WaylandWire.message(frame, FRAME_DESTROY))
         frame = 0
         if (fresh) {
             fresh = false
@@ -300,7 +280,7 @@ class WaylandFrames(
             else frames.posted(framebuffer, damageLeft, damageTop, damageRight, damageBottom)
         }
         damageLeft = 0; damageTop = 0; damageRight = 0; damageBottom = 0
-        onFrame(bytes)
+        listener.frame(bytes)
     }
 
     /** A new shared buffer of [width]×[height], all black, which is [frames]' frame from now on. */
@@ -308,14 +288,11 @@ class WaylandFrames(
         if (width <= 0 || height <= 0 || width > MAX_SCREEN || height > MAX_SCREEN) throw IOException("screen size ${width}x$height")
         if (buffer != 0) send(WaylandWire.message(buffer, BUFFER_DESTROY))
         if (pool != 0) send(WaylandWire.message(pool, POOL_DESTROY))
-        val size = width * height * BYTES_PER_PIXEL
+        val resized = width != bufferWidth || height != bufferHeight
         synchronized(frameLock) {
             frames.share(width, height, memfd, bgra = format == FORMAT_XRGB8888).use { fd ->
                 pool = id()
-                socket.setFileDescriptorsForSend(arrayOf(fd.fileDescriptor))
-                send(WaylandWire.message(shm, SHM_CREATE_POOL, pool, size))
-                // It would go with every later message too.
-                socket.setFileDescriptorsForSend(null)
+                sendWithFd(WaylandWire.message(shm, SHM_CREATE_POOL, pool, width * height * BYTES_PER_PIXEL), fd)
             }
             buffer = id()
             send(WaylandWire.message(pool, POOL_CREATE_BUFFER, buffer, 0, width, height, width * BYTES_PER_PIXEL, format))
@@ -325,7 +302,135 @@ class WaylandFrames(
             framebuffer = Framebuffer(width, height, keepPixels = frames.keepsPixels)
         }
         fresh = true
-        DebugLog.i { "Wayland frames: ${width}x$height ${if (format == FORMAT_XRGB8888) "XRGB8888" else "XBGR8888"} through ${if (memfd) "memfd" else "ashmem"}" }
+        DebugLog.i { "Wayland frames: ${width}x$height" }
+        if (resized) listener.resized(width, height)
+    }
+
+    /**
+     * The pointer's capture session. The compositor says the pointer left when the app hides it (the
+     * virtual pointer never leaves the output), and entered when it shows one again; the image only
+     * tells an empty one (an app's blank pointer, as X11 apps hide theirs) from one with pixels. Its
+     * position comes as it moves. Captures follow each other: one ends when the image changes.
+     */
+    private class Cursor {
+        var session = 0
+        var capture = 0
+        var frame = 0
+        var pool = 0
+        var buffer = 0
+        var width = 0
+        var height = 0
+        var offeredWidth = 0
+        var offeredHeight = 0
+        var argb = false
+        /** The image's shared memory, mapped here; 0 for none. */
+        var pixels = 0L
+        /** Shown on the output: false after leave (hidden), so the image tells nothing then. */
+        var inside = false
+        /** The last image captured was empty. */
+        var empty = false
+        /** The last hidden or shown reported; null before the first. */
+        var hidden: Boolean? = null
+
+        fun release() {
+            if (pixels != 0L) SharedPixels.unmap(pixels, width.toLong() * height * BYTES_PER_PIXEL)
+            pixels = 0L
+        }
+    }
+
+    private fun cursorEvent(event: WaylandWire.Event) {
+        when (event.opcode) {
+            CURSOR_ENTER -> {
+                cursor.inside = true
+                reportCursor(hidden = cursor.empty)
+            }
+            CURSOR_LEAVE -> {
+                cursor.inside = false
+                reportCursor(hidden = true)
+            }
+            CURSOR_POSITION -> listener.pointerMoved(event.int().coerceIn(0, bufferWidth), event.int().coerceIn(0, bufferHeight))
+        }
+    }
+
+    private fun cursorCaptureEvent(event: WaylandWire.Event) {
+        when (event.opcode) {
+            SESSION_BUFFER_SIZE -> {
+                cursor.offeredWidth = event.int()
+                cursor.offeredHeight = event.int()
+            }
+            SESSION_SHM_FORMAT -> if (event.int() == FORMAT_ARGB8888) cursor.argb = true
+            SESSION_DONE -> {
+                if (!cursor.argb) {
+                    DebugLog.i("Wayland frames: no ARGB8888 pointer images, so no hidden pointer")
+                    return
+                }
+                val width = cursor.offeredWidth
+                val height = cursor.offeredHeight
+                if (width <= 0 || height <= 0 || width > MAX_CURSOR || height > MAX_CURSOR) {
+                    // No image at all.
+                    cursor.empty = true
+                    if (cursor.inside) reportCursor(hidden = true)
+                    return
+                }
+                if (width != cursor.width || height != cursor.height || cursor.buffer == 0) makeCursorBuffer(width, height)
+                if (cursor.frame == 0) startCursorFrame()
+            }
+            SESSION_STOPPED -> {
+                cursor.capture = 0
+                cursor.release()
+            }
+        }
+    }
+
+    private fun makeCursorBuffer(width: Int, height: Int) {
+        if (cursor.buffer != 0) send(WaylandWire.message(cursor.buffer, BUFFER_DESTROY))
+        if (cursor.pool != 0) send(WaylandWire.message(cursor.pool, POOL_DESTROY))
+        cursor.release()
+        val size = width.toLong() * height * BYTES_PER_PIXEL
+        val (fd, pixels) = SharedPixels.map(size, memfd) ?: throw IOException("no shared memory for the pointer")
+        cursor.pixels = pixels
+        cursor.width = width
+        cursor.height = height
+        fd.use {
+            cursor.pool = id()
+            sendWithFd(WaylandWire.message(shm, SHM_CREATE_POOL, cursor.pool, size.toInt()), it)
+        }
+        cursor.buffer = id()
+        send(WaylandWire.message(cursor.pool, POOL_CREATE_BUFFER, cursor.buffer, 0, width, height, width * BYTES_PER_PIXEL, FORMAT_ARGB8888))
+    }
+
+    private fun startCursorFrame() {
+        cursor.frame = id()
+        send(WaylandWire.message(cursor.capture, SESSION_CREATE_FRAME, cursor.frame))
+        send(WaylandWire.message(cursor.frame, FRAME_ATTACH_BUFFER, cursor.buffer))
+        send(WaylandWire.message(cursor.frame, FRAME_DAMAGE_BUFFER, 0, 0, cursor.width, cursor.height))
+        send(WaylandWire.message(cursor.frame, FRAME_CAPTURE))
+    }
+
+    private fun cursorFrameEvent(event: WaylandWire.Event) {
+        when (event.opcode) {
+            FRAME_READY -> {
+                send(WaylandWire.message(cursor.frame, FRAME_DESTROY))
+                cursor.frame = 0
+                if (cursor.pixels != 0L) {
+                    cursor.empty = !SharedPixels.anyOpaque(cursor.pixels, cursor.width.toLong() * cursor.height * BYTES_PER_PIXEL)
+                    if (cursor.inside) reportCursor(hidden = cursor.empty)
+                }
+                startCursorFrame()
+            }
+            FRAME_FAILED -> {
+                send(WaylandWire.message(cursor.frame, FRAME_DESTROY))
+                cursor.frame = 0
+                // Stopped, or new constraints: the capture session's done asks again.
+                if (event.int() == FAILED_STOPPED) cursor.release()
+            }
+        }
+    }
+
+    private fun reportCursor(hidden: Boolean) {
+        if (cursor.hidden == hidden) return
+        cursor.hidden = hidden
+        listener.cursorHidden(hidden)
     }
 
     private fun bind(name: Int, type: String, version: Int, id: Int) =
@@ -333,8 +438,23 @@ class WaylandFrames(
 
     private fun id() = nextId++
 
+    /**
+     * A write that fails (the compositor closed the connection) is left to the reading, which then
+     * gets the compositor's reason (its error event) or the end of the connection.
+     */
     private fun send(bytes: ByteArray) {
-        socket.outputStream.write(bytes)
+        try {
+            socket.outputStream.write(bytes)
+        } catch (e: IOException) {
+            if (!closed) DebugLog.i { "Wayland frames: ${e.message}" }
+        }
+    }
+
+    private fun sendWithFd(bytes: ByteArray, fd: android.os.ParcelFileDescriptor) {
+        socket.setFileDescriptorsForSend(arrayOf(fd.fileDescriptor))
+        send(bytes)
+        // It would go with every later message too.
+        socket.setFileDescriptorsForSend(null)
     }
 
     private companion object {
@@ -342,10 +462,14 @@ class WaylandFrames(
         const val BYTES_PER_PIXEL = 4
         /** Wider or taller than this isn't a screen. */
         const val MAX_SCREEN = 8192
-        /** wl_shm's formats, which both protocols name: XBGR8888 (bytes red, green, blue, unused, as the surface's buffers are) by its DRM code. */
+        /** Larger than this isn't a pointer. */
+        const val MAX_CURSOR = 512
+        /** wl_shm's formats: XBGR8888 (bytes red, green, blue, unused, as the surface's buffers are) by its DRM code. */
         const val FORMAT_XBGR8888 = 0x34324258
-        /** XRGB8888 (bytes blue, green, red, unused): wl_shm's own code. */
+        /** XRGB8888 (bytes blue, green, red, unused) and ARGB8888 (the pointer's): wl_shm's own codes. */
         const val FORMAT_XRGB8888 = 1
+        const val FORMAT_ARGB8888 = 0
+
         const val DISPLAY = 1
         const val REGISTRY = 2
         const val FIRST_ID = 3
@@ -354,16 +478,20 @@ class WaylandFrames(
         const val DISPLAY_ERROR = 0
         const val REGISTRY_BIND = 0
         const val REGISTRY_GLOBAL = 0
+        const val SEAT_GET_POINTER = 0
+        const val SEAT_CAPABILITIES = 0
+        const val CAPABILITY_POINTER = 1
 
         const val SHM_CREATE_POOL = 0
         const val POOL_CREATE_BUFFER = 0
         const val POOL_DESTROY = 1
         const val BUFFER_DESTROY = 0
 
-        const val EXT_MANAGER = "ext_image_copy_capture_manager_v1"
-        const val EXT_SOURCES = "ext_output_image_capture_source_manager_v1"
+        const val MANAGER = "ext_image_copy_capture_manager_v1"
+        const val SOURCES = "ext_output_image_capture_source_manager_v1"
         const val SOURCES_CREATE_SOURCE = 0
         const val MANAGER_CREATE_SESSION = 0
+        const val MANAGER_CREATE_POINTER_CURSOR_SESSION = 1
         const val SESSION_CREATE_FRAME = 0
         const val SESSION_BUFFER_SIZE = 0
         const val SESSION_SHM_FORMAT = 1
@@ -376,18 +504,11 @@ class WaylandFrames(
         const val FRAME_DAMAGE = 1
         const val FRAME_READY = 3
         const val FRAME_FAILED = 4
+        const val FAILED_BUFFER_CONSTRAINTS = 1
         const val FAILED_STOPPED = 2
-
-        const val WLR_MANAGER = "zwlr_screencopy_manager_v1"
-        /** copy_with_damage and buffer_done. */
-        const val WLR_VERSION = 3
-        const val WLR_CAPTURE_OUTPUT = 0
-        const val WLR_COPY_WITH_DAMAGE = 2
-        const val WLR_DESTROY = 1
-        const val WLR_BUFFER = 0
-        const val WLR_READY = 2
-        const val WLR_FAILED = 3
-        const val WLR_DAMAGE = 4
-        const val WLR_BUFFER_DONE = 6
+        const val CURSOR_GET_CAPTURE_SESSION = 1
+        const val CURSOR_ENTER = 0
+        const val CURSOR_LEAVE = 1
+        const val CURSOR_POSITION = 2
     }
 }

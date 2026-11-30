@@ -167,9 +167,9 @@ JNIEXPORT jint JNICALL FN(share)(JNIEnv *env, jclass cls, jlong handle, jint wid
             close(fd);
             fd = -1;
         }
-    } else {
-        fd = ASharedMemory_create("flatdroid-frame", size);
     }
+    /* Where the kernel has no memfd (before 3.17): ashmem, whose size is fixed once set. */
+    if (!memfd || fd < 0) fd = ASharedMemory_create("flatdroid-frame", size);
     if (fd < 0) return -1;
     void *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (pixels == MAP_FAILED) {

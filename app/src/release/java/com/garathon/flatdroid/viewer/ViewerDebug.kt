@@ -9,8 +9,6 @@ object ViewerDebug {
 
     fun copyRectMeter(): ((Int, Long) -> Unit)? = null
 
-    fun frameSource(cacheDir: File): String? = null
-
     fun memfdFrames(cacheDir: File): Boolean = true
 
     fun tileSize(cacheDir: File): Int? = null

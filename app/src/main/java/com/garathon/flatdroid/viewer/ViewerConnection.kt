@@ -21,6 +21,7 @@ import com.garathon.flatdroid.viewer.protocol.RfbClient
 import com.garathon.flatdroid.viewer.protocol.RfbListener
 import com.garathon.flatdroid.viewer.protocol.WaylandClient
 import com.garathon.flatdroid.viewer.protocol.WaylandFrames
+import com.garathon.flatdroid.viewer.protocol.WaylandFramesListener
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -93,12 +94,15 @@ object ViewerConnection {
     /**
      * Connects to [socketPath] unless already connected there. In a Wayland session (a
      * [waylandSocket]) a [WaylandClient] there also carries Android's text, if [shareClipboard],
-     * and keeps the output at [outputRefresh] (per second; null to leave it). [appId]'s touch
-     * scroll speed as last measured ([ScrollSpeed]) is read from [cacheDir]. Main thread.
+     * and keeps the output at [outputRefresh] (per second; null to leave it). With [directFrames]
+     * the frames come straight from the compositor there ([WaylandFrames]) and [socketPath] is only
+     * the session's name. [appId]'s touch scroll speed as last measured ([ScrollSpeed]) is read from
+     * [cacheDir]. Main thread.
      */
     fun open(
         socketPath: String, cacheDir: File, waylandSocket: String? = null,
         shareClipboard: Boolean = false, outputRefresh: Int? = null, appId: String? = null,
+        directFrames: Boolean = false,
     ) {
         if (path == socketPath && display != null) return
         close()
@@ -109,19 +113,22 @@ object ViewerConnection {
         val saved = speedKey?.let { speeds() }
         speed = ScrollSpeed(speedKey?.let { saved?.getProperty(it) })
         speedAcross = ScrollSpeed(speedKey?.let { saved?.getProperty("$it$ACROSS") })
-        val source = ViewerDebug.frameSource(cacheDir).takeIf { waylandSocket != null }
+        val direct = directFrames && waylandSocket != null
         val input = waylandSocket?.let { socket ->
             // The windows are counted for the app HiddenPause was attached to (every app, not only those that pause while hidden).
             WaylandClient(
                 socket, ::androidText.takeIf { shareClipboard }, outputRefresh?.let { it * 1000 }, cacheDir,
-                onWindows = HiddenPause::windows.takeIf { HiddenPause.attached }, typesAll = source != null,
+                onWindows = HiddenPause::windows.takeIf { HiddenPause.attached }, typesAll = direct,
+                // Without wayvnc the app's copies come through this client too.
+                onCopied = { text: String -> main.post { if (waylandClient != null) sink?.clipboard(text) }; Unit }.takeIf { direct && shareClipboard },
             ).apply { start() }
         }
         waylandClient = input
         sender = Executors.newSingleThreadExecutor()
-        if (source != null && waylandSocket != null && input != null) {
+        if (direct && waylandSocket != null && input != null) {
+            // memfd unless a debug build is told otherwise; ashmem where the kernel has no memfd.
             val memfd = ViewerDebug.memfdFrames(cacheDir)
-            Thread({ readDirect(waylandSocket, source == "ext", memfd, cacheDir, input) }, "viewer-reader").start()
+            Thread({ readDirect(waylandSocket, memfd, cacheDir, input) }, "viewer-reader").start()
             return
         }
         val socket = LocalSocket().also { socket = it }
@@ -130,9 +137,9 @@ object ViewerConnection {
 
     /**
      * [read]'s counterpart for frames straight from the compositor ([WaylandFrames]): no VNC server,
-     * input through [input]'s virtual keyboard and pointer. (verify: prototype.)
+     * input through [input]'s virtual keyboard and pointer.
      */
-    private fun readDirect(waylandSocket: String, extCapture: Boolean, memfd: Boolean, cacheDir: File, input: WaylandClient) {
+    private fun readDirect(waylandSocket: String, memfd: Boolean, cacheDir: File, input: WaylandClient) {
         var error: String? = null
         val tileSize = ViewerDebug.tileSize(cacheDir)
         // As read(): the viewer's own frame from Android 10, else the framebuffer copied into tiles.
@@ -141,19 +148,38 @@ object ViewerConnection {
         lateinit var source: WaylandFrames
         if (native != null) {
             val meter = ViewerDebug.rawMeter()
-            source = WaylandFrames(waylandSocket, extCapture, memfd, native, input) { bytes ->
-                meter?.invoke(bytes, 0L)
-                ViewerDebug.updateDone()
-                if (!framePosted) {
-                    framePosted = true
-                    main.post { frameArrived(source) }
+            source = WaylandFrames(waylandSocket, memfd, native, input, object : WaylandFramesListener {
+                override fun frame(damagedBytes: Int) {
+                    meter?.invoke(damagedBytes, 0L)
+                    ViewerDebug.updateDone()
+                    if (!framePosted) {
+                        framePosted = true
+                        main.post { frameArrived(source) }
+                    }
                 }
-            }
+
+                override fun resized(width: Int, height: Int) {
+                    DebugLog.i { "Viewer: screen ${width}x$height" }
+                    SessionController.onDisplayResized?.invoke(width, height)
+                    pointerX = pointerX.coerceAtMost(width - 1)
+                    pointerY = pointerY.coerceAtMost(height - 1)
+                }
+
+                override fun cursorHidden(hidden: Boolean) = pointerShown(source, hidden)
+
+                override fun pointerMoved(x: Int, y: Int) {
+                    pointerX = x
+                    pointerY = y
+                    if (cursorHidden) main.post { if (direct === source) sink?.pointerLock(true) }
+                }
+            })
             direct = source
+            cursorHidden = false
+            cursorShown = false
             try {
                 frames = nativeFrames ?: TileFrames(tileSize ?: TileFrames.SIZE)
                 DebugLog.i { "Viewer: drawing through ${frames?.javaClass?.simpleName}" }
-                DebugLog.i { "Viewer: connected to ${source.name}" }
+                DebugLog.i("Viewer: connected to the compositor")
                 display = source
                 ViewerDebug.connected(source, cacheDir) { zoom -> main.postDelayed({ sink?.zoomTo(zoom) }, 1_000) }
                 main.post { if (direct === source) awaiting = true }
@@ -225,20 +251,7 @@ object ViewerConnection {
                     if (cursorHidden) main.post { if (this@ViewerConnection.client === client) sink?.pointerLock(true) }
                 }
 
-                override fun cursorHidden(hidden: Boolean) {
-                    DebugLog.i { "Viewer: the app's pointer is ${if (hidden) "hidden" else "shown"}" }
-                    // Hidden counts only after the app has shown one: Xvnc's own pointer is blank, so
-                    // an app that never sets one (GTK 4 on X11) would look hidden from the start.
-                    if (!hidden) cursorShown = true
-                    val steers = hidden && cursorShown
-                    if (cursorHidden == steers) return
-                    cursorHidden = steers
-                    main.post {
-                        if (this@ViewerConnection.client !== client) return@post
-                        sink?.pointerHidden(steers)
-                        if (!steers) sink?.pointerLock(false)
-                    }
-                }
+                override fun cursorHidden(hidden: Boolean) = pointerShown(client, hidden)
 
                 override fun resized(width: Int, height: Int) {
                     DebugLog.i { "Viewer: screen ${width}x$height" }
@@ -283,6 +296,22 @@ object ViewerConnection {
                 close()
                 current?.closed(error)
             }
+        }
+    }
+
+    /** [display]'s app hid its pointer or showed it (reading thread). */
+    private fun pointerShown(display: Display, hidden: Boolean) {
+        DebugLog.i { "Viewer: the app's pointer is ${if (hidden) "hidden" else "shown"}" }
+        // Hidden counts only after the app has shown one: Xvnc's own pointer is blank, so
+        // an app that never sets one (GTK 4 on X11) would look hidden from the start.
+        if (!hidden) cursorShown = true
+        val steers = hidden && cursorShown
+        if (cursorHidden == steers) return
+        cursorHidden = steers
+        main.post {
+            if (this.display !== display) return@post
+            sink?.pointerHidden(steers)
+            if (!steers) sink?.pointerLock(false)
         }
     }
 
@@ -416,7 +445,7 @@ object ViewerConnection {
     }
 
     fun resize(width: Int, height: Int) {
-        // Straight from the compositor: the output's mode is set directly, and the capture follows it (verify).
+        // Straight from the compositor: the output's mode is set directly, and the capture follows it.
         if (direct != null) return waylandClient?.outputResized(width, height) ?: Unit
         client?.let { c -> send { c.resize(width, height) } }
     }

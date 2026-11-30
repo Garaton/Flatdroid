@@ -111,7 +111,7 @@ object SessionScript {
      * builds them; off adds `-AcceptCutText=0 -SendCutText=0` to Xvnc), "on" for a Wayland session (labwc and wayvnc instead of
      * Xvnc and Openbox), "on" for an external viewer (the TCP port and login; else the viewer's Unix
      * socket), the Wayland output's scale ([scale]), "on" when PulseAudio may share memory through memfd ([kernelHasMemfd]), and "on"
-     * for a terminal app's terminal (foot, in a Wayland session only), "on" for GLX in Xvnc, "on" for Xwayland, "on" for frames straight from labwc without wayvnc (debug builds' prototype); title bars come from Openbox's and labwc's configurations. Exits when the display does; Flatdroid ends the session by stopping this proot.
+     * for a terminal app's terminal (foot, in a Wayland session only), "on" for GLX in Xvnc, "on" for Xwayland, "on" for frames straight from labwc without wayvnc (Flatdroid's viewer, unless the developer setting asks for wayvnc); title bars come from Openbox's and labwc's configurations. Exits when the display does; Flatdroid ends the session by stopping this proot.
      * `-extension GLX` turns GLX off in Alpine's Xvnc, which has it (apps use EGL), unless the session draws through GL and
      * asks for it: its software driver (`mesa-dri-gallium`) comes with [com.garathon.flatdroid.setup.PackageGroup.X11]. `-nolisten local` drops the abstract socket
      * `@/tmp/.X11-unix/X1`: proot doesn't translate abstract names, so it would be open to other
@@ -154,7 +154,7 @@ object SessionScript {
         |  rm -f /tmp/.X0-lock
         |  export WLR_XWAYLAND=$GUEST_XWAYLAND
         |fi
-        |# Frames straight from labwc to the viewer: no wayvnc (debug builds' prototype).
+        |# Frames straight from labwc to the viewer: no wayvnc.
         |direct_frames=${'$'}{16}
         |clipboard_args=
         |[ "${'$'}clipboard" = on ] || clipboard_args="-AcceptCutText=0 -SendCutText=0"
@@ -209,12 +209,13 @@ object SessionScript {
         |    LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WAYLAND_DISPLAY=${GuestPaths.WAYLAND_SOCKET} \
         |      /usr/bin/wayvnc -S $GUEST_VNC_DIR/wayvncctl -f ${'$'}frame_rate -C $GUEST_WAYVNC_CONFIG 127.0.0.1 ${'$'}port &
         |  elif [ "${'$'}direct_frames" = on ]; then
-        |    # -s, not -S: labwc would end when the command does.
+        |    # The output has its mode before the display is ready: the viewer's first frame has its size.
         |    LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WLR_BACKENDS=headless WLR_RENDERER=pixman \
-        |      WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 $NO_INTERNET /usr/bin/labwc -C $GUEST_LABWC_DIR -s \
-        |      "/usr/bin/wlr-randr ${'$'}wl_mode" &
+        |      WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 $NO_INTERNET /usr/bin/labwc -C $GUEST_LABWC_DIR &
         |    display=${'$'}!
         |    wait_socket ${GuestPaths.WAYLAND_DIR}/${GuestPaths.WAYLAND_SOCKET} "the Wayland compositor"
+        |    LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WAYLAND_DISPLAY=${GuestPaths.WAYLAND_SOCKET} \
+        |      $NO_INTERNET /usr/bin/wlr-randr ${'$'}wl_mode
         |  else
         |    # labwc starts wayvnc itself, once its own socket is there, behind the same second filter.
         |    LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WLR_BACKENDS=headless WLR_RENDERER=pixman \

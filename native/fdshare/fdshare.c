@@ -33,8 +33,9 @@ static int ashmem(size_t size) {
 
 /*
  * Shared memory of [size] bytes mapped here: out[0] the descriptor (the caller's to close once
- * sent), out[1] the mapping. False when there is none. With [memfd], memfd (kernel 3.17 and later)
- * sealed against shrinking, so the compositor can't take pages from under this process.
+ * sent), out[1] the mapping. False when there is none. With [memfd], memfd sealed against
+ * resizing, so the compositor can't take pages from under this process; where the kernel has none
+ * (before 3.17), and without [memfd], ashmem, whose size is fixed once set.
  */
 JNIEXPORT jboolean JNICALL FN(create)(JNIEnv *env, jclass cls, jlong size, jboolean memfd, jlongArray out) {
     (void)cls;
@@ -46,9 +47,8 @@ JNIEXPORT jboolean JNICALL FN(create)(JNIEnv *env, jclass cls, jlong size, jbool
             close(fd);
             fd = -1;
         }
-    } else {
-        fd = ashmem((size_t)size);
     }
+    if (!memfd || fd < 0) fd = ashmem((size_t)size);
     if (fd < 0) return JNI_FALSE;
     void *pixels = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (pixels == MAP_FAILED) {
@@ -63,6 +63,16 @@ JNIEXPORT jboolean JNICALL FN(create)(JNIEnv *env, jclass cls, jlong size, jbool
 JNIEXPORT void JNICALL FN(release)(JNIEnv *env, jclass cls, jlong pixels, jlong size) {
     (void)env; (void)cls;
     if (pixels != 0) munmap((void *)(intptr_t)pixels, (size_t)size);
+}
+
+/* Whether any of the ARGB8888 pixels at [pixels] ([size] bytes) shows: a pointer image that isn't empty. */
+JNIEXPORT jboolean JNICALL FN(anyOpaque)(JNIEnv *env, jclass cls, jlong pixels, jlong size) {
+    (void)env; (void)cls;
+    const uint32_t *p = (const uint32_t *)(intptr_t)pixels;
+    for (jlong i = 0; i < size / 4; i++) {
+        if (p[i] & 0xff000000u) return JNI_TRUE;
+    }
+    return JNI_FALSE;
 }
 
 /*

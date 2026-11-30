@@ -96,8 +96,8 @@ class SessionAudioTest {
         val labwc = lines.filter { "/usr/bin/labwc" in it }
         assertEquals(3, labwc.size)
         assertTrue(labwc.all { " --no-inet -- /usr/bin/labwc" in it })
-        // Frames straight from labwc (debug builds' prototype): labwc sets the output's mode, no wayvnc is waited for.
-        assertTrue(lines.any { it == "\"/usr/bin/wlr-randr ${'$'}wl_mode\" &" })
+        // Frames straight from labwc: labwc sets the output's mode, no wayvnc is waited for.
+        assertTrue(lines.any { it.endsWith("--no-inet -- /usr/bin/wlr-randr ${'$'}wl_mode") })
         assertTrue("[ \"${'$'}direct_frames\" = on ] || wait_socket /run/flatdroid/vnc/wayvncctl wayvnc" in lines)
         assertEquals("on", SessionScript.command("1000x1400", 30, false, Resampler.FAST, true, wayland = true, directFrames = true)[17])
         assertEquals("off", SessionScript.command("1000x1400", 30, false, Resampler.FAST, true, wayland = true, externalViewer = true, directFrames = true)[17])

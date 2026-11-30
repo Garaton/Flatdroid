@@ -41,6 +41,8 @@ sealed interface SessionState {
         val shareClipboard: Boolean = true,
         /** What the Wayland output refreshes at, per second; null to leave it. */
         val outputRefresh: Int? = null,
+        /** Frames come straight from the compositor ([com.garathon.flatdroid.viewer.protocol.WaylandFrames]), no wayvnc runs. */
+        val directFrames: Boolean = false,
         /** No window is open and the app was paused for it ([HiddenPause.windows]): the user may let it go on or stop it. */
         val noWindow: Boolean = false,
         /** [noWindow], and no window was ever open: the app never started one. */

@@ -447,6 +447,8 @@
     <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides any other FPS setting. Clear this field to go back to 30/60 FPS.</string>
     <string name="settings_uncapped_frame_rate">Uncapped frame rate</string>
     <string name="settings_uncapped_frame_rate_hint">As many frames as the display can send.</string>
+    <string name="settings_wayvnc_frames">Show Wayland apps through wayvnc</string>
+    <string name="settings_wayvnc_frames_hint">Their frames go through a VNC server instead of straight from the compositor. Costs more processor time and memory.</string>
     <string name="settings_gpu_runtimes">Install GPU runtimes</string>
     <string name="settings_gpu_runtimes_hint">Lets Flatpak install vendor GPU and video decoding runtimes (NVIDIA, VAAPI) with apps. Flatdroid renders in software and doesn\'t use them, off saves space. Turning this off removes these runtimes.</string>
     <string name="developer_setting">Developer setting</string>

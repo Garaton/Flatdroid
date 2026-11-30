@@ -41,14 +41,7 @@ object ViewerDebug {
     /** `clickReleaseMs=10`: how long a tap holds the button, read at each tap (tuning). */
     fun clickReleaseMs(cacheDir: File): Long? = read(cacheDir).getProperty("clickReleaseMs")?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
 
-    /**
-     * `frames=ext` or `frames=wlr`: a Wayland session's frames straight from the compositor, through
-     * `ext-image-copy-capture-v1` or `wlr-screencopy-unstable-v1`, without wayvnc (prototype; read
-     * at launch and when the viewer connects). Null: wayvnc, as in release builds.
-     */
-    fun frameSource(cacheDir: File): String? = read(cacheDir).getProperty("frames")?.trim()?.takeIf { it == "ext" || it == "wlr" }
-
-    /** `shm=ashmem`: the shared frame is ashmem instead of memfd ([frameSource]). */
+    /** `shm=ashmem`: a Wayland session's shared frame is ashmem even where the kernel has memfd. */
     fun memfdFrames(cacheDir: File): Boolean = read(cacheDir).getProperty("shm")?.trim() != "ashmem"
 
     /** `tiles=192`: [TileFrames] of that size, whatever the device could do. */

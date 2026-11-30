@@ -49,8 +49,21 @@ class SharedPixels private constructor() : SharedFrame {
             SharedPixels()
         }.onFailure { DebugLog.w { "Viewer: no shared frames: $it" } }.getOrNull()
 
+        /** Shared memory of [size] bytes mapped here (memfd, else ashmem): its descriptor, closed by the caller once sent, and the mapping. */
+        fun map(size: Long, memfd: Boolean): Pair<ParcelFileDescriptor, Long>? {
+            System.loadLibrary("fdshare")
+            val out = LongArray(2)
+            if (!create(size, memfd, out)) return null
+            return ParcelFileDescriptor.adoptFd(out[0].toInt()) to out[1]
+        }
+
+        fun unmap(pixels: Long, size: Long) = release(pixels, size)
+
+
         @JvmStatic private external fun create(size: Long, memfd: Boolean, out: LongArray): Boolean
         @JvmStatic private external fun release(pixels: Long, size: Long)
+        /** Whether any of the ARGB8888 pixels mapped at [pixels] ([size] bytes) shows ([map]'s mapping). */
+        @JvmStatic external fun anyOpaque(pixels: Long, size: Long): Boolean
         @JvmStatic private external fun copy(pixels: Long, width: Int, to: ByteArray, left: Int, top: Int, right: Int, bottom: Int, bgra: Boolean)
     }
 }

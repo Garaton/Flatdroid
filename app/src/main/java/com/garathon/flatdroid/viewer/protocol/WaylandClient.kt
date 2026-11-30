@@ -150,6 +150,11 @@ class WaylandClient(
      * modifier held isn't reset by a new keymap.
      */
     private val typesAll: Boolean = false,
+    /**
+     * Where no VNC server takes the app's copies ([typesAll]): the text an app copied, read here
+     * from the clipboard's offer (on a thread of its own). Null to leave copies alone.
+     */
+    private val onCopied: ((String) -> Unit)? = null,
 ) {
     private val socket = LocalSocket()
     private val sender: ExecutorService = Executors.newSingleThreadExecutor()
@@ -176,8 +181,8 @@ class WaylandClient(
     private var source = 0
     /** Every source made: the compositor's messages about an old one may still be on their way. */
     private val sources = HashSet<Int>()
-    /** Offers the compositor made for the clipboard's content, which this client never reads. */
-    private val offers = mutableListOf<Int>()
+    /** Offers the compositor made for the clipboard's content, with their types: read only for [onCopied]. */
+    private val offers = LinkedHashMap<Int, MutableSet<String>>()
     private val fds = ArrayDeque<FileDescriptor>()
     /** [offer] came before the connection was ready. */
     private var pending = false
@@ -231,12 +236,14 @@ class WaylandClient(
         sources += source
         send(WaylandWire.message(clipboard, MANAGER_CREATE_SOURCE, source))
         MIME_TYPES.forEach { send(WaylandWire.message(source, SOURCE_OFFER, it)) }
+        if (onCopied != null) send(WaylandWire.message(source, SOURCE_OFFER, OWN_TYPE))
         send(WaylandWire.message(device, DEVICE_SET_SELECTION, source))
     }
 
     /** The output is now [width]×[height]: back to [rate]. */
     fun outputResized(width: Int, height: Int) = post {
-        wanted = (width to height).takeIf { refresh != null }
+        // Without wayvnc ([typesAll]) this is the resize itself, also with no refresh to keep.
+        wanted = (width to height).takeIf { refresh != null || typesAll }
         attempts = 0
         applyMode()
     }
@@ -439,9 +446,19 @@ class WaylandClient(
                 send(WaylandWire.message(event.target, TOPLEVEL_DESTROY))
                 if (windowsKnown) reportWindows()
             }
-            event.target == device && event.opcode == DEVICE_DATA_OFFER -> offers += event.int()
+            event.target == device && event.opcode == DEVICE_DATA_OFFER -> {
+                val offer = event.int()
+                if (offers.size >= MAX_OFFERS) throw IOException("too many clipboard offers")
+                offers[offer] = HashSet()
+            }
+            event.target in offers && event.opcode == OFFER_OFFER -> offers[event.target]?.let { types ->
+                if (types.size < MAX_TYPES) types += event.string()
+            }
             event.target == device && (event.opcode == DEVICE_SELECTION || event.opcode == DEVICE_PRIMARY_SELECTION) -> {
-                offers.forEach { send(WaylandWire.message(it, OFFER_DESTROY)) }
+                val offer = event.int()
+                // Only copies reach Android, not every selection (PRIMARY), and not Android's own text back.
+                if (event.opcode == DEVICE_SELECTION) offers[offer]?.let { types -> if (OWN_TYPE !in types) copied(offer, types) }
+                offers.keys.forEach { send(WaylandWire.message(it, OFFER_DESTROY)) }
                 offers.clear()
             }
             event.target in sources && event.opcode == SOURCE_SEND -> paste(event.target)
@@ -464,6 +481,41 @@ class WaylandClient(
                 applyMode()
             }
         }
+    }
+
+    /** An app copied [offer]: its text, in the first type it has of [COPY_TYPES], goes to [onCopied]. */
+    private fun copied(offer: Int, types: Set<String>) {
+        val copied = onCopied ?: return
+        val type = COPY_TYPES.firstOrNull { it in types } ?: return
+        val (read, write) = Os.pipe()
+        try {
+            socket.setFileDescriptorsForSend(arrayOf(write))
+            send(WaylandWire.message(offer, OFFER_RECEIVE, type))
+            socket.setFileDescriptorsForSend(null)
+        } finally {
+            closeFd(write)
+        }
+        // Its own thread: the app may be slow to write, and this one has events to follow.
+        Thread({
+            try {
+                val bytes = java.io.FileInputStream(read).use { input ->
+                    val out = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    while (out.size() < MAX_COPY) {
+                        val got = input.read(chunk)
+                        if (got < 0) break
+                        out.write(chunk, 0, minOf(got, MAX_COPY - out.size()))
+                    }
+                    out.toByteArray()
+                }
+                DebugLog.i("Wayland client: an app copies")
+                copied(String(bytes, Charsets.UTF_8))
+            } catch (e: IOException) {
+                DebugLog.w { "Wayland client: ${e.message}" }
+            } finally {
+                closeFd(read)
+            }
+        }, "wayland-copy").apply { isDaemon = true }.start()
     }
 
     private fun reportWindows() {
@@ -503,6 +555,9 @@ class WaylandClient(
             pointers = id()
             bind(pointerName, POINTER_MANAGER, pointers)
             canScroll = true
+            // At once where no VNC server runs: until a pointer exists the seat has none, and the
+            // compositor's pointer can't be followed ([WaylandFrames]).
+            if (typesAll) ensurePointer()
         }
         if (onWindows != null && toplevelsName != 0) {
             toplevels = id()
@@ -544,7 +599,8 @@ class WaylandClient(
 
     private fun applyMode() {
         val (width, height) = wanted ?: return
-        val refresh = rate ?: return
+        // 0: no refresh asked for, the compositor's own.
+        val refresh = rate ?: if (typesAll) 0 else return
         if (configuration != 0 || head == 0 || serial == 0) return
         configuration = id()
         val headConfiguration = id()
@@ -604,6 +660,15 @@ class WaylandClient(
         // Newest first; both have the same requests and events.
         val CLIPBOARD_MANAGERS = listOf("ext_data_control_manager_v1", "zwlr_data_control_manager_v1")
         val MIME_TYPES = listOf("text/plain", "UTF8_STRING", "STRING", "TEXT")
+        /** Also offered with Android's text when this client reads copies: an offer that has it is Android's own. */
+        const val OWN_TYPE = "application/x-flatdroid-android-text"
+        /** The types an app's copy is read in, best first. */
+        val COPY_TYPES = listOf("text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT")
+        /** A copy longer than this is cut there: Android's clipboard isn't for files. */
+        const val MAX_COPY = 1 shl 20
+        /** More offers or types than this is a misbehaving compositor. */
+        const val MAX_OFFERS = 64
+        const val MAX_TYPES = 64
         const val OUTPUT_MANAGER = "zwlr_output_manager_v1"
         const val KEYBOARD_MANAGER = "zwp_virtual_keyboard_manager_v1"
         const val POINTER_MANAGER = "zwlr_virtual_pointer_manager_v1"
@@ -624,7 +689,9 @@ class WaylandClient(
         const val SOURCE_DESTROY = 1
         const val SOURCE_SEND = 0
         const val SOURCE_CANCELLED = 1
+        const val OFFER_RECEIVE = 0
         const val OFFER_DESTROY = 1
+        const val OFFER_OFFER = 0
         const val OUTPUT_CREATE_CONFIGURATION = 0
         const val OUTPUT_HEAD = 0
         const val OUTPUT_DONE = 1
