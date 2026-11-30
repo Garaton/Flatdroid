@@ -7,7 +7,7 @@
 # shared libraries without a C library, loaded into musl and glibc programs. They may need only
 # __errno_location from the program's libc.
 #
-#   build-fdshm.sh <abi> <ndk dir> <output dir>
+#   fdshm/build.sh <abi> <ndk dir> <output dir>
 #
 # abi: arm64-v8a or x86_64. Outputs <output dir>/libfdshm.so, libfdmemfd.so and libfdstatx.so, and
 # libfdlegacy.so for x86_64.

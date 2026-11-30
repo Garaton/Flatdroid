@@ -1,5 +1,5 @@
 /*
- * Runs a command with statx(2) answering ENOSYS, as kernels before 4.11 do, for test-fdv4l2.sh.
+ * Runs a command with statx(2) answering ENOSYS, as kernels before 4.11 do, for fdv4l2/test.sh.
  * Needs libseccomp.
  *
  *   fdv4l2-nostatx <program> [arguments]

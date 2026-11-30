@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -30,6 +31,8 @@ import com.garathon.flatdroid.flatpak.integrity.ChangedContent
 import com.garathon.flatdroid.flatpak.integrity.FileIntegrity
 import com.garathon.flatdroid.flatpak.integrity.FileIntegrityCheck
 import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
+import com.garathon.flatdroid.flatpak.integrity.PendingPackage
+import com.garathon.flatdroid.flatpak.integrity.PendingReinstall
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.launcher.electron.ElectronSwap
 import com.garathon.flatdroid.proot.processes.LeftoverProcesses
@@ -71,6 +74,9 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 
+/** A file check's reinstall left packages over; they are in [PendingReinstall]. */
+private class ReinstallFailed(message: String) : IOException(message)
+
 /**
  * Installs, updates and uninstalls Flatpaks in the foreground (dataSync), so downloads continue
  * while the user is in other apps.
@@ -85,6 +91,10 @@ class FlatpakTaskService : Service() {
     @Volatile private var flatpakRan = false
     /** Android ended the task by its time limit ([onTimeout]); it says so, since a cancel is otherwise the user's own doing. */
     @Volatile private var timedOut = false
+    /** The packages the running task's reinstall noted as unfinished ([PendingReinstall]). */
+    @Volatile private var restoring = emptySet<String>()
+    /** The running task's reinstall uninstalled packages to install them again ([ReinstallPasses]' second pass). */
+    @Volatile private var uninstalledToReinstall = false
     /** The newest start this service was given (a task or a cancel): the service stops only by it. */
     @Volatile private var lastStartId = 0
     /** How the tasks ended since the queue last ran dry (task, error or null): told in one notification then. */
@@ -116,9 +126,10 @@ class FlatpakTaskService : Service() {
         // Android wants the notification for every foreground start, even one that isn't run.
         if (!startInForeground(notification(task))) {
             // Android 15's daily limit for this kind of service is used up: the task waits for Flatdroid to come to the front
-            // ([startNext] on resume), as when Android refuses a start from the background. A repair or baselines are asked again by themselves.
+            // ([startNext] on resume), as when Android refuses a start from the background. A repair, baselines or
+            // an unfinished reinstall are asked again by themselves.
             FlatpakTasks.abandon(task)
-            if (task != FlatpakTask.Repair && task != FlatpakTask.BaselineAll) FlatpakTasks.putBack(task)
+            if (task != FlatpakTask.Repair && task != FlatpakTask.BaselineAll && task != FlatpakTask.Restore(asked = false)) FlatpakTasks.putBack(task)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -156,6 +167,8 @@ class FlatpakTaskService : Service() {
         killed = false
         flatpakRan = false
         timedOut = false
+        restoring = emptySet()
+        uninstalledToReinstall = false
         job = scope.launch {
             var error: String? = null
             // False while the job waits for the previous one: a cancel then has nothing of its own to clean up.
@@ -164,6 +177,8 @@ class FlatpakTaskService : Service() {
             var dns: ResolvConfRefresher? = null
             try {
                 previous?.join()
+                // Once in this run, however it ends: a resume refused for lack of storage, say, would start again at once.
+                if (task == FlatpakTask.Restore(asked = false)) PendingReinstall.resumed = true
                 // Before it begins: nothing to clean up after a refusal.
                 requireFreeSpace(task)
                 began = true
@@ -194,14 +209,19 @@ class FlatpakTaskService : Service() {
                 // The user's Cancel: the baselines this task didn't record aren't started again at its
                 // end (each app's is recorded when it next starts). Android's time limit keeps them pending.
                 if (began && !timedOut && baselineMarker?.delete() == true) FlatpakTasks.log(getString(R.string.task_log_baselines_at_launch))
+                // The user's Cancel in a reinstall: what it left over is asked about, not taken up again.
+                if (began && !timedOut) runCatching { askAboutUnfinished(task) }
                 if (began) withContext(NonCancellable) { runInterruptible { cleanUpAfter(task) } }
             } catch (e: Exception) {
                 // The clean-up's commands don't wait for the network.
                 gate?.close()
                 error = e.message ?: e.toString()
                 // Stopped before any Flatpak command (an update's file check, say): no deployment
-                // changed, so no baselines are owed. Recording them next would also hide this error.
-                if (!flatpakRan) baselineMarker?.delete()
+                // changed, so no baselines are owed. Nor after a reinstall that left packages over,
+                // which recorded what it deployed. Recording them next would also hide this error.
+                if (!flatpakRan || e is ReinstallFailed) baselineMarker?.delete()
+                // However a reinstall Flatdroid took up by itself failed, it is asked about now.
+                if (task == FlatpakTask.Restore(asked = false)) runCatching { askAboutUnfinished(task) }
                 // As after a cancel: a Cancel pressed now must not cut the clean-up short (the marker goes either way).
                 if (began) withContext(NonCancellable) { runInterruptible { cleanUpAfter(task) } }
             } finally {
@@ -212,7 +232,7 @@ class FlatpakTaskService : Service() {
                 if (began) {
                     runCatching { dns?.stop() }
                     runCatching { endEscaped() }
-                    runCatching { marker?.delete() }
+                    runCatching { if (marker != null || uninstalledToReinstall) AppData.taskMarker(applicationContext).delete() }
                     runCatching { if (task != FlatpakTask.RefreshCatalog) SavedSizes.flatpakChangeEnded(applicationContext, finished = error == null) }
                     runCatching {
                         if (task == FlatpakTask.RefreshCatalog) SavedSizes.changedShared(applicationContext) else SavedSizes.changedAll(applicationContext)
@@ -228,6 +248,8 @@ class FlatpakTaskService : Service() {
                     following?.cancelAndJoin()
                     // Before the end: once nothing runs, a new start must not look like a duplicate of this one.
                     launched = null
+                    // Before the next task starts.
+                    if (error != null) FlatpakTasks.failed(task)
                     FlatpakTasks.end(task, error)
                     // An update that ended before its catalog step: a refresh that joined it runs on its own.
                     if (task == FlatpakTask.UpdateAll && FlatpakTasks.takeCatalogWithUpdate()) FlatpakTasks.enqueue(FlatpakTask.RefreshCatalog)
@@ -280,7 +302,7 @@ class FlatpakTaskService : Service() {
      */
     private fun requireFreeSpace(task: FlatpakTask) {
         val downloads = task is FlatpakTask.Install || task == FlatpakTask.UpdateAll || task is FlatpakTask.Reinstall || task == FlatpakTask.ReinstallAll ||
-            task is FlatpakTask.AlpineInstall
+            task is FlatpakTask.Restore || task is FlatpakTask.AlpineInstall
         if (!downloads) return
         val free = StatFs(filesDir.path).availableBytes
         if (free < MIN_FREE_BYTES) throw IOException(getString(R.string.task_low_storage, free shr 20, MIN_FREE_BYTES shr 20))
@@ -300,9 +322,9 @@ class FlatpakTaskService : Service() {
      * every Flatpak's files through link2symlink's store, so with the file check on, nothing is
      * baselined after a script that the script could have changed: every deployment but the
      * scripts' own is recorded before they run, each script's own right after it ran, and once any
-     * ran, everything [appIds] use must still match ([requireIntact]), unless [verify] is false
-     * (the caller checks afterwards). An app whose script failed can't run, so the task fails; an
-     * extension's failure is only logged.
+     * ran, everything [appIds] use must still match, unless [verify] is false (the caller checks
+     * afterwards): what differs is reinstalled ([restore]), and said so. An app whose script failed
+     * can't run, so the task fails; an extension's failure is only logged.
      */
     private fun applyExtraDataAndBaseline(env: AlpineEnvironment, appIds: List<String>, verify: Boolean = true) {
         val extraData = extraData(env)
@@ -311,15 +333,25 @@ class FlatpakTaskService : Service() {
         if (pending.isEmpty()) return
         FlatpakTasks.newCommand(getString(R.string.task_extra_data))
         val guard = IntegrityGuard(applicationContext).takeIf { checkFilesOn(this) }
-        val failedApp = extraData.applyAll(FlatpakTasks::output) {
+        val results = extraData.applyAll(FlatpakTasks::output) {
             SavedSizes.forgetDeployment(applicationContext, it)
             guard?.recordDeployment(it)
-        }.firstOrNull { it.isApp && it.exitCode != 0 }
-        if (failedApp != null) {
-            throw IOException(getString(R.string.task_extra_data_failed, failedApp.deployment.parentFile!!.parentFile!!.parentFile!!.name, failedApp.exitCode))
         }
-        if (verify) requireIntact(appIds, R.string.task_extra_data_changed_files)
+        val failedApp = results.firstOrNull { it.isApp && it.exitCode != 0 }
+        if (failedApp != null) {
+            throw IOException(getString(R.string.task_extra_data_failed, packageOf(failedApp.deployment), failedApp.exitCode))
+        }
+        if (!verify) return
+        val found = check(env, emptyList(), appIds)
+        if (found.isEmpty()) return
+        restore(env, found.map { it.ref }, found, appIds, R.string.task_extra_data_changed_files)
+        FlatpakTasks.extraDataRestored(
+            ExtraDataRestored(results.map { packageOf(it.deployment) }.distinct(), found.map { it.name }.distinct()),
+        )
     }
+
+    /** The ID of the package whose deployment (`<ID>/<arch>/<branch>/<commit>`) is [deployment]. */
+    private fun packageOf(deployment: File): String = deployment.parentFile!!.parentFile!!.parentFile!!.name
 
     /**
      * Alpine's packages: upgraded, then setup's list and the groups added since ([PackageGroup])
@@ -405,6 +437,7 @@ class FlatpakTaskService : Service() {
             }.also {
                 // Home sorts a new app first by this, a reinstalled one too.
                 FlatpakInstallation(env.flatpakDir, env.arch).let { installation -> task.appIds.forEach(installation::markInstalled) }
+                PendingReinstall.update(applicationContext) { record -> PendingReinstall.withoutApps(record, task.appIds) }
                 applyExtraDataAndBaseline(env, task.appIds)
                 catalogRefreshed(popular = false)
             }
@@ -449,6 +482,7 @@ class FlatpakTaskService : Service() {
                 val freeing = task.apps.filterNot { it.keepRuntimes }.map { it.appId }
                 val refs = (task.appIds.flatMap(installation::ownExtensionRefs) + installation.freedRuntimeRefs(freeing)).distinct()
                 run(env, FlatpakCommands.uninstall(task.appIds, refs))
+                PendingReinstall.update(applicationContext) { record -> PendingReinstall.withoutApps(record, task.appIds, refs.map { "runtime/$it" }) }
                 for (app in task.apps) removeAppFiles(app.appId, app.deleteData)
                 IntegrityGuard(applicationContext).cleanOrphans()
             }
@@ -463,26 +497,37 @@ class FlatpakTaskService : Service() {
                     throw IOException(getString(R.string.task_runtime_in_use, task.runtimeId))
                 }
                 run(env, FlatpakCommands.uninstallRuntime(task.runtimeId))
+                PendingReinstall.update(applicationContext) { record -> record.filterNot { !it.isApp && it.name == task.runtimeId } }
                 IntegrityGuard(applicationContext).cleanOrphans()
             }
             is FlatpakTask.Reinstall -> {
+                if (!checkFilesOn(this)) {
+                    // Everything [appId] uses: nothing says what changed.
+                    val refs = FlatpakInstallation(env.flatpakDir, env.arch).deploymentsFor(task.appId).map { it.installRef }.distinct()
+                    if (refs.isEmpty()) FlatpakTasks.log(getString(R.string.task_log_nothing_changed))
+                    else reinstallUnchecked(env, refs, listOf(task.appId))
+                    return
+                }
                 // Only the deployments whose files changed (the app, its runtime or an extension), as
-                // the check finds them now; everything [appId] uses when the check is off.
-                val installation = FlatpakInstallation(env.flatpakDir, env.arch)
-                val problems = changedDeployments(listOf(task.appId))
-                val reinstalled = problems?.map { it.deployment } ?: installation.deploymentsFor(task.appId)
-                if (reinstalled.isEmpty()) {
+                // the check finds them now.
+                val found = check(env, emptyList(), listOf(task.appId))
+                if (found.isEmpty()) {
                     FlatpakTasks.log(getString(R.string.task_log_nothing_changed))
                     return
                 }
-                problems?.let { discardChanged(env, it) }
-                run(env, FlatpakCommands.reinstall(reinstalled.map { it.installRef }.distinct()))
-                // The same commit comes back at the same path, without what its extra-data script made.
-                extraData(env).forget(reinstalled.map { it.branch }.distinct())
-                applyExtraDataAndBaseline(env, listOf(task.appId), verify = false)
-                // The removed files came from Flathub again; everything else must still match its baseline.
-                problems?.let { IntegrityGuard(applicationContext).adoptRedownloaded(it) }
-                requireIntact(listOf(task.appId), R.string.task_reinstall_not_restored)
+                restore(env, found.map { it.ref }, found, listOf(task.appId), R.string.task_reinstall_not_restored)
+            }
+            is FlatpakTask.Restore -> {
+                val refs = PendingReinstall.read(applicationContext).filter { task.asked || it.auto }.map { it.ref }
+                val found = check(env, refs, emptyList())
+                val differing = found.map { it.ref }
+                // Whole again by now (installed by the user since, say).
+                PendingReinstall.update(applicationContext) { PendingReinstall.without(it, refs - differing.toSet()) }
+                if (found.isEmpty()) {
+                    FlatpakTasks.log(getString(R.string.task_log_nothing_changed))
+                    return
+                }
+                restore(env, differing, found, emptyList(), R.string.task_reinstall_not_restored)
             }
             is FlatpakTask.AlpineInstall -> {
                 require(task.packages.isNotEmpty() && task.packages.all(AlpinePackages::isPackageName)) { "Not package names: ${task.packages}" }
@@ -500,15 +545,170 @@ class FlatpakTaskService : Service() {
                 val installation = FlatpakInstallation(env.flatpakDir, env.arch)
                 val appIds = installation.appIds()
                 // Every deployment, each ref once, so a shared runtime or extension isn't re-downloaded per app.
-                val refs = LinkedHashSet<String>()
-                for (id in appIds) refs += installation.reinstallRefsFor(id)
-                val problems = changedDeployments(appIds)?.also { discardChanged(env, it) }
-                if (refs.isNotEmpty()) run(env, FlatpakCommands.reinstall(refs.toList()))
-                extraData(env).forget()
-                applyExtraDataAndBaseline(env, appIds, verify = false)
-                problems?.let { IntegrityGuard(applicationContext).adoptRedownloaded(it) }
-                requireIntact(appIds, R.string.task_reinstall_not_restored)
+                val refs = appIds.flatMap(installation::reinstallRefsFor).distinct()
+                if (refs.isEmpty()) return
+                if (!checkFilesOn(this)) reinstallUnchecked(env, refs, appIds)
+                else restore(env, refs, check(env, emptyList(), appIds), appIds, R.string.task_reinstall_not_restored)
             }
+        }
+    }
+
+    /** A reinstall of [refs] with the file check off: there is nothing to compare them with. */
+    private fun reinstallUnchecked(env: AlpineEnvironment, refs: List<String>, appIds: List<String>) {
+        run(env, FlatpakCommands.reinstall(refs))
+        // The same commit comes back at the same path, without what its extra-data script made.
+        extraData(env).forget(refs)
+        applyExtraDataAndBaseline(env, appIds, verify = false)
+    }
+
+    /** A package a reinstall has to restore: [ref] as Flatpak installs it, with what differs; no [problem]: nothing of it is deployed. */
+    private data class Differing(val ref: String, val problem: IntegrityGuard.Problem?) {
+        val name: String get() = ref.split('/')[1]
+        fun pending(auto: Boolean) =
+            PendingPackage(ref, auto, missing = problem == null, changed = problem?.tampered.orEmpty(), removed = problem?.removed.orEmpty())
+    }
+
+    /**
+     * Those of [refs] that aren't deployed, and, with the file check on, those of their
+     * deployments and of the ones [appIds] use that differ from their baselines, each listed in
+     * the task's log.
+     */
+    private fun check(env: AlpineEnvironment, refs: Collection<String>, appIds: List<String>): List<Differing> {
+        val installation = FlatpakInstallation(env.flatpakDir, env.arch)
+        val missing = refs.filter { installation.byInstallRef(it) == null }.map { Differing(it, null) }
+        if (!checkFilesOn(this) || refs.isEmpty() && appIds.isEmpty()) return missing
+        FlatpakTasks.newCommand(getString(R.string.task_checking_files))
+        val problems = IntegrityGuard(applicationContext).verifyAll(appIds, refs, ::logCheckProgress)
+        logProblems(problems)
+        return missing + problems.map { Differing(it.deployment.installRef, it) }
+    }
+
+    /**
+     * Reinstalls [refs] in [ReinstallPasses], [found] being those that differ or are missing now;
+     * the deployments [appIds] use are checked after each pass too. [PendingReinstall] holds what
+     * is unfinished meanwhile. Fails with [message] (naming the packages) when some are left over:
+     * for lack of a network they are taken up again by themselves, once, else the user is asked.
+     */
+    private fun restore(env: AlpineEnvironment, refs: List<String>, found: List<Differing>, appIds: List<String>, message: Int) {
+        val result = ReinstallPasses(reinstallSteps(env, appIds)).run(refs, found)
+        restoring = emptySet()
+        if (result.succeeded) {
+            PendingReinstall.update(applicationContext) { PendingReinstall.without(it, result.handled) }
+            return
+        }
+        // A reinstall Flatdroid took up by itself that fails again is asked about.
+        val auto = result.offline && launched != FlatpakTask.Restore(asked = false)
+        PendingReinstall.update(applicationContext) { record ->
+            PendingReinstall.with(PendingReinstall.without(record, result.handled), result.left.map { it.pending(auto) })
+        }
+        val names = result.left.map { it.name }.ifEmpty { result.handled.map { it.split('/')[1] } }.distinct().joinToString(", ")
+        throw ReinstallFailed(
+            when {
+                result.offline -> getString(R.string.task_reinstall_offline, names)
+                result.left.isEmpty() -> result.error?.message ?: getString(message, names)
+                else -> getString(message, names)
+            },
+        )
+    }
+
+    private fun reinstallSteps(env: AlpineEnvironment, appIds: List<String>) = object : ReinstallPasses.Steps<Differing> {
+        private val catalog by lazy { Catalog.indexIfBuilt(applicationContext) }
+        private val notOffered = HashSet<String>()
+
+        override fun online(): Boolean {
+            val gate = gate ?: return true
+            if (!gate.awaitNetwork(NETWORK_WAIT_MS)) return false
+            gate.await()
+            return true
+        }
+
+        /** The catalog lists desktop apps only: runtimes and extensions pass, as everything does without an index. */
+        override fun offered(ref: String): Boolean {
+            val parts = ref.split('/')
+            val offered = parts[0] != "app" || catalog?.contains(parts[1]) != false
+            if (!offered && notOffered.add(ref)) FlatpakTasks.log(getString(R.string.task_log_not_in_catalog, parts[1]))
+            return offered
+        }
+
+        override fun check(refs: Collection<String>) = this@FlatpakTaskService.check(env, refs, appIds)
+
+        override fun ref(item: Differing) = item.ref
+
+        override fun begin(items: List<Differing>) {
+            restoring = restoring + items.map { it.ref }
+            PendingReinstall.update(applicationContext) { PendingReinstall.with(it, items.map { item -> item.pending(auto = true) }) }
+        }
+
+        override fun reinstall(refs: List<String>, items: List<Differing>) {
+            val problems = items.mapNotNull { it.problem }
+            discardChanged(env, problems)
+            runRelinking(env, FlatpakCommands.reinstall(refs))
+            redeployed(env, refs, appIds, problems)
+        }
+
+        override fun installAfresh(items: List<Differing>) {
+            val refs = items.map { it.ref }.distinct()
+            val problems = items.mapNotNull { it.problem }
+            // What other deployments share stays in the repository: the changed files go here too.
+            discardChanged(env, problems)
+            val installation = FlatpakInstallation(env.flatpakDir, env.arch)
+            val deployed = refs.filter { installation.byInstallRef(it) != null }
+            // Home sorts apps by when they were installed, which this doesn't change.
+            val installed = deployed.filter { it.startsWith("app/") }.map { it.split('/')[1] }.associateWith { installation.installed(it) }
+            if (deployed.isNotEmpty()) {
+                // As an uninstall's: a stop in the middle can leave the repository half-pruned, in an install's task too.
+                uninstalledToReinstall = true
+                AppData.taskMarker(applicationContext).writeTextAtomically(deployed.joinToString("\n"))
+                run(env, FlatpakCommands.uninstallForReinstall(deployed), getString(R.string.task_reinstalling_afresh))
+                // Whatever only these used leaves the repository, so all of it is downloaded again.
+                cleanRepository(env, checkLinks = false)
+            }
+            runRelinking(env, FlatpakCommands.reinstall(refs))
+            installed.forEach { (id, time) -> time?.let { FlatpakInstallation(env.flatpakDir, env.arch).markInstalled(id, it) } }
+            redeployed(env, refs, appIds, problems)
+        }
+
+        override fun connectionLost(e: IOException): Boolean {
+            val message = e.message ?: return false
+            return CONNECTION_ERROR.containsMatchIn(message) || message == getString(R.string.task_timed_out) ||
+                getSystemService(ConnectivityManager::class.java)?.activeNetwork == null
+        }
+    }
+
+    /** After [refs] were deployed again: their extra data, their baselines, and [problems]' downloaded files adopted. */
+    private fun redeployed(env: AlpineEnvironment, refs: List<String>, appIds: List<String>, problems: List<IntegrityGuard.Problem>) {
+        extraData(env).forget(refs)
+        applyExtraDataAndBaseline(env, appIds, verify = false)
+        if (!checkFilesOn(this)) return
+        val guard = IntegrityGuard(applicationContext)
+        // A newer commit of a package no app in [appIds] uses has no baseline yet.
+        val installation = FlatpakInstallation(env.flatpakDir, env.arch)
+        refs.mapNotNull(installation::byInstallRef).forEach { guard.recordDeployment(it.dir) }
+        // The removed files came from Flathub again; everything else must still match its baseline.
+        guard.adoptRedownloaded(problems)
+    }
+
+    /** [run], once more after a repair if it failed on a stranded link2symlink intermediate ([performRelinking]). */
+    private fun runRelinking(env: AlpineEnvironment, command: List<String>) {
+        try {
+            run(env, command)
+        } catch (e: IOException) {
+            if (!BrokenLinks.mayBeStranded(e.message) || relinkStranded(env, e.message) == 0) throw e
+            FlatpakTasks.log(getString(R.string.task_log_retrying))
+            run(env, command)
+        }
+    }
+
+    /** After a Cancel, or a failed resume: what [task]'s reinstall left over waits for the user's answer. */
+    private fun askAboutUnfinished(task: FlatpakTask) {
+        // A Restore is about its packages from the start, any other task about those it noted.
+        val refs = if (task is FlatpakTask.Restore) PendingReinstall.read(applicationContext).filter { task.asked || it.auto }.mapTo(HashSet()) { it.ref }
+            else restoring
+        if (refs.isEmpty()) return
+        val env = AlpineEnvironment.get(applicationContext)
+        val installation = FlatpakInstallation(env.flatpakDir, env.arch)
+        PendingReinstall.update(applicationContext) { record ->
+            record.map { if (it.ref in refs) it.copy(auto = false, missing = installation.byInstallRef(it.ref) == null) else it }
         }
     }
 
@@ -577,20 +777,11 @@ class FlatpakTaskService : Service() {
     private fun requireIntact(appIds: List<String>, message: Int, onChanged: (List<IntegrityGuard.Problem>) -> Unit = {}) {
         if (!checkFilesOn(this) || appIds.isEmpty()) return
         FlatpakTasks.newCommand(getString(R.string.task_checking_files))
-        val problems = IntegrityGuard(applicationContext).verifyAll(appIds, ::logCheckProgress)
+        val problems = IntegrityGuard(applicationContext).verifyAll(appIds, onProgress = ::logCheckProgress)
         if (problems.isEmpty()) return
         logProblems(problems)
         onChanged(problems)
         throw IOException(getString(message, problems.joinToString(", ") { it.ref.name }))
-    }
-
-    /** The deployments of [appIds] whose files changed, each listed in the task's log; null with the check off. */
-    private fun changedDeployments(appIds: List<String>): List<IntegrityGuard.Problem>? {
-        if (!checkFilesOn(this) || appIds.isEmpty()) return null
-        FlatpakTasks.newCommand(getString(R.string.task_checking_files))
-        val problems = IntegrityGuard(applicationContext).verifyAll(appIds, ::logCheckProgress)
-        logProblems(problems)
-        return problems
     }
 
     /** Each changed and removed path of [problems] in the task's log. */
@@ -650,7 +841,7 @@ class FlatpakTaskService : Service() {
      */
     private fun cleanUpAfter(task: FlatpakTask) {
         // A baseline changes no Flatpak files, so there is nothing half-done to clean up after it either.
-        if (task is FlatpakTask.Install || task == FlatpakTask.BaselineAll || !flatpakRan) return
+        if (task is FlatpakTask.Install && !uninstalledToReinstall || task == FlatpakTask.BaselineAll || !flatpakRan) return
         try {
             cleanRepository(AlpineEnvironment.get(applicationContext), checkLinks = killed)
         } catch (e: Exception) {
@@ -667,7 +858,8 @@ class FlatpakTaskService : Service() {
         try {
             perform(task)
         } catch (e: IOException) {
-            if (!BrokenLinks.mayBeStranded(e.message) || relinkStranded(AlpineEnvironment.get(applicationContext), e.message) == 0) throw e
+            // A reinstall that left packages over tried that itself ([runRelinking]).
+            if (e is ReinstallFailed || !BrokenLinks.mayBeStranded(e.message) || relinkStranded(AlpineEnvironment.get(applicationContext), e.message) == 0) throw e
             FlatpakTasks.log(getString(R.string.task_log_retrying))
             perform(task)
         }
@@ -921,6 +1113,7 @@ class FlatpakTaskService : Service() {
         private const val EXTRA_DELETE_DATA = "deleteData"
         private const val EXTRA_PACKAGE = "package"
         private const val EXTRA_KEEP_RUNTIMES = "keepRuntimes"
+        private const val EXTRA_ASKED = "asked"
 
         /**
          * Starts [task]; false when it can't start now. One task at a time, and none while an app
@@ -938,6 +1131,7 @@ class FlatpakTaskService : Service() {
                 FlatpakTask.UpdateAll -> intent.putExtra(EXTRA_TASK, "update")
                 FlatpakTask.Repair -> intent.putExtra(EXTRA_TASK, "repair")
                 FlatpakTask.BaselineAll -> intent.putExtra(EXTRA_TASK, "baselineAll")
+                is FlatpakTask.Restore -> intent.putExtra(EXTRA_TASK, "restore").putExtra(EXTRA_ASKED, task.asked)
                 is FlatpakTask.Uninstall -> intent.putExtra(EXTRA_TASK, "uninstall").putExtra(EXTRA_APP_IDS, task.appIds.toTypedArray())
                     .putExtra(EXTRA_DELETE_DATA, task.apps.map { it.deleteData }.toBooleanArray())
                     .putExtra(EXTRA_KEEP_RUNTIMES, task.apps.map { it.keepRuntimes }.toBooleanArray())
@@ -974,14 +1168,15 @@ class FlatpakTaskService : Service() {
         }
 
         /**
-         * Starts what comes next, when no task or app runs: first the clean-ups Flatdroid owes the
-         * installation ([repairNeeded], then [baselinesNeeded]), then the first waiting task. Called
+         * Starts what comes next, when no task or app runs: first what Flatdroid owes the
+         * installation ([repairNeeded], [restoreNeeded], then [baselinesNeeded]), then the first waiting task. Called
          * when a task or app ends, and when Flatdroid comes to the front (Android may have refused a
          * start while it was in the background); the queue lives as long as Flatdroid's process.
          */
         fun startNext(context: Context) {
             if (FlatpakTasks.ui.value.running != null || SessionController.isBusy) return
             if (repairNeeded(context)) { start(context, FlatpakTask.Repair); return }
+            if (restoreNeeded(context)) { start(context, FlatpakTask.Restore(asked = false)); return }
             if (baselinesNeeded(context)) { start(context, FlatpakTask.BaselineAll); return }
             val next = FlatpakTasks.takeNext() ?: return
             if (!start(context, next)) FlatpakTasks.putBack(next)
@@ -995,6 +1190,17 @@ class FlatpakTaskService : Service() {
         private fun repairNeeded(context: Context): Boolean {
             val setup = SetupController.state.value
             return AppData.taskMarker(context).exists() && setup.isComplete && !setup.running
+        }
+
+        /**
+         * A file check's reinstall that was stopped (Flatdroid killed, Android's time limit) or
+         * lost the network goes on: once in each run of Flatdroid, when there is a network.
+         */
+        private fun restoreNeeded(context: Context): Boolean {
+            val setup = SetupController.state.value
+            if (PendingReinstall.resumed || !setup.isComplete || setup.running) return false
+            if (PendingReinstall.read(context).none { it.auto }) return false
+            return context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
         }
 
         /**
@@ -1023,6 +1229,7 @@ class FlatpakTaskService : Service() {
                 "update" -> FlatpakTask.UpdateAll
                 "repair" -> FlatpakTask.Repair
                 "baselineAll" -> FlatpakTask.BaselineAll
+                "restore" -> FlatpakTask.Restore(intent.getBooleanExtra(EXTRA_ASKED, false))
                 "reinstall" -> appId?.let { FlatpakTask.Reinstall(it) }
                 "refreshCatalog" -> FlatpakTask.RefreshCatalog
                 "removeRuntime" -> appId?.let { FlatpakTask.RemoveRuntime(it) }
@@ -1057,6 +1264,7 @@ class FlatpakTaskService : Service() {
             FlatpakTask.UpdateAll -> context.getString(R.string.task_updating)
             FlatpakTask.Repair -> context.getString(R.string.task_repairing)
             FlatpakTask.BaselineAll -> context.getString(R.string.task_baselining_all)
+            is FlatpakTask.Restore -> context.getString(R.string.task_restoring)
             is FlatpakTask.Uninstall -> context.getString(R.string.task_uninstalling, task.appIds.joinToString(", "))
             is FlatpakTask.Reinstall -> context.getString(R.string.task_reinstalling, task.appId)
             is FlatpakTask.RemoveRuntime -> context.getString(R.string.task_removing_runtime, task.runtimeId)

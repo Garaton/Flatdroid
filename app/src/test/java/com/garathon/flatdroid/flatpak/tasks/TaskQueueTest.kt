@@ -57,6 +57,16 @@ class TaskQueueTest {
     }
 
     @Test
+    fun onlyAReinstallThatDidNotFinishTakesTheUpdateWithIt() {
+        for (task in listOf(Reinstall("org.xfce.mousepad"), FlatpakTask.ReinstallAll, FlatpakTask.Restore(asked = false), FlatpakTask.Restore(asked = true))) {
+            assertEquals("$task", true, TaskQueue.dropsUpdate(task))
+        }
+        for (task in listOf(Install(listOf("org.xfce.mousepad")), FlatpakTask.UpdateAll, FlatpakTask.BaselineAll, FlatpakTask.Repair)) {
+            assertEquals("$task", false, TaskQueue.dropsUpdate(task))
+        }
+    }
+
+    @Test
     fun duplicatesAreQueuedOnce() {
         assertEquals(
             listOf(FlatpakTask.UpdateAll, FlatpakTask.RefreshCatalog, Install(listOf("org.xfce.mousepad"))),

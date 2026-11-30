@@ -1,7 +1,7 @@
 /*
  * Checks fdframe.c's turn and RGBA conversion (built in, without JNI): small frames with known
  * results, then random frames of many sizes against a plain per-pixel turn, every angle. On
- * arm64 that covers the NEON path, elsewhere the tiled one. test-fdframe.sh builds and runs it.
+ * arm64 that covers the NEON path, elsewhere the tiled one. fdframe/test.sh builds and runs it.
  *
  *   fdframe-test
  */

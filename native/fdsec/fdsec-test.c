@@ -1,5 +1,5 @@
 /*
- * Checks fdsec's filter from the inside, on an x86_64 Linux host (see test-fdsec.sh):
+ * Checks fdsec's filter from the inside, on an x86_64 Linux host (see fdsec/test.sh):
  *   fdsec-test none          run without fdsec: nothing below may be blocked
  *   fdsec-test base          under `fdsec`
  *   fdsec-test extra noinet  under `fdsec --extra --no-inet` (either word alone also works)

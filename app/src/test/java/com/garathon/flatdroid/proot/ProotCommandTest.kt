@@ -120,6 +120,7 @@ class ProotCommandTest {
         // Behind the filter, without Internet sockets (Flatpak gives it no network).
         assertEquals(listOf("--bind=/lib/libfdsec.so:/.flatdroid/fdsec", "/.flatdroid/fdsec", "--extra", "--no-inet", "--", "/app/bin/apply_extra"), inv.argv.takeLast(6))
         assertEquals("/app/bin:/usr/bin", inv.env["PATH"])
+        assertEquals("1", inv.env["PYTHONDONTWRITEBYTECODE"])
         // No runtime ([Extra Data] NoRuntime=true): nothing on /usr.
         assertTrue(ProotCommand.applyExtra(paths, "/r", null, "/d", "/t").argv.none { it.endsWith(":/usr") })
     }

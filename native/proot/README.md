@@ -1,6 +1,6 @@
 # Patches to termux/proot
 
-`build-proot.sh` applies every `proot-*.patch` here, in name order, to the pinned proot commit.
+`../build-proot.sh` applies every `proot-*.patch` in `patches/`, in name order, to the pinned proot commit.
 The bug fixes (0002, 0004, 0005, 0006, 0007) should be offered upstream and removed once a pinned commit
 contains them; 0003 is Flatdroid's own hardening. Re-check each one whenever `PROOT_COMMIT` changes
 (last checked at 0e42875, 2026-11-23: 0002, 0004 and 0005 still needed; the former 0001, `fork` as

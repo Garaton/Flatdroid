@@ -25,7 +25,7 @@ import java.io.IOException
 import java.io.InputStream
 
 /**
- * Pixels read from the socket straight into one frame in native memory (native/fdview.c), and
+ * Pixels read from the socket straight into one frame in native memory (native/fdview/fdview.c), and
  * each update's changed area copied from there into the next buffer of a surface's queue, which
  * Android's compositor shows as it is, placed and scaled by the compositor: no copy into a bitmap,
  * no upload and no drawing in the app (less CPU than drawing hardware buffers). The queue paces the copies, copies forward what an update left

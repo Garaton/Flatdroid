@@ -394,12 +394,13 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
                 stringResource(if (app.waylandAndX11) R.string.app_settings_force_x11_hint else R.string.app_settings_force_x11_unavailable),
             )
         }
-        // A Wayland session's own X11: for programs the app starts that take only X11.
-        if (app.wayland || app.terminal) {
+        // A Wayland session's own X11: for programs the app starts that take only X11, or for an app
+        // that takes only X11, which then runs in a Wayland session.
+        if (app.wayland || app.terminal || app.x11) {
             SwitchRow(
                 s.settings.xwayland, { v -> s.editSettings { copy(xwayland = v) } },
                 stringResource(R.string.app_settings_xwayland),
-                stringResource(R.string.app_settings_xwayland_hint),
+                stringResource(if (app.wayland || app.terminal) R.string.app_settings_xwayland_hint else R.string.app_settings_xwayland_x11_hint),
                 enabled = !(s.settings.forceX11 && app.waylandAndX11 && !app.terminal),
                 developer = true,
             )

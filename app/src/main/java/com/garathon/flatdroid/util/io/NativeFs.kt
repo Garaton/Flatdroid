@@ -3,7 +3,7 @@ package com.garathon.flatdroid.util.io
 import java.io.File
 
 /**
- * [DirReader] in C (`native/fdwalk.c`): a folder is opened once and its entries read relative to
+ * [DirReader] in C (`native/fdwalk/fdwalk.c`): a folder is opened once and its entries read relative to
  * it, one JNI call per folder: several times as fast as `Os.readlink`, whose path is looked up
  * from `/` each time. Names cross as
  * UTF-8 bytes, decoded as `File.list` decodes them; a listing's own bytes go back as they came.

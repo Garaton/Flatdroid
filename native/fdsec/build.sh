@@ -2,7 +2,7 @@
 # Builds libfdsec.so, the seccomp helper (fdsec.c), for one Android ABI: a static PIE without a C
 # library, so it runs in any root (glibc runtimes and Alpine's musl alike).
 #
-#   build-fdsec.sh <abi> <ndk dir> <output dir>
+#   fdsec/build.sh <abi> <ndk dir> <output dir>
 #
 # abi: arm64-v8a or x86_64. Outputs <output dir>/libfdsec.so.
 set -eu

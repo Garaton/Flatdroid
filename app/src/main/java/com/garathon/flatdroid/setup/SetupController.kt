@@ -70,7 +70,9 @@ object SetupController {
         // the next start anyway (Leftovers).
         temporary = env.temporaryFiles() + listOf(AppData.rootsDir(context), AppData.appTmpDir(context), AppData.sessionDir(context), TempHomes.root(context)) +
             ElectronSwap.temporaryFiles(env.cacheDir) + AppData.cacheRoot(context),
-        flatpakFiles = listOf(AppData.electronDir(context), AppData.integrityDir(context), AppData.extraDataState(context)),
+        flatpakFiles = listOf(
+            AppData.electronDir(context), AppData.integrityDir(context), AppData.extraDataState(context), AppData.pendingReinstall(context),
+        ),
         userData = listOf(
             AppData.root(context), AppData.launcherDir(context), AppData.settingsDir(context), File(context.filesDir, SETTINGS_FILE),
         ),

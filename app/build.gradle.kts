@@ -123,8 +123,8 @@ abstract class BuildProotTask @Inject constructor(private val exec: ExecOperatio
     }
 }
 
-/** Runs a native helper's build script (native/build-fdsec.sh, build-fdshm.sh, build-fdv4l2.sh, build-fdwalk.sh, build-fdframe.sh) for one ABI; output is a jniLibs root (<dir>/<abi>/lib*.so). */
-abstract class BuildHelperTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+/** Runs native/build-libraries.sh (Flatdroid's own libraries) for one ABI; output is a jniLibs root (<dir>/<abi>/lib*.so). */
+abstract class BuildLibrariesTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:Input abstract val abi: Property<String>
     @get:InputFile abstract val script: RegularFileProperty
     @get:InputFiles abstract val sources: ConfigurableFileCollection
@@ -141,63 +141,17 @@ abstract class BuildHelperTask @Inject constructor(private val exec: ExecOperati
     }
 }
 
-val fdsecTasks = architectures.keys.associateWith { abi ->
-    tasks.register<BuildHelperTask>("buildFdsec_$abi") {
+val libraryTasks = architectures.keys.associateWith { abi ->
+    tasks.register<BuildLibrariesTask>("buildLibraries_$abi") {
         this.abi = abi
-        script = rootProject.file("native/build-fdsec.sh")
-        sources.from(rootProject.file("native/fdsec.c"))
+        script = rootProject.file("native/build-libraries.sh")
+        // Each library's folder: its sources and build script, without the host tests.
+        sources.from(rootProject.fileTree("native") {
+            include("fd*/build.sh", "fd*/*.c")
+            exclude("fd*/*-test.c", "fd*/*-nostatx.c")
+        })
         ndkDirectory = androidComponents.sdkComponents.ndkDirectory
-        outputDirectory = layout.buildDirectory.dir("generated/fdsec/$abi")
-    }
-}
-
-val fdshmTasks = architectures.keys.associateWith { abi ->
-    tasks.register<BuildHelperTask>("buildFdshm_$abi") {
-        this.abi = abi
-        script = rootProject.file("native/build-fdshm.sh")
-        sources.from(rootProject.file("native/fdshm.c"), rootProject.file("native/fdstatx.c"), rootProject.file("native/fdlegacy.c"))
-        ndkDirectory = androidComponents.sdkComponents.ndkDirectory
-        outputDirectory = layout.buildDirectory.dir("generated/fdshm/$abi")
-    }
-}
-
-val fdviewTasks = architectures.keys.associateWith { abi ->
-    tasks.register<BuildHelperTask>("buildFdview_$abi") {
-        this.abi = abi
-        script = rootProject.file("native/build-fdview.sh")
-        sources.from(rootProject.file("native/fdview.c"))
-        ndkDirectory = androidComponents.sdkComponents.ndkDirectory
-        outputDirectory = layout.buildDirectory.dir("generated/fdview/$abi")
-    }
-}
-
-val fdframeTasks = architectures.keys.associateWith { abi ->
-    tasks.register<BuildHelperTask>("buildFdframe_$abi") {
-        this.abi = abi
-        script = rootProject.file("native/build-fdframe.sh")
-        sources.from(rootProject.file("native/fdframe.c"))
-        ndkDirectory = androidComponents.sdkComponents.ndkDirectory
-        outputDirectory = layout.buildDirectory.dir("generated/fdframe/$abi")
-    }
-}
-
-val fdwalkTasks = architectures.keys.associateWith { abi ->
-    tasks.register<BuildHelperTask>("buildFdwalk_$abi") {
-        this.abi = abi
-        script = rootProject.file("native/build-fdwalk.sh")
-        sources.from(rootProject.file("native/fdwalk.c"), rootProject.file("native/fdcheck.c"), rootProject.file("native/fdsnap.c"))
-        ndkDirectory = androidComponents.sdkComponents.ndkDirectory
-        outputDirectory = layout.buildDirectory.dir("generated/fdwalk/$abi")
-    }
-}
-
-val fdv4l2Tasks = architectures.keys.associateWith { abi ->
-    tasks.register<BuildHelperTask>("buildFdv4l2_$abi") {
-        this.abi = abi
-        script = rootProject.file("native/build-fdv4l2.sh")
-        sources.from(rootProject.file("native/fdv4l2.c"))
-        ndkDirectory = androidComponents.sdkComponents.ndkDirectory
-        outputDirectory = layout.buildDirectory.dir("generated/fdv4l2/$abi")
+        outputDirectory = layout.buildDirectory.dir("generated/libraries/$abi")
     }
 }
 
@@ -205,8 +159,8 @@ val prootTasks = architectures.keys.associateWith { abi ->
     tasks.register<BuildProotTask>("buildProot_$abi") {
         this.abi = abi
         script = rootProject.file("native/build-proot.sh")
-        tallocConfig = rootProject.file("native/talloc-config.h")
-        patches = rootProject.layout.projectDirectory.dir("native/patches")
+        tallocConfig = rootProject.file("native/proot/talloc-config.h")
+        patches = rootProject.layout.projectDirectory.dir("native/proot/patches")
         ndkDirectory = androidComponents.sdkComponents.ndkDirectory
         workDirectory = layout.buildDirectory.dir("native-work")
         outputDirectory = layout.buildDirectory.dir("generated/proot/$abi")
@@ -227,12 +181,7 @@ androidComponents {
         }
         for (abi in abis) {
             variant.sources.jniLibs?.addGeneratedSourceDirectory(prootTasks.getValue(abi), BuildProotTask::outputDirectory)
-            variant.sources.jniLibs?.addGeneratedSourceDirectory(fdsecTasks.getValue(abi), BuildHelperTask::outputDirectory)
-            variant.sources.jniLibs?.addGeneratedSourceDirectory(fdshmTasks.getValue(abi), BuildHelperTask::outputDirectory)
-            variant.sources.jniLibs?.addGeneratedSourceDirectory(fdviewTasks.getValue(abi), BuildHelperTask::outputDirectory)
-            variant.sources.jniLibs?.addGeneratedSourceDirectory(fdv4l2Tasks.getValue(abi), BuildHelperTask::outputDirectory)
-            variant.sources.jniLibs?.addGeneratedSourceDirectory(fdwalkTasks.getValue(abi), BuildHelperTask::outputDirectory)
-            variant.sources.jniLibs?.addGeneratedSourceDirectory(fdframeTasks.getValue(abi), BuildHelperTask::outputDirectory)
+            variant.sources.jniLibs?.addGeneratedSourceDirectory(libraryTasks.getValue(abi), BuildLibrariesTask::outputDirectory)
         }
     }
 }

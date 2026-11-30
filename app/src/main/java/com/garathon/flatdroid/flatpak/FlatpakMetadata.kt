@@ -63,9 +63,13 @@ data class FlatpakContext(
      */
     val mayUseCamera: Boolean
         get() = filesystems.any { it.substringBefore(':').trimEnd('/') in CAMERA_PATHS }
-    /** Asks for both Wayland and X11 (`x11` or `fallback-x11`), so X11 can be forced. */
+    /** Asks for X11 (`x11` or `fallback-x11`). */
+    val x11: Boolean
+        get() = "x11" in sockets || "fallback-x11" in sockets
+
+    /** Asks for both Wayland and X11, so X11 can be forced. */
     val waylandAndX11: Boolean
-        get() = wayland && ("x11" in sockets || "fallback-x11" in sockets)
+        get() = wayland && x11
 }
 
 /** The `filesystems=` names that hint at a camera: the folders camera apps save to. */

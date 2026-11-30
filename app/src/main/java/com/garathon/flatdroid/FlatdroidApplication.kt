@@ -5,6 +5,7 @@ import android.content.Context
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.garathon.flatdroid.flatpak.integrity.PendingReinstall
 import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.alpine.programs.AlpinePrograms
 import com.garathon.flatdroid.alpine.AlpineEnvironment
@@ -56,6 +57,7 @@ class FlatdroidApplication : Application() {
         DoneNotice.track(this)
         SetupController.settings(this).loadLive()
         AlpineChanges.refresh(this)
+        PendingReinstall.refresh(this)
         // Before anything of this run starts: every process of Flatdroid's that is running now is left over.
         val killed = LeftoverProcesses.kill()
         if (killed > 0) DebugLog.i { "Ended $killed processes left by an earlier run" }

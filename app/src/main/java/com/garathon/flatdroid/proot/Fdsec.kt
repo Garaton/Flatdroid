@@ -1,7 +1,7 @@
 package com.garathon.flatdroid.proot
 
 /**
- * Flatdroid's seccomp helper (`native/fdsec.c`, shipped as [LIBRARY]), the first program every
+ * Flatdroid's seccomp helper (`native/fdsec/fdsec.c`, shipped as [LIBRARY]), the first program every
  * proot runs: it installs the filter, checks that it is in effect, and only then executes the
  * command, which inherits the filter and can't remove it. When the filter isn't in effect it
  * executes nothing and prints a line starting with [REFUSED_PREFIX].

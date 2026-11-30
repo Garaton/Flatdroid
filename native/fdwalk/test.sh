@@ -9,7 +9,7 @@
 # and LeakSanitizer (the JVM's own allocations left out), and fdcheck-test.java on a build with
 # ThreadSanitizer. Needs gcc with libasan, libubsan and libtsan.
 #
-#   test-fdwalk.sh [--sanitize]        (JAVA_HOME set)
+#   fdwalk/test.sh [--sanitize]        (JAVA_HOME set)
 set -eu
 
 [ -n "${JAVA_HOME:-}" ] || { echo "JAVA_HOME is not set" >&2; exit 2; }

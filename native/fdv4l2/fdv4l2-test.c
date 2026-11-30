@@ -1,5 +1,5 @@
 /*
- * Checks libfdv4l2.so on a Linux host (run with it preloaded, see test-fdv4l2.sh): the first
+ * Checks libfdv4l2.so on a Linux host (run with it preloaded, see fdv4l2/test.sh): the first
  * camera in the cameras file has its video device, media device and control pipe in <dir>; this
  * program writes frames into the video pipe as Flatdroid does, and makes the calls an app makes.
  *

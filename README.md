@@ -388,7 +388,7 @@ Per-app hacks are to be avoided. Fixes should instead be general enough to apply
 
 Flatdroid builds on and uses these projects:
 
-- [Termux PRoot](https://github.com/termux/proot): GPL-2.0-or-later, built from a pinned commit (found in `native/build-proot.sh`) with small patches in `native/patches/`
+- [Termux PRoot](https://github.com/termux/proot): GPL-2.0-or-later, built from a pinned commit (found in `native/build-proot.sh`) with small patches in `native/proot/patches/`
 - [talloc](https://talloc.samba.org/talloc/doc/html/index.html): LGPL-3.0-or-later
 - [Alpine Linux](https://alpinelinux.org/): rootfs and packages
 - [Flatpak](https://flatpak.org/): LGPL-2.1-or-later

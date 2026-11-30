@@ -1,7 +1,7 @@
 package com.garathon.flatdroid.proot
 
 /**
- * Flatdroid's `syscall()` for Alpine's commands (`native/fdstatx.c`, shipped as [LIBRARY]) on kernels
+ * Flatdroid's `syscall()` for Alpine's commands (`native/fdshm/fdstatx.c`, shipped as [LIBRARY]) on kernels
  * before 5.8, whose `statx` has no mount ID: Flatpak resolves paths through libglnx, which asks
  * `statx` for one and fails without it ("statx didn't return all required fields"), so nothing
  * could be installed or updated. The library adds the ID from `/proc/self/fdinfo`. Its `fstatfs()`

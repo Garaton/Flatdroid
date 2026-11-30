@@ -21,7 +21,7 @@ class NativeCheck {
 }
 
 /**
- * Checks fdcheck.c on a Linux host (test-fdwalk.sh builds and runs it): a deployment-like tree
+ * Checks fdcheck.c on a Linux host (fdwalk/test.sh builds and runs it): a deployment-like tree
  * with files, a link into a store folder (by its path and by another path to it), a guest link, a
  * link to a folder, an ignored path and names with a tab and an emoji, against manifests written
  * as FileIntegrity.write writes them.

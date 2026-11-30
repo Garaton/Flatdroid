@@ -384,7 +384,7 @@ class FlatpakLauncher(private val context: Context) {
                 SessionScript.command(
                     "${screenWidth}x$screenHeight", frameRate, audio, resampler, sessionBus = true,
                     camera = portalNodes.isNotEmpty(), clipboard = settings.sharesClipboard, wayland = plan.wayland,
-                    externalViewer = externalViewer, interfaceSize = settings.interfaceSize,
+                    externalViewer = externalViewer, interfaceSize = if (plan.scales) settings.interfaceSize else 100,
                     memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = plan.terminal, glx = plan.glx,
                     xwayland = plan.xwayland,
                 ),

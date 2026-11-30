@@ -88,7 +88,11 @@ import com.garathon.flatdroid.setup.SetupService
 import com.garathon.flatdroid.setup.SetupStep
 import com.garathon.flatdroid.ui.setup.CommandState
 import com.garathon.flatdroid.ui.dialogs.ElectronDialog
+import com.garathon.flatdroid.ui.dialogs.ExtraDataRestoredDialog
 import com.garathon.flatdroid.ui.dialogs.FilesChangedDialog
+import com.garathon.flatdroid.ui.dialogs.ReinstallFailedDialog
+import com.garathon.flatdroid.flatpak.integrity.PendingPackage
+import com.garathon.flatdroid.flatpak.integrity.PendingReinstall
 import com.garathon.flatdroid.flatpak.integrity.ChangedPackage
 import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.ui.dialogs.PackagesDialog
@@ -542,6 +546,18 @@ class MainActivity : ComponentActivity() {
                 onDismiss = FlatpakTasks::answerChanged,
             )
         }
+        val unfinished by PendingReinstall.state.collectAsState()
+        val failed = remember(unfinished) { unfinished.filterNot { it.auto } }
+        // Not over a reinstall that runs or waits, nor over the question about its download.
+        if (failed.isNotEmpty() && !taskRunning && task.queue.none { it is FlatpakTask.Restore } && home.meteredQuestion == null) {
+            ReinstallFailedDialog(
+                remember(failed) { ChangedPackage.ofPending(failed) },
+                onReinstall = { startDownload(FlatpakTask.Restore(asked = true)) },
+                onKeep = { keepPending(failed) },
+                onClose = { forgetPending(failed) },
+            )
+        }
+        task.extraDataRestored?.let { ExtraDataRestoredDialog(it.scripts, it.changed, FlatpakTasks::answerExtraData) }
         home.launchQuestions?.let { questions ->
             UseLaunchDialog(
                 questions.asking,
@@ -940,6 +956,24 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { IntegrityGuard(this@MainActivity).keep(problems) }
             then()
+        }
+    }
+
+    /** The user keeps what a failed reinstall left changed in [packages], and it is forgotten. */
+    private fun keepPending(packages: List<PendingPackage>) {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                val guard = IntegrityGuard(this@MainActivity)
+                guard.keep(guard.problems(packages))
+                PendingReinstall.update(this@MainActivity) { record -> PendingReinstall.without(record, packages.map { it.ref }) }
+            }
+        }
+    }
+
+    /** The user closed the dialog about [packages]: their reinstall is forgotten. */
+    private fun forgetPending(packages: List<PendingPackage>) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            PendingReinstall.update(this@MainActivity) { record -> PendingReinstall.without(record, packages.map { it.ref }) }
         }
     }
 

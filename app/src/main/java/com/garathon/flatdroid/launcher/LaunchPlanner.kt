@@ -105,7 +105,10 @@ data class LaunchOptions(
     val extraArgs: List<String> = emptyList(),
     /** An X11 session for an app that asks for both Wayland and X11 (its Force X11 setting); ignored for others. */
     val forceX11: Boolean = false,
-    /** A Wayland session also offers X11 through Xwayland (the app's developer setting); ignored in an X11 session. */
+    /**
+     * X11 through Xwayland (the app's developer setting): a Wayland session offers it too, and an
+     * app that takes only X11 runs in a Wayland session on it. Ignored with Force X11.
+     */
     val xwayland: Boolean = false,
     val environment: Map<String, String> = emptyMap(),
     /** The host's whole /dev, Binder included, whatever the app asks for (the app's own setting). */
@@ -159,6 +162,8 @@ data class LaunchPlan(
     val wayland: Boolean = false,
     /** The Wayland session also offers X11 through Xwayland ([LaunchOptions.xwayland]). */
     val xwayland: Boolean = false,
+    /** The session takes the Interface size: false for an app whose only window system is Xwayland. */
+    val scales: Boolean = true,
     /**
      * Xvnc offers GLX: an X11 session drawn through GL ([LaunchOptions.softwareRendering] off). Apps
      * that make their GL context only through GLX (LWJGL 2, GLFW by default) need it; the rest use EGL.
@@ -233,7 +238,8 @@ class LaunchPlanner(
         val context = app.metadata.context
         val terminal = options.terminal || options.shell
         val wayland = context.wayland && !(options.forceX11 && context.waylandAndX11 && !terminal)
-        val waylandSession = wayland || terminal
+        // An app that takes only X11 gets the Wayland session too with Xwayland on, instead of Xvnc.
+        val waylandSession = wayland || terminal || options.xwayland && !context.wayland && context.x11
         val xwayland = waylandSession && options.xwayland
         var command = listOf(commandPath)
         var isElectron = false
@@ -401,6 +407,8 @@ class LaunchPlanner(
                 zypakStandIn = zypakStandIn,
                 wayland = waylandSession,
                 xwayland = xwayland,
+                // Xwayland can't scale: an app that has only it is drawn at 100%, not stretched.
+                scales = !(xwayland && !context.wayland && !terminal),
                 glx = !waylandSession && !options.softwareRendering,
                 terminal = terminal,
                 filter = Fdsec.Filter(extraSyscalls = options.extraSyscalls, noInternet = !options.network),

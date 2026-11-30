@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Alpine safe launch's walk in C (`native/fdsnap.c`, in libfdwalk.so): one call stamps every entry
+ * Alpine safe launch's walk in C (`native/fdwalk/fdsnap.c`, in libfdwalk.so): one call stamps every entry
  * under Alpine's folders and every store entry Alpine's links lead through, on the calling thread.
  */
 object NativeSnapshot {

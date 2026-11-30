@@ -88,6 +88,13 @@ class FlatpakInstallation(root: File, private val arch: String) {
 
     fun runtime(ref: FlatpakRef): Deployment? = deployment("runtime", ref)
 
+    /** The deployment Flatpak installs by [installRef] (`app/<ID>/<arch>/<branch>` or `runtime/…`); null when it isn't deployed. */
+    fun byInstallRef(installRef: String): Deployment? {
+        val parts = installRef.split('/')
+        if (parts.size != 4 || parts[0] != "app" && parts[0] != "runtime") return null
+        return deployment(parts[0], FlatpakRef(parts[1], parts[2], parts[3]))
+    }
+
     /**
      * The runtimes among [runtimeIds] (directory names under `runtime/`) that no installed app uses:
      * not its runtime, and not an extension mounted under it or under the app, by the rules a launch uses.

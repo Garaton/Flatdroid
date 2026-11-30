@@ -5,16 +5,16 @@
 # are installed, GStreamer's v4l2src (Motion-JPEG and NV12) and ffmpeg's v4l2 input on a pipe fed
 # real frames.
 #
-#   test-fdv4l2.sh <ndk dir>
+#   fdv4l2/test.sh <ndk dir>
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 <ndk dir>" >&2; exit 2; }
 [ "$(uname -m)" = x86_64 ] || { echo "needs an x86_64 Linux host" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
-FDV4L2_DEFINES="-DCONFIG=\"$WORK/cameras\"" "$HERE/build-fdv4l2.sh" x86_64 "$1" "$WORK" >/dev/null
+FDV4L2_DEFINES="-DCONFIG=\"$WORK/cameras\"" "$HERE/build.sh" x86_64 "$1" "$WORK" >/dev/null
 printf '%s/video0 %s/media0 %s/control0 640 480 30 mjpeg,nv12 Back camera\n' "$WORK" "$WORK" "$WORK" > "$WORK/cameras"
 cc -O2 -Wall -pthread -o "$WORK/fdv4l2-test" "$HERE/fdv4l2-test.c"
 L=$WORK/libfdv4l2.so

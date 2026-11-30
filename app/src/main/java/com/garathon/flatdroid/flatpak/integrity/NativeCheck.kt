@@ -4,7 +4,7 @@ import java.io.File
 import java.io.IOException
 
 /**
- * The file check's walk and compare in C (`native/fdcheck.c`, in libfdwalk.so): a deployment's
+ * The file check's walk and compare in C (`native/fdwalk/fdcheck.c`, in libfdwalk.so): a deployment's
  * tree walked, every leaf's link and followed stat read on [compare]'s threads, its manifest read,
  * and only what differs handed back. Several times as fast as the walk and the compare in Kotlin.
  */

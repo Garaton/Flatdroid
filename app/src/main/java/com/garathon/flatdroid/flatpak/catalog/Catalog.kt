@@ -167,6 +167,10 @@ object Catalog {
         return rebuild
     }
 
+    /** The index the browser made, from memory or its files; null when none was made. Nothing is built. */
+    fun indexIfBuilt(context: Context): CatalogIndex? =
+        (_state.value as? CatalogState.Ready)?.index ?: CatalogIndex.read(indexDir(context))
+
     /** Whether Flatpak's catalog differs from the one an existing index was built from (false without an index). */
     fun changed(context: Context): Boolean {
         val now = version(context) ?: return false

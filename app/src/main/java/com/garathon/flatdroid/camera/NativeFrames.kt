@@ -3,7 +3,7 @@ package com.garathon.flatdroid.camera
 import java.nio.ByteBuffer
 
 /**
- * The camera's per-frame work in C (`native/fdframe.c`): turning a frame, trading its chroma
+ * The camera's per-frame work in C (`native/fdframe/fdframe.c`): turning a frame, trading its chroma
  * order (NV21 and NV12), and the screen's RGBA pixels as NV21 or NV12. With NEON each is a few
  * times as fast as in Kotlin, and trading the chroma order costs nothing extra during a turn.
  */

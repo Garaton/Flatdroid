@@ -16,7 +16,7 @@ class NativeSnapshot {
 }
 
 /**
- * Checks fdsnap.c on a Linux host (test-fdwalk.sh builds and runs it): Alpine-like folders with a
+ * Checks fdsnap.c on a Linux host (fdwalk/test.sh builds and runs it): Alpine-like folders with a
  * link2symlink hard link, a chain of store links, a store link to a folder, a link out of the
  * store, a name with an emoji, an empty folder, and a folder outside the walk.
  */

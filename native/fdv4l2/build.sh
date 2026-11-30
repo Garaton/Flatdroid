@@ -3,7 +3,7 @@
 # Android ABI: a shared library without a C library, loaded into the apps' programs. It may need
 # only __errno_location from the program's libc.
 #
-#   build-fdv4l2.sh <abi> <ndk dir> <output dir>
+#   fdv4l2/build.sh <abi> <ndk dir> <output dir>
 #
 # abi: arm64-v8a or x86_64. Outputs <output dir>/libfdv4l2.so.
 # FDV4L2_DEFINES: extra compiler flags (the host test sets the cameras list's path with -DCONFIG=...).

@@ -233,6 +233,45 @@ class LaunchPlannerTest {
     }
 
     @Test
+    fun anX11AppWithXwaylandRunsInAWaylandSession() {
+        runtimeWithGl()
+        val wayland = tmp.newFolder("wayland")
+        fun plan(id: String, sockets: String, xwayland: Boolean = true, terminal: Boolean = false): LaunchPlan {
+            val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
+            File(files, "bin").mkdirs()
+            File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(xwayland = xwayland, terminal = terminal)))
+        }
+        for (sockets in listOf("x11;", "fallback-x11;")) {
+            val app = plan("org.example.X" + sockets.length, sockets)
+            assertTrue(sockets, app.wayland)
+            assertTrue(app.xwayland)
+            // The app itself speaks X11: no Wayland socket, and drawn at 100%.
+            assertEquals(null, app.binds.waylandSockets)
+            assertTrue(app.binds.x11Sockets!!.endsWith("/x11"))
+            assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, app.environment["DISPLAY"])
+            assertEquals("x11", app.environment["GDK_BACKEND"])
+            assertEquals(null, app.environment["WAYLAND_DISPLAY"])
+            assertFalse(app.scales)
+            assertFalse(app.glx)
+        }
+        val off = plan("org.example.Off", "x11;", xwayland = false)
+        assertFalse(off.wayland)
+        assertEquals(":1", off.environment["DISPLAY"])
+        assertTrue(off.scales)
+        // An app that takes Wayland too stays on it and keeps the Interface size.
+        val both = plan("org.example.Both", "x11;wayland;")
+        assertEquals(wayland.path, both.binds.waylandSockets)
+        assertTrue(both.scales)
+        // Without X11 asked for, the setting adds no session of its own.
+        assertFalse(plan("org.example.Neither", "pulseaudio;").wayland)
+        // A terminal app that takes X11 gets Xwayland's display; its terminal still scales.
+        val terminal = plan("org.example.Terminal", "x11;", terminal = true)
+        assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, terminal.environment["DISPLAY"])
+        assertTrue(terminal.scales)
+    }
+
+    @Test
     fun anAppThatFindsNoXDisplayInWaylandIsRelaunchedWithX11() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")

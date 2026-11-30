@@ -48,9 +48,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ## Environment
 
 - Host: JDK 21 (`JAVA_HOME` set) for the build; the Gradle daemon runs on JDK 25 (`gradle/gradle-daemon-jvm.properties`, which Gradle downloads when missing). Android SDK (`ANDROID_HOME`): platform-tools, `platforms;android-37.1`, build-tools 36.0.0, NDK 30.0.16248370.
-- Native builds run from Gradle and need make, git, curl, sha256sum, b2sum, gawk and readelf on the host. Native host tests need cc, the JDK's JNI headers, gcc's libasan and libubsan for `--sanitize`, and libseccomp for `test-fdv4l2.sh`'s run without `statx`.
+- Native builds run from Gradle and need make, git, curl, sha256sum, b2sum, gawk and readelf on the host. Native host tests need cc, the JDK's JNI headers, gcc's libasan and libubsan for `--sanitize`, and libseccomp for `fdv4l2/test.sh`'s run without `statx`.
 - App: compileSdk 37.1, targetSdk 37, minSdk 24 (Android 7.0). ABIs: arm64-v8a and x86_64 only (flavors `arm64`, `x86_64`, `universal`). Native libraries packaged with `useLegacyPackaging = true`, 16 KB page aligned.
-- Pins: proot (`PROOT_COMMIT`) and talloc (`TALLOC_VERSION`) in `native/build-proot.sh`, the Alpine minirootfs and its hashes in `native/alpine.properties`. proot's patches and their reasons are in `native/patches/README.md`. Re-check every patch when `PROOT_COMMIT` changes.
+- Pins: proot (`PROOT_COMMIT`) and talloc (`TALLOC_VERSION`) in `native/build-proot.sh`, the Alpine minirootfs and its hashes in `native/alpine.properties`. proot's patches are in `native/proot/patches/`, their reasons in `native/proot/README.md`. Re-check every patch when `PROOT_COMMIT` changes.
 - Test targets: an arm64 phone and Waydroid (x86_64). Old Android versions on emulator images: the API 24 image runs kernel 3.10 (no memfd), API 26 kernel 3.18.
 
 ## Commands
@@ -58,7 +58,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 - Build: `./gradlew assembleDebug` (release: `./gradlew assembleRelease`, signed on the owner's machine; each release bumps `versionName` and `versionCode` in `app/build.gradle.kts`)
 - Unit tests: `./gradlew testDebugUnitTest testReleaseUnitTest` (release builds have their own source set). CI runs these plus `assembleDebug` and lint on pushes and pull requests to `main`.
 - Lint: `./gradlew lintArm64Debug` (CI runs it; errors fail the build). `OsConstants.O_CLOEXEC`, `Os.fcntlInt` and `ProcessBuilder`'s redirects exist (hidden) from Android 7.0, checked on the API 24 and 26 images, so their `NewApi` errors are suppressed where they are used, each with its reason.
-- Native host tests (in `native/`): `test-fdwalk.sh --sanitize`, `test-fdframe.sh --sanitize [ndk dir]` (with the NDK it also runs the NEON code on an adb phone), `test-fdsec.sh <ndk dir>`, `test-fdv4l2.sh <ndk dir>`. Run the matching one after changing that C.
+- Native host tests (in `native/`): `fdwalk/test.sh --sanitize`, `fdframe/test.sh --sanitize [ndk dir]` (with the NDK it also runs the NEON code on an adb phone), `fdsec/test.sh <ndk dir>`, `fdv4l2/test.sh <ndk dir>`. Run the matching one after changing that C.
 - Install and run: `./gradlew installArm64Debug` (Waydroid: `installX86_64Debug`), then `adb shell am start -n com.garathon.flatdroid/.MainActivity`
 - Logs: `adb logcat --pid=$(adb shell pidof com.garathon.flatdroid)`
 - On a debug build, Flatdroid's files: `adb shell run-as com.garathon.flatdroid` (`files/alpine/rootfs`, `files/appdata/<ID>`, `files/*.properties`, `no_backup/work`, `cache/logs/flatdroid.log`).
@@ -66,7 +66,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ## Layout
 
 - `app/src/main/java/com/garathon/flatdroid/`: `alpine` (rootfs, its programs, generated config), `setup`, `proot` (the invocation, fdsec, processes), `launcher` (metadata, binds, `/dev`, environment, Electron), `session` (a running app: helpers, bus and portals, links), `flatpak` (tasks, catalog, Flathub, file checks), `viewer`, `audio`, `camera`, `storage` (homes, imports, exports, sizes), `settings`, `shortcuts`, `ui`, `util`.
-- `native/`: the C helpers, one build script each (run from Gradle), their tests, proot's patches.
+- `native/`: one folder per C library (sources, `build.sh`, host tests), run by `build-libraries.sh`; proot's build script, with its patches and talloc's configuration in `proot/`. Gradle runs both scripts.
 - `tools/`: `flatdroid-sync` (settings zips on a PC), security probes, icon generation.
 - `AppFixes.md`: settings and variables single apps need. `SECURITY.md`: the public security policy.
 

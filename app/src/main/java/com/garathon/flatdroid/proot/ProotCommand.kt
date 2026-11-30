@@ -304,6 +304,8 @@ object ProotCommand {
             "PATH" to "/app/bin:/usr/bin",
             "HOME" to "/tmp",
             "LANG" to "C.UTF-8",
+            // The runtime on /usr is writable here: a script's Python would write byte code into it.
+            "PYTHONDONTWRITEBYTECODE" to "1",
         )
         return ProotInvocation(argv, env)
     }

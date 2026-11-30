@@ -13,7 +13,7 @@ class NativeFs {
     static native boolean stats(byte[] dir, byte[] names, int[] starts, int count, boolean follow, long[] out);
 }
 
-/** Checks fdwalk.c on a Linux host (test-fdwalk.sh builds and runs it). */
+/** Checks fdwalk.c on a Linux host (fdwalk/test.sh builds and runs it). */
 public class FdwalkTest {
     static int failures = 0;
 

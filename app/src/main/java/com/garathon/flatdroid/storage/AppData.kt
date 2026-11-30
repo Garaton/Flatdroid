@@ -90,6 +90,9 @@ object AppData {
      */
     fun baselineMarker(context: Context): File = File(context.filesDir.canonicalFile, "file-check-baselines-pending")
 
+    /** The packages a file check's reinstall hasn't finished with ([com.garathon.flatdroid.flatpak.integrity.PendingReinstall]). */
+    fun pendingReinstall(context: Context): File = File(context.filesDir.canonicalFile, "file-check-reinstall-pending")
+
     /** The running session's sockets, VNC password file and generated /etc files. */
     fun sessionDir(context: Context): File = File(workDir(context), "session")
 

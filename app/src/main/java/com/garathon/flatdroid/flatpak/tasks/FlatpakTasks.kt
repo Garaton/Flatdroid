@@ -42,6 +42,11 @@ sealed interface FlatpakTask {
     data object ReinstallAll : FlatpakTask
     /** Records the file baseline of every installed app that has none yet (with the file check on). */
     data object BaselineAll : FlatpakTask
+    /**
+     * Finishes the reinstalls [com.garathon.flatdroid.flatpak.integrity.PendingReinstall] holds:
+     * those waiting to go on by themselves, and with [asked] (the user's Reinstall) the others too.
+     */
+    data class Restore(val asked: Boolean) : FlatpakTask
     /** Adds Alpine's [packages] (`apk add`, one call); their desktop files then show as apps ([com.garathon.flatdroid.alpine.programs.AlpinePrograms]). The queue keeps every waiting add in one. */
     data class AlpineInstall(val packages: List<String>) : FlatpakTask
     /** Removes each program's Alpine package (`apk del`, one call) and the program's own files; its data too with [AlpineRemoval.deleteData]. The queue keeps every waiting removal in one. */
@@ -58,7 +63,8 @@ sealed interface FlatpakTask {
     val installs: Boolean get() = this is Install || this is AlpineInstall
 
     /** Downloads (from Flathub, or Alpine's packages), so the mobile data setting holds while it runs ([MeteredGate]). */
-    val downloads: Boolean get() = this is Install || this == UpdateAll || this is Reinstall || this == ReinstallAll || this == RefreshCatalog || this is AlpineInstall
+    val downloads: Boolean get() = this is Install || this == UpdateAll || this is Reinstall || this == ReinstallAll || this is Restore ||
+        this == RefreshCatalog || this is AlpineInstall
 }
 
 data class FlatpakTaskUi(
@@ -88,6 +94,8 @@ data class FlatpakTaskUi(
     val catalogWithUpdate: Boolean = false,
     /** What Update all's file check found changed, so it didn't update: asked about until answered ([FlatpakTasks.answerChanged]). */
     val changedBeforeUpdate: List<IntegrityGuard.Problem>? = null,
+    /** Extra-data scripts changed other packages' files, which were reinstalled: told until closed ([FlatpakTasks.answerExtraData]). */
+    val extraDataRestored: ExtraDataRestored? = null,
 ) {
     /**
      * How far the running task is, for a progress bar: Flatpak's percent of the current step, or
@@ -112,6 +120,9 @@ data class FlatpakTaskUi(
     val queuedInstalls: Set<String> get() = queue.flatMapTo(LinkedHashSet()) { (it as? FlatpakTask.Install)?.appIds.orEmpty() }
 }
 
+/** The packages whose [scripts] ran when files of [changed] differed afterwards. */
+data class ExtraDataRestored(val scripts: List<String>, val changed: List<String>)
+
 /**
  * One app of an [FlatpakTask.Uninstall], with the user's choices for it. [deleteData] also removes
  * the app's private settings, data and home; [keepRuntimes] leaves runtimes nothing uses any more
@@ -133,6 +144,13 @@ data class AlpineRemoval(val appId: String, val packageName: String, val deleteD
  * and Alpine) always run last ([installsLast]): what runs before them may free the space they need.
  */
 object TaskQueue {
+    /**
+     * Whether [failed], a task that ended with an error or was cancelled, takes the waiting update
+     * with it: after a reinstall that didn't finish, the update would only find the same changes.
+     */
+    fun dropsUpdate(failed: FlatpakTask): Boolean =
+        failed is FlatpakTask.Reinstall || failed == FlatpakTask.ReinstallAll || failed is FlatpakTask.Restore
+
     /**
      * A catalog refresh asked while an update runs or waits isn't queued: the update refreshes the
      * catalog at its end instead, so it doesn't wait for the whole update and then a task of its own.
@@ -302,6 +320,11 @@ object FlatpakTasks {
     /** The question about [FlatpakTaskUi.changedBeforeUpdate] was answered or dismissed. */
     fun answerChanged() = _ui.update { it.copy(changedBeforeUpdate = null) }
 
+    internal fun extraDataRestored(restored: ExtraDataRestored) = _ui.update { it.copy(extraDataRestored = restored) }
+
+    /** The notice of [FlatpakTaskUi.extraDataRestored] was closed. */
+    fun answerExtraData() = _ui.update { it.copy(extraDataRestored = null) }
+
     internal fun meteredWait(wait: MeteredWait?) = _ui.update { if (it.running == null || it.cancelling) it else it.copy(meteredWait = wait) }
 
     /** Starts following a new flatpak command's output; [phase] describes it, if not the task itself. */
@@ -346,6 +369,11 @@ object FlatpakTasks {
         val handBack = task == FlatpakTask.UpdateAll && it.catalogWithUpdate && it.running != FlatpakTask.UpdateAll
         if (handBack) it.copy(queue = it.queue.map { t -> if (t == task) FlatpakTask.RefreshCatalog else t }, catalogWithUpdate = false)
         else it.copy(queue = it.queue - task)
+    }
+
+    /** [task] failed or was cancelled: the waiting update goes with it where [TaskQueue.dropsUpdate] says. */
+    internal fun failed(task: FlatpakTask) {
+        if (TaskQueue.dropsUpdate(task) && FlatpakTask.UpdateAll in _ui.value.queue) unqueue(FlatpakTask.UpdateAll)
     }
 
     /** Takes [appId] out of the waiting installs. */

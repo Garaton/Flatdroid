@@ -124,6 +124,7 @@
     <string name="storage_part_app_data">App data</string>
     <string name="app_settings_xwayland">Xwayland</string>
     <string name="app_settings_xwayland_hint">Offers X11 through Xwayland while the app runs on Wayland. Useful for apps which start X11 children. Runs worse than Force X11.</string>
+    <string name="app_settings_xwayland_x11_hint">Runs the app in a Wayland session through Xwayland instead of Xvnc. Uses more memory and the Interface size is not available.</string>
     <string name="app_settings_terminal">Terminal</string>
     <string name="app_settings_terminal_hint">Shell access to the app home under the same permissions as the app.</string>
     <string name="app_settings_open_terminal">Open app shell</string>
@@ -344,6 +345,10 @@
     <string name="task_log_removed_file">removed in %1$s: %2$s</string>
     <string name="task_update_files_changed">Not updating: files of %1$s changed since they were installed.</string>
     <string name="task_reinstall_not_restored">Reinstalling didn\'t restore the changed files of %1$s.</string>
+    <string name="task_restoring">Reinstalling changed packages</string>
+    <string name="task_reinstall_offline">No network connection, so reinstalling %1$s did not finish.</string>
+    <string name="task_log_not_in_catalog">%1$s is not in Flathub\'s catalog, so it is not reinstalled.</string>
+    <string name="task_reinstalling_afresh">Uninstalling to install again</string>
     <string name="task_extra_data_changed_files">An extra-data script changed files of %1$s, which it is not allowed to.</string>
     <string name="done_channel">Finished tasks</string>
     <plurals name="tasks_done">
@@ -469,6 +474,11 @@
     <string name="update_files_changed_text">These files changed since they were installed, so nothing was updated. Another app may have altered them. Reinstall downloads the changed packages again, then the update runs.</string>
     <string name="update_files_changed_reinstall">Reinstall and update</string>
     <string name="session_reinstall">Reinstall</string>
+    <string name="reinstall_failed_title">Reinstalling did not finish</string>
+    <string name="reinstall_failed_text">These packages are still changed or missing. Reinstall tries again.</string>
+    <string name="files_changed_missing_package" tools:ignore="PluralsCandidate">%1$s (%2$s): not installed</string>
+    <string name="extra_data_restored_title">Changed files restored</string>
+    <string name="extra_data_restored_text">While %1$s unpacked extra data, files of %2$s changed. Flatdroid reinstalled them, so there is nothing you need to do.</string>
     <string name="session_skip_check">Skip check</string>
     <string name="files_changed_title">%1$s\'s files changed</string>
     

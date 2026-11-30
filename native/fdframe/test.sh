@@ -4,7 +4,7 @@
 # NEON turns. With --sanitize, the host run is also built with AddressSanitizer and
 # UndefinedBehaviorSanitizer (needs gcc with libasan and libubsan).
 #
-#   test-fdframe.sh [--sanitize] [ndk dir]
+#   fdframe/test.sh [--sanitize] [ndk dir]
 set -eu
 
 SANITIZE=0

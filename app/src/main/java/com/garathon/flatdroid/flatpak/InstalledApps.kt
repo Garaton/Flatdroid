@@ -37,6 +37,8 @@ data class InstalledApp(
     val waylandAndX11: Boolean = false,
     /** Its metadata asks for Wayland, so it runs there unless X11 is forced. */
     val wayland: Boolean = false,
+    /** Its metadata asks for X11. */
+    val x11: Boolean = false,
     /** Its desktop file says it runs in a terminal: its session is Wayland whatever it asks for. */
     val terminal: Boolean = false,
     /** How many times it was launched, and for how long it ran in all (milliseconds). */
@@ -103,6 +105,7 @@ class InstalledApps(private val context: Context) {
             requestsNetwork = true,
             waylandAndX11 = metadata.waylandAndX11,
             wayland = metadata.wayland,
+            x11 = metadata.x11,
             terminal = program.terminal,
             alpinePackage = program.packageName,
         )
@@ -126,6 +129,7 @@ class InstalledApps(private val context: Context) {
             requestsNetwork = AppSettings.NETWORK in app.metadata.context.shared,
             waylandAndX11 = app.metadata.context.waylandAndX11,
             wayland = app.metadata.context.wayland,
+            x11 = app.metadata.context.x11,
             terminal = desktop?.let(::runsInTerminal) == true,
             mayUseCamera = app.metadata.context.mayUseCamera,
             requestsFiles = app.metadata.context.filesystems.any { it.substringBefore(':') in FILE_ACCESS },
@@ -162,7 +166,7 @@ class InstalledApps(private val context: Context) {
         val display = when {
             context.waylandAndX11 -> AppDetails.Display.WAYLAND_AND_X11
             context.wayland -> AppDetails.Display.WAYLAND
-            "x11" in context.sockets || "fallback-x11" in context.sockets -> AppDetails.Display.X11
+            context.x11 -> AppDetails.Display.X11
             else -> AppDetails.Display.NONE
         }
         return AppDetails(

@@ -1,13 +1,11 @@
 #!/bin/sh
-# Builds libfdwalk.so for one Android ABI: fdwalk.c (the batched file system reads of Flatdroid's
-# walks), fdcheck.c (the file check's walk and compare) and fdsnap.c (Alpine safe launch's walk).
-# Built for Android 7.0's API (the app's minimum): it uses only readdir, readlinkat, fstatat,
-# realpath and POSIX threads.
+# Builds libfdview.so (fdview.c), the embedded viewer's frames, for one Android ABI. Built for Android
+# 10's API: the app loads it only there and later.
 #
-#   build-fdwalk.sh <abi> <ndk dir> <output dir>
+#   fdview/build.sh <abi> <ndk dir> <output dir>
 set -eu
 
-API=24
+API=29
 PAGE_SIZE=16384
 
 [ $# -eq 3 ] || { echo "usage: $0 <abi> <ndk dir> <output dir>" >&2; exit 2; }
@@ -24,5 +22,4 @@ TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64
 [ -x "$TC/bin/clang" ] || { echo "NDK toolchain not found in $TC" >&2; exit 1; }
 mkdir -p "$OUT"
 "$TC/bin/clang" --target=$TRIPLE$API -O2 -Wall -Wextra -Werror -fPIC -shared \
-    -Wl,-z,max-page-size=$PAGE_SIZE -o "$OUT/libfdwalk.so" "$HERE/fdwalk.c" "$HERE/fdcheck.c" "$HERE/fdsnap.c"
-"$TC/bin/llvm-strip" --strip-unneeded "$OUT/libfdwalk.so"
+    -Wl,-z,max-page-size=$PAGE_SIZE -o "$OUT/libfdview.so" "$HERE/fdview.c" -lnativewindow -landroid

@@ -1,5 +1,5 @@
 /*
- * Checks fdsec's terminal steps on a Linux host (see test-fdsec.sh): plays the terminal emulator
+ * Checks fdsec's terminal steps on a Linux host (see fdsec/test.sh): plays the terminal emulator
  * (a pseudo-terminal whose first process, its session's leader, runs `fdsec --hold-tty FILE`), then starts
  * `fdsec --tty <its name> -- fdsec-tty-test check` as the app, and Ctrl+C for a second app; then
  * the same terminal through `fdsec --no-filter --tty`, which must leave the app without the filter.

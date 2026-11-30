@@ -3,7 +3,7 @@
 # and fdsec-test.c and fdsec-tty-test.c with the host's cc, then runs the filter test with each
 # combination of options, then under strace as a tracer (when installed), then the terminal test.
 #
-#   test-fdsec.sh <ndk dir>
+#   fdsec/test.sh <ndk dir>
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 <ndk dir>" >&2; exit 2; }
@@ -12,7 +12,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-"$HERE/build-fdsec.sh" x86_64 "$1" "$WORK" >/dev/null
+"$HERE/build.sh" x86_64 "$1" "$WORK" >/dev/null
 cc -O2 -Wall -o "$WORK/fdsec-test" "$HERE/fdsec-test.c"
 cc -O2 -Wall -o "$WORK/fdsec-tty-test" "$HERE/fdsec-tty-test.c"
 F=$WORK/libfdsec.so T=$WORK/fdsec-test

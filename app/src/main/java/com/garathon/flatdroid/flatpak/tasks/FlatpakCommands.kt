@@ -79,6 +79,13 @@ object FlatpakCommands {
     /** Re-deploys [refs] (IDs or full refs) from Flathub, replacing their files. */
     fun reinstall(refs: List<String>) = listOf(FLATPAK, "--user", "install", "--reinstall", "-y", "flathub") + refs
     /**
+     * Uninstalls exactly [refs] (full refs) to install them again at once: runtimes apps use too
+     * (`--force-remove`), nothing related to them, and no app's data.
+     */
+    fun uninstallForReinstall(refs: List<String>) =
+        listOf(FLATPAK, "--user", "uninstall", "-y", "--noninteractive", "--force-remove", "--no-related") +
+            refs.map { require(it.startsWith("app/") || it.startsWith("runtime/")) { "Not a Flatpak ref: $it" }; it }
+    /**
      * Removes [paths] (unfinished deploys, [com.garathon.flatdroid.flatpak.FlatpakInstallation.unfinishedDeploys],
      * as Alpine sees them) inside Alpine, so link2symlink counts their links down, then their
      * branch, architecture and ID folders where those are left empty.

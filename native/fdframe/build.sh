@@ -3,7 +3,7 @@
 # Android ABI, for Android 7.0's API (the app's minimum). NEON is part of every arm64 CPU, so the
 # arm64 build always has its turns.
 #
-#   build-fdframe.sh <abi> <ndk dir> <output dir>
+#   fdframe/build.sh <abi> <ndk dir> <output dir>
 set -eu
 
 API=24

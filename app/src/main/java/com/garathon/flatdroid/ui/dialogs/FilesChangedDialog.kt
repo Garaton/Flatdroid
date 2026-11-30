@@ -48,11 +48,12 @@ fun ChangedPathsList(groups: List<PathGroup>) {
     }
 }
 
-/** [packages] as [ChangedPathsList] shows them: one group each, removed paths marked. */
+/** [packages] as [ChangedPathsList] shows them: one group each, removed paths marked, a missing one saying so. */
 @Composable
 fun changedPackageGroups(packages: List<ChangedPackage>): List<PathGroup> = packages.map { p ->
     val kind = stringResource(if (p.app) R.string.files_changed_kind_app else R.string.files_changed_kind_runtime)
-    PathGroup(
+    if (p.missing) PathGroup(stringResource(R.string.files_changed_missing_package, p.name, kind), emptyList())
+    else PathGroup(
         stringResource(R.string.files_changed_package, p.name, kind, p.changedCount, p.removedCount),
         p.changed + p.removed.map { stringResource(R.string.files_changed_removed_path, it) },
         more = p.changedCount - p.changed.size + p.removedCount - p.removed.size,
@@ -60,18 +61,24 @@ fun changedPackageGroups(packages: List<ChangedPackage>): List<PathGroup> = pack
 }
 
 /**
- * The buttons of a safe launch dialog: [primary] restores (a reinstall), Keep changes trusts what
- * changed after a second question, in the error color, and [onCancel] when the dialog has one.
+ * The buttons of a safe launch dialog: [primary] restores (a reinstall), Keep changes (where there
+ * is something to keep) trusts what changed after a second question, in the error color, and
+ * [onCancel] when the dialog has one, labelled [cancel].
  */
 @Composable
-fun SafeLaunchButtons(primary: String, onPrimary: () -> Unit, onKeep: () -> Unit, onCancel: (() -> Unit)?) {
+fun SafeLaunchButtons(
+    primary: String, onPrimary: () -> Unit, onKeep: (() -> Unit)?, onCancel: (() -> Unit)?,
+    cancel: String = stringResource(R.string.cancel),
+) {
     var confirming by rememberSaveable { mutableStateOf(false) }
     Column(horizontalAlignment = Alignment.End) {
         Button(onClick = onPrimary) { Text(primary) }
-        TextButton(onClick = { confirming = true }) { Text(stringResource(R.string.files_changed_keep), color = MaterialTheme.colorScheme.error) }
-        onCancel?.let { TextButton(onClick = it) { Text(stringResource(R.string.cancel)) } }
+        if (onKeep != null) {
+            TextButton(onClick = { confirming = true }) { Text(stringResource(R.string.files_changed_keep), color = MaterialTheme.colorScheme.error) }
+        }
+        onCancel?.let { TextButton(onClick = it) { Text(cancel) } }
     }
-    if (confirming) {
+    if (confirming && onKeep != null) {
         ConfirmDialog(
             stringResource(R.string.files_changed_keep_title), stringResource(R.string.files_changed_keep_text), stringResource(R.string.files_changed_keep),
             onConfirm = { confirming = false; onKeep() }, onDismiss = { confirming = false },
@@ -99,6 +106,61 @@ fun FilesChangedDialog(
         },
         confirmButton = { SafeLaunchButtons(reinstall, onReinstall, onKeep, onDismiss) },
     )
+}
+
+/**
+ * A reinstall left [packages] over, changed still or missing: reinstall again, keep the changes
+ * (not while one is missing), or close, which forgets the reinstall. Only a button closes it.
+ */
+@Composable
+fun ReinstallFailedDialog(packages: List<ChangedPackage>, onReinstall: () -> Unit, onKeep: () -> Unit, onClose: () -> Unit) {
+    FlatdroidAlertDialog(
+        onDismissRequest = {},
+        title = { Text(stringResource(R.string.reinstall_failed_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.reinstall_failed_text))
+                ChangedPathsList(changedPackageGroups(packages))
+            }
+        },
+        confirmButton = {
+            SafeLaunchButtons(
+                stringResource(R.string.session_reinstall), onReinstall, onKeep.takeIf { packages.none { it.missing } }, onClose,
+                cancel = stringResource(R.string.dismiss),
+            )
+        },
+    )
+}
+
+/** Extra-data scripts of [scripts] changed files of [changed], which were reinstalled. */
+@Composable
+fun ExtraDataRestoredDialog(scripts: List<String>, changed: List<String>, onClose: () -> Unit) {
+    FlatdroidAlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.extra_data_restored_title)) },
+        text = { Text(stringResource(R.string.extra_data_restored_text, scripts.joinToString(", "), changed.joinToString(", "))) },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.dismiss)) } },
+    )
+}
+
+@Preview
+@Composable
+private fun ReinstallFailedDialogPreview() {
+    FlatdroidTheme {
+        ReinstallFailedDialog(
+            listOf(
+                ChangedPackage("org.xfce.mousepad", true, emptyList(), emptyList(), 0, 0, missing = true),
+                ChangedPackage("org.gnome.Platform", false, listOf("lib/aarch64-linux-gnu/libgtk-3.so.0"), emptyList(), 1, 0),
+            ),
+            {}, {}, {},
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ExtraDataRestoredDialogPreview() {
+    FlatdroidTheme { ExtraDataRestoredDialog(listOf("org.xfce.mousepad"), listOf("org.gnome.Platform"), {}) }
 }
 
 @Preview

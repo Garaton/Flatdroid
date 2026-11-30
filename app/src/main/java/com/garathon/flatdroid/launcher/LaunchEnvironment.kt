@@ -38,8 +38,8 @@ object LaunchEnvironment {
         /** The session is Wayland: the toolkits are pointed at it instead of X11. */
         wayland: Boolean = false,
         /**
-         * The Wayland session also offers X11 through Xwayland: DISPLAY for programs that take only
-         * X11. The toolkits stay on Wayland.
+         * The session is Wayland's and offers X11 through Xwayland: DISPLAY for programs that take
+         * only X11. With [wayland] the toolkits stay on Wayland; without, the app itself uses it.
          */
         xwayland: Boolean = false,
         /** GTK 4 and Qt Quick draw on the CPU instead of through GL ([Rendering]). */
@@ -104,21 +104,21 @@ object LaunchEnvironment {
             env["GDK_BACKEND"] = "wayland"
             env["QT_QPA_PLATFORM"] = "wayland"
             env["SDL_VIDEODRIVER"] = "wayland"
-            if (xwayland) {
-                env["DISPLAY"] = XWAYLAND_DISPLAY
-                // Xwayland lets in only clients with the session's cookie.
-                env["XAUTHORITY"] = GuestPaths.X_AUTHORITY
-                // Xwayland runs among the helpers, in another proot: no MIT-SHM, as with Xvnc.
-                env["QT_X11_NO_MITSHM"] = "1"
-                // The compositor's X window manager doesn't reparent windows. Java's AWT assumes one that does
-                // when it doesn't know the manager by name, and then never resizes its content to the window's size.
-                env["_JAVA_AWT_WM_NONREPARENTING"] = "1"
-            }
+        }
+        if (xwayland) {
+            env["DISPLAY"] = XWAYLAND_DISPLAY
+            // Xwayland lets in only clients with the session's cookie.
+            env["XAUTHORITY"] = GuestPaths.X_AUTHORITY
+            // Xwayland runs among the helpers, in another proot: no MIT-SHM, as with Xvnc.
+            env["QT_X11_NO_MITSHM"] = "1"
+            // The compositor's X window manager doesn't reparent windows. Java's AWT assumes one that does
+            // when it doesn't know the manager by name, and then never resizes its content to the window's size.
+            env["_JAVA_AWT_WM_NONREPARENTING"] = "1"
         }
         if (terminal != null) {
             env["TERM"] = terminal
             env["COLORTERM"] = "truecolor"
-            if (!wayland) {
+            if (!wayland && !xwayland) {
                 env.remove("DISPLAY")
                 for (key in X11_ONLY) env.remove(key)
             }
