@@ -1,4 +1,4 @@
-# Unit tests and debug builds for every push to main and every pull request into it.
+# Unit tests, debug builds and lint for every push to main and every pull request into it.
 # Needs no secrets: release builds are signed on the maintainer's machine.
 name: CI
 
@@ -45,10 +45,10 @@ jobs:
       - name: Android SDK parts
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" "ndk;30.0.16248370" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.1" "ndk;30.0.16248370" > /dev/null
 
-      - name: Unit tests and debug build
-        run: ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug
+      - name: Unit tests, debug build and lint
+        run: ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug lintArm64Debug
 
       - name: Debug APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -63,5 +63,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-reports
-          path: app/build/reports/tests/
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-*.html
           retention-days: 14

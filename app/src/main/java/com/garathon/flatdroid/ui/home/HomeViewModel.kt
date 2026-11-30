@@ -4,15 +4,19 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.garathon.flatdroid.alpine.AlpineEnvironment
+import com.garathon.flatdroid.alpine.programs.AlpineProgramIds
 import com.garathon.flatdroid.flatpak.catalog.Catalog
+import com.garathon.flatdroid.shortcuts.Shortcuts
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTask
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.flatpak.InstalledApps
+import com.garathon.flatdroid.session.Sensor
 import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.session.SessionState
+import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import com.garathon.flatdroid.setup.rootfs.deleteTree
@@ -22,6 +26,7 @@ import com.garathon.flatdroid.ui.home.FlatdroidStorage.Part
 import com.garathon.flatdroid.storage.sizes.SavedSizes
 import com.garathon.flatdroid.storage.sizes.StorageSizes
 import com.garathon.flatdroid.storage.tasks.StorageTasks
+import com.garathon.flatdroid.util.debug.DebugLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -42,9 +47,25 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
 
 /** A launch on hold while the user answers a question. */
-data class PendingLaunch(val appId: String, val prepareElectron: Boolean)
+data class PendingLaunch(
+    val appId: String,
+    val prepareElectron: Boolean,
+    /** The Alpine packages the user agreed to add before this launch ([SessionState.PackagesOffer]). */
+    val addPackages: PackageGroup? = null,
+    /** The app's terminal instead of the app ([com.garathon.flatdroid.launcher.LaunchOptions.shell]). */
+    val shell: Boolean = false,
+)
+
+/**
+ * A launch on hold for the microphone and camera questions asked before it (notifications off):
+ * [remaining] to ask, the first now, and the [answers] so far.
+ */
+data class LaunchQuestions(val launch: PendingLaunch, val remaining: List<Sensor>, val answers: Map<Sensor, Boolean>) {
+    val asking: Sensor get() = remaining.first()
+}
 
 /** Installed apps for the home list; reloaded after Flatpak tasks, sessions and setup. */
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -68,11 +89,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Setup's first Start is waiting for the notification permission's answer. */
     @Volatile var pendingSetup = false
 
-    /** A launch waiting for the microphone question. */
-    var microphoneQuestion by mutableStateOf<PendingLaunch?>(null)
+    /** A launch waiting for the microphone and camera questions. */
+    var launchQuestions by mutableStateOf<LaunchQuestions?>(null)
 
-    /** An install or update waiting for the answer to the mobile data question. */
-    var meteredQuestion by mutableStateOf<FlatpakTask?>(null)
+    /** The same while Android's permission dialog, opened by an Allow, is up. */
+    @Volatile var launchPermission: LaunchQuestions? = null
+
+    /** Installs or updates waiting for the answer to the mobile data question, in order. */
+    var meteredQuestion by mutableStateOf<List<FlatpakTask>?>(null)
 
     private val _installLink = MutableStateFlow<String?>(null)
 
@@ -82,6 +106,31 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun requestInstall(appId: String) { _installLink.value = appId }
 
     fun clearInstallLink() { _installLink.value = null }
+
+    private val _shortcutLaunch = MutableStateFlow<String?>(null)
+
+    /** The app a home-screen shortcut asked to start, until the window has started (or refused) it. */
+    val shortcutLaunch: StateFlow<String?> = _shortcutLaunch.asStateFlow()
+
+    fun requestShortcutLaunch(appId: String) {
+        _shortcutLaunch.value = appId
+        _launchCover.value = appId
+    }
+
+    fun clearShortcutLaunch() { _shortcutLaunch.value = null }
+
+    private val _launchCover = MutableStateFlow<String?>(null)
+
+    /**
+     * The app a shortcut started, while its start covers the window ([LaunchCover]): from the first
+     * frame until its viewer opens, so the window's own moves (back to Home) aren't seen.
+     */
+    val launchCover: StateFlow<String?> = _launchCover.asStateFlow()
+
+    fun clearLaunchCover() { _launchCover.value = null }
+
+    /** The last app handed to the session (set as the launch starts, after any question). */
+    @Volatile var lastStarted: String? = null
 
     /** An uninstall of [appIds] has started (at once, or from the queue): they leave the list now, not when the task ends. */
     private fun uninstallStarted(appIds: List<String>) {
@@ -123,6 +172,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             ensureActive()
             // A failed read keeps the list there was (a half-deployed install must not read as "no apps").
             if (list != null) _apps.value = list else if (_apps.value == null) _apps.value = emptyList()
+            // Home-screen shortcuts follow what is installed (an uninstall from the terminal too).
+            if (list != null) Shortcuts.sync(getApplication(), list)
             // The task is over: what is still installed (an uninstall that was cancelled) is listed again.
             val tasks = FlatpakTasks.ui.value
             if (tasks.running == null && tasks.generation > hiddenSince) uninstalling.value = emptySet()
@@ -248,7 +299,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     AppFiles.dirs(File(AppData.root(context), appId), appId).forEach { AndroidTarFs.deleteTree(it) }
                     AppData.settingsFile(context, appId).delete()
                 }
-                File(AppData.root(context), appId).delete()
+                // Nothing left of it: its folder goes too, with an Alpine program's link store.
+                File(AppData.root(context), appId).let { if (AppFiles.onlyLinkStoreLeft(it)) AndroidTarFs.deleteTree(it) }
+            } catch (e: IOException) {
+                DebugLog.w { "Could not delete $appId's files: $e" }
             } finally {
                 if (appId in SavedSizes.appIds(context)) SavedSizes.changed(context, appId) else SavedSizes.forget(context, appId)
             }
@@ -277,6 +331,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             SavedSizes.forget(context, appId)
             try {
                 change()
+            } catch (e: IOException) {
+                DebugLog.w { "Could not delete $appId's files: $e" }
             } finally {
                 SavedSizes.changed(context, appId)
             }
@@ -292,12 +348,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (SessionController.isBusy || FlatpakTasks.ui.value.running != null || StorageTasks.busy) return
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
-            for (appId in if (onlyUninstalled) SavedSizes.appIds(context) - installedIds() else SavedSizes.appIds(context)) {
+            val installed = installedIds()
+            for (appId in if (onlyUninstalled) SavedSizes.appIds(context) - installed else SavedSizes.appIds(context)) {
                 SavedSizes.forget(context, appId)
                 try {
                     change(context, appId)
-                    // Nothing left of it: its folder goes too.
-                    File(AppData.root(context), appId).delete()
+                    // Nothing left of it: its folder goes too, with the link store of an Alpine program that isn't installed.
+                    val dir = File(AppData.root(context), appId)
+                    if (appId !in installed && AppFiles.onlyLinkStoreLeft(dir)) AndroidTarFs.deleteTree(dir) else dir.delete()
+                } catch (e: IOException) {
+                    // What is left stays listed; the other apps are still cleared.
+                    DebugLog.w { "Could not delete $appId's files: $e" }
                 } finally {
                     // Measured again only if something is left (the other of its home and settings).
                     if (appId in SavedSizes.appIds(context)) SavedSizes.changed(context, appId) else SavedSizes.forget(context, appId)
@@ -324,13 +385,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         AppFiles.dirs(File(AppData.root(context), appId), appId).forEach { AndroidTarFs.deleteTree(it) }
     }
 
-    private fun installedIds(): Set<String> = AlpineEnvironment.get(getApplication()).let { FlatpakInstallation(it.flatpakDir, it.arch).appIds().toSet() }
+    /** Flatpaks and Alpine programs: an Alpine program's files are never "not installed". */
+    private fun installedIds(): Set<String> = SavedSizes.installedIds(getApplication())
 }
 
 /** Flatdroid's storage, in bytes, by part. */
 data class FlatdroidStorage(
     val runtimes: Long? = null,
-    /** Installed apps' own Flatpak files. */
+    /** Installed apps' own files: Flatpaks' (with Electron swaps) and what Alpine programs' Uninstall frees. */
     val apps: Long? = null,
     /** Apps' settings and other files of their own, installed or not. */
     val appData: Long? = null,
@@ -364,7 +426,8 @@ data class FlatdroidStorage(
         val unused = apps.filterKeys { it !in installed }.values
         return copy(
             perApp = apps,
-            apps = apps.values.sumOf { it.app },
+            // An Alpine package with several programs counts once ([SavedSizes.App.flatpak]).
+            apps = apps.entries.sumOf { (id, sizes) -> if (AlpineProgramIds.isId(id)) sizes.flatpak else sizes.app },
             appData = apps.values.sumOf { it.settings },
             privateHomes = apps.values.sumOf { it.privateHome },
             unusedAppData = Unused(unused.count { it.settings > 0 }, unused.sumOf { it.settings }),

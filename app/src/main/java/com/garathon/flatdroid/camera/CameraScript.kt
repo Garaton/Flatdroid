@@ -1,5 +1,8 @@
 package com.garathon.flatdroid.camera
 
+import com.garathon.flatdroid.proot.Fdshm
+import com.garathon.flatdroid.session.bus.Notifications
+import com.garathon.flatdroid.session.bus.Portal
 import com.garathon.flatdroid.session.helpers.SessionBus
 
 /**
@@ -11,7 +14,9 @@ import com.garathon.flatdroid.session.helpers.SessionBus
  * WirePlumber, the camera portal, and for each camera a GStreamer source that turns the JPEG
  * frames Flatdroid writes to its pipe ([frameHeader] before each) into a PipeWire camera node. Its
  * node appears with the first frame; Flatdroid writes a black one at the start, and opens Android's
- * camera only while an app is linked to the node ([USERS_PREFIX]). A source never waits for an
+ * camera only while an app is linked to the node ([USERS_PREFIX]) and the user allowed it. Links
+ * and readiness reach Flatdroid through a pipe of their own ([EVENTS]), not the helpers' output,
+ * which a helper logging a string an app chose could fill with a false line. A source never waits for an
  * app: frames an app isn't ready for are dropped (a one-frame leaky queue, and no buffer pool, so
  * an app holding on to buffers can't stall it), as a real camera does. Frames are JPEG because
  * pipewiresink drops the timestamps of raw video frames it copies (still so in PipeWire 1.6), and
@@ -27,9 +32,11 @@ object CameraScript {
     /** WirePlumber's and the portal's configuration ([CONFIG_FILES]), as XDG_CONFIG_DIRS. */
     const val GUEST_CONFIG_DIR = "/run/flatdroid/camera-config"
 
-    /** Printed once the nodes exist and the portal reports a camera. */
+    /** The pipe, among the nodes' in [GUEST_PIPE_DIR], that [READY] and the [USERS_PREFIX] lines go to. */
+    const val EVENTS = "events"
+    /** Written once the nodes exist and the portal reports a camera. */
     const val READY = "flatdroid: camera ready"
-    /** Printed with a node's name and how many links lead from it, whenever links change. */
+    /** Written with a node's name and how many links lead from it, whenever links change. */
     const val USERS_PREFIX = "flatdroid: camera users "
 
     /**
@@ -50,11 +57,14 @@ object CameraScript {
     fun nodeName(index: Int) = "flatdroid-camera-$index"
 
     /**
-     * What goes before each JPEG frame of [length] bytes in a pipe: a part of a multipart stream,
-     * as webcams send over HTTP, which the source splits again by its length.
+     * What goes before each frame of [length] bytes in a pipe: a part of a multipart stream, as
+     * webcams send over HTTP, which the source (or, in device mode, the V4L2 library) splits again
+     * by its length. [type]: JPEG, or in device mode also raw NV12 ([com.garathon.flatdroid.proot.Fdv4l2.Format]).
      */
-    fun frameHeader(length: Int): ByteArray =
-        "--$BOUNDARY\r\nContent-Type: image/jpeg\r\nContent-Length: $length\r\n\r\n".toByteArray()
+    fun frameHeader(length: Int, type: String = JPEG_TYPE): ByteArray =
+        "--$BOUNDARY\r\nContent-Type: $type\r\nContent-Length: $length\r\n\r\n".toByteArray()
+
+    const val JPEG_TYPE = "image/jpeg"
 
     /** What goes after each frame. */
     val FRAME_END = "\r\n".toByteArray()
@@ -67,10 +77,15 @@ object CameraScript {
         return name to count
     }
 
+    /** The addresses the real portal hands to Flatdroid in camera sessions: web and mail. */
+    private val LINK_TYPES = listOf("x-scheme-handler/http", "x-scheme-handler/https", "x-scheme-handler/mailto")
+    private val LINK_TYPES_LIST = LINK_TYPES.joinToString("") { "$it;" }
+
     /**
      * WirePlumber without its hardware monitors, and the portal with a stand-in
-     * for the access dialog: the permission is set before the app starts, so
-     * the dialog is never asked for.
+     * for the access dialog (the permission is set before the app starts, so
+     * the dialog is never asked for), Flatdroid's settings and app chooser, which Flatdroid serves
+     * itself under that name ([Portal.Role.BACKEND]), and the one app for links.
      */
     val CONFIG_FILES = mapOf(
         "wireplumber/wireplumber.conf.d/flatdroid.conf" to """
@@ -88,14 +103,24 @@ object CameraScript {
         // XDG_DESKTOP_PORTAL_DIR: the portal reads its backends and its configuration only from there.
         "portals/flatdroid-portals.conf" to "[preferred]\ndefault=flatdroid\n",
         "portals/flatdroid.portal" to
-            "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.flatdroid\nInterfaces=org.freedesktop.impl.portal.Access;\n",
+            "[portal]\nDBusName=${Portal.BACKEND_NAME}\nInterfaces=org.freedesktop.impl.portal.Access;${Portal.IMPL_SETTINGS};${Portal.IMPL_APP_CHOOSER};${Portal.IMPL_INHIBIT};${Notifications.IMPL_IFACE};\n",
+        // The real portal opens a link with the one app it finds for the scheme, without asking
+        // (xdg-desktop-portal 1.20): this command, which hands the address to Flatdroid. %u is one
+        // argument; gdbus reads it as the string the method takes.
+        "applications/${Portal.LINK_HANDLER}.desktop" to
+            "[Desktop Entry]\nType=Application\nName=Android\n" +
+            "Exec=gdbus call --session --dest ${Portal.BACKEND_NAME} --object-path ${Portal.PATH} --method ${Portal.LINKS}.Open %u\n" +
+            "MimeType=$LINK_TYPES_LIST\n",
+        // GLib 2.88 finds a handler for a type only through this index (checked in Alpine), not the desktop file alone.
+        "applications/mimeinfo.cache" to
+            "[MIME Cache]\n" + LINK_TYPES.joinToString("") { "$it=${Portal.LINK_HANDLER}.desktop;\n" },
     )
 
     /**
      * The script for [nodes]. Their names come from [nodeName], their sizes are numbers and their
      * descriptions are reduced to letters, digits and spaces, so none can break out of the quoting.
      */
-    fun text(nodes: List<Node>): String {
+    fun text(nodes: List<Node>, memfd: Boolean = true): String {
         require(nodes.all { NAME.matches(it.name) && it.width > 0 && it.height > 0 && it.frameRate > 0 })
         val sources = nodes.joinToString("\n") { node ->
             val description = node.description.filter { it.isLetterOrDigit() || it == ' ' }.trim().ifEmpty { node.name }
@@ -108,10 +133,13 @@ object CameraScript {
                 "! pipewiresink mode=provide use-bufferpool=false 'stream-properties=\"$properties\"' client-name=${node.name} ) &"
         }
         val names = nodes.joinToString(" ") { it.name }
+        // No memfd in the kernel: WirePlumber's and the sources' PipeWire memory through fdshm's fallback.
+        val preload = if (memfd) "" else "\nexport LD_PRELOAD=${Fdshm.ALPINE_PATH}"
         return """
             |#!/bin/sh
             |export XDG_RUNTIME_DIR=$GUEST_PIPEWIRE_DIR DBUS_SESSION_BUS_ADDRESS=unix:path=${SessionBus.GUEST_DAEMON_DIR}/${SessionBus.SOCKET}
             |export XDG_CURRENT_DESKTOP=flatdroid XDG_CONFIG_DIRS=$GUEST_CONFIG_DIR XDG_DESKTOP_PORTAL_DIR=$GUEST_CONFIG_DIR/portals
+            |export XDG_DATA_DIRS=$GUEST_CONFIG_DIR:/usr/local/share:/usr/share$preload
             |/usr/libexec/xdg-permission-store &
             |i=0
             |until gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
@@ -140,10 +168,13 @@ object CameraScript {
             |  [ "${'$'}i" -gt 100 ] && break
             |  sleep 0.1
             |done
+            |# The events go to Flatdroid's pipe, which only this script and awk hold (opened after the
+            |# helpers started, closed for pw-link).
+            |exec 4>$GUEST_PIPE_DIR/$EVENTS
             |# One process for the users, started now: one started later (for each change) would be
             |# visible to the app. pw-link prints each output port's name ("*" when it changed), then
             |# each of its links as "  |-> <input port>", with "+", "-" or " " in front.
-            |pw-link -m -l 2>/dev/null | awk -v nodes="$names" -v prefix="$USERS_PREFIX" '
+            |pw-link -m -l 2>/dev/null 4>&- | awk -v nodes="$names" -v prefix="$USERS_PREFIX" '
             |  function report(   i, k, c) {
             |    for (i = 1; i <= n; i++) {
             |      c = 0
@@ -160,8 +191,9 @@ object CameraScript {
             |  }
             |  substr(${'$'}0, 2, 6) == "  |<- " { next }
             |  { port = substr(${'$'}0, 2) }
-            |' &
-            |echo "$READY"
+            |' >&4 &
+            |echo "$READY" >&4
+            |exec 4>&-
             |wait
             |""".trimMargin()
     }

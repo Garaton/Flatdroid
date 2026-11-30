@@ -2,7 +2,9 @@ package com.garathon.flatdroid.settings
 
 import com.garathon.flatdroid.alpine.GuestFiles
 import com.garathon.flatdroid.camera.AndroidCameras
+import com.garathon.flatdroid.camera.ScreenStreamer
 import com.garathon.flatdroid.flatpak.tasks.FlatpakCommands
+import com.garathon.flatdroid.session.AlpineShellUser
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import java.io.File
 import java.io.StringWriter
@@ -18,10 +20,18 @@ enum class AudioOutputMode {
 
 /** The theme Flatpak apps are asked to use (see DesktopConfig). */
 enum class FlatpakTheme {
-    /** Android's dark mode, at each launch. */
+    /** Android's dark mode, followed while an app runs where the app reads the settings portal. */
     SYSTEM,
     DARK,
     LIGHT,
+    ;
+
+    /** Dark or not, with Android in dark mode or not ([androidDark]). */
+    fun isDark(androidDark: Boolean): Boolean = when (this) {
+        SYSTEM -> androidDark
+        DARK -> true
+        LIGHT -> false
+    }
 }
 
 /** Flatdroid's own theme: Android's light or dark mode, or one of them; AMOLED is dark with black backgrounds. */
@@ -93,6 +103,8 @@ data class UserSettings(
     /** The camera's frames' short side and rate for apps that don't override them (see [AppSettings]). */
     val cameraResolution: Int = AndroidCameras.DEFAULT_RESOLUTION,
     val cameraFrameRate: Int = AndroidCameras.DEFAULT_FRAME_RATE,
+    /** The screen-as-a-camera frames' size in percent of the screen's for apps that don't override it ([ScreenStreamer.SCALES]). */
+    val screenScale: Int = ScreenStreamer.DEFAULT_SCALE,
     /** The screen's size and the interface size for apps that don't choose their own (see [AppSettings]). */
     val appResolution: Resolution = AppDefaults.DEFAULT_RESOLUTION,
     val appInterfaceSize: Int = AppDefaults.DEFAULT_INTERFACE_SIZE,
@@ -101,23 +113,40 @@ data class UserSettings(
     val reduceMotion: Boolean = false,
     /** What the security level sets ([SecurityLevel]). */
     val security: SecuritySettings = SecuritySettings(),
-    /** Developer setting: the terminal's commands run behind fdsec's filter. */
-    val terminalFilter: Boolean = true,
-    /** Developer setting: the terminal runs commands while an app runs, and apps start while it does. */
-    val terminalDuringSession: Boolean = false,
+    /** Developer setting: the Alpine shell (and the setup screen's commands) run behind fdsec's filter. */
+    val shellFilter: Boolean = true,
+    /**
+     * Developer setting, on at every level: Alpine's files are checked for changes around each
+     * Alpine program's session ([com.garathon.flatdroid.alpine.programs.AlpineChanges]).
+     */
+    val alpineSafeLaunch: Boolean = true,
+    /** Developer setting: who Alpine's shell in a window runs as. */
+    val alpineShellUser: AlpineShellUser = AlpineShellUser.ROOT,
 ) {
     /** The level [security] matches; null for Custom. */
     val securityLevel: SecurityLevel? get() = SecurityLevel.of(security)
 
-    /** Whether the terminal filters its commands; the developer setting counts only while developer options are on. */
-    val filterTerminal: Boolean get() = !developerOptions || terminalFilter
+    /** The settings a performance level sets, as they are now. */
+    val performance: PerformanceSettings get() = PerformanceSettings(
+        appResolution = appResolution, appInterfaceSize = appInterfaceSize, frameRate60 = frameRate60,
+        lowLatencyAudio = lowLatencyAudio, highQualityAudio = highQualityAudio, cameraResolution = cameraResolution,
+        cameraFrameRate = cameraFrameRate, screenScale = screenScale, reduceMotion = reduceMotion,
+    )
 
-    /**
-     * Whether the terminal and a running app may overlap; the developer setting counts only while
-     * developer options are on. A command started during a session isn't hidden from the app,
-     * which could take it over (see [com.garathon.flatdroid.alpine.AlpineCommands]).
-     */
-    val terminalWithApps: Boolean get() = developerOptions && terminalDuringSession
+    val performanceLevel: PerformanceLevel? get() = PerformanceLevel.of(performance)
+
+    /** These settings with [p]'s performance settings. */
+    fun withPerformance(p: PerformanceSettings): UserSettings = copy(
+        appResolution = p.appResolution, appInterfaceSize = p.appInterfaceSize, frameRate60 = p.frameRate60,
+        lowLatencyAudio = p.lowLatencyAudio, highQualityAudio = p.highQualityAudio, cameraResolution = p.cameraResolution,
+        cameraFrameRate = p.cameraFrameRate, screenScale = p.screenScale, reduceMotion = p.reduceMotion,
+    )
+
+    /** Whether the shell is filtered; the developer setting counts only while developer options are on. */
+    val filterShell: Boolean get() = !developerOptions || shellFilter
+
+    /** Whether Alpine's files are checked around an Alpine program; the developer setting counts only while developer options are on. */
+    val checkAlpine: Boolean get() = !developerOptions || alpineSafeLaunch
 
     val onlyMyLanguages: Boolean get() = flatpakLanguages != GuestFiles.ALL_LANGUAGES
 
@@ -138,7 +167,8 @@ data class UserSettings(
 
     /** What an app's own settings start as. */
     val appDefaults: AppDefaults get() = security.appDefaults.copy(
-        cameraResolution = cameraResolution, cameraFrameRate = cameraFrameRate, resolution = appResolution, interfaceSize = appInterfaceSize,
+        cameraResolution = cameraResolution, cameraFrameRate = cameraFrameRate, screenScale = screenScale,
+        resolution = appResolution, interfaceSize = appInterfaceSize,
         rendering = appRendering,
     )
 
@@ -172,9 +202,8 @@ data class UserSettings(
         const val UNCAPPED_FRAME_RATE = 1000
         val CUSTOM_FRAME_RATES = 1..UNCAPPED_FRAME_RATE
         /**
-         * Measured on a Cortex-A53 phone: Android gives the power saving output 85 ms whatever is
-         * asked; on the low latency one 40 ms played SuperTux and VLC without underruns, and its
-         * floor of 32 ms underran once.
+         * Android's power saving output ignores the asked latency; on the low latency one this
+         * played without underruns on a slow phone, and its lowest value didn't always.
          */
         const val DEFAULT_AUDIO_LATENCY_MS = 40
         val AUDIO_LATENCIES_MS = 1..1000
@@ -203,7 +232,7 @@ class UserSettingsStore(private val file: File) {
         if (!file.isFile) return null
         val props = Properties().apply { file.inputStream().use { load(it) } }
         val languages = props.getProperty(KEY_LANGUAGES) ?: return null
-        return UserSettings(
+        val loaded = UserSettings(
             flatpakLanguages = languages,
             developerOptions = props.getProperty(KEY_DEVELOPER) == "true",
             externalViewer = props.getProperty(KEY_EXTERNAL_VIEWER) == "true",
@@ -214,6 +243,7 @@ class UserSettingsStore(private val file: File) {
                 ?.takeIf { it in AndroidCameras.RESOLUTIONS || it == AndroidCameras.FULL_RESOLUTION } ?: AndroidCameras.DEFAULT_RESOLUTION,
             cameraFrameRate = props.getProperty(KEY_CAMERA_FRAME_RATE)?.toIntOrNull()?.takeIf { it in 1..AndroidCameras.MAX_FRAME_RATE }
                 ?: AndroidCameras.DEFAULT_FRAME_RATE,
+            screenScale = props.getProperty(KEY_SCREEN_SCALE)?.toIntOrNull()?.takeIf { it in ScreenStreamer.SCALES } ?: ScreenStreamer.DEFAULT_SCALE,
             appResolution = AppDefaults.DEFAULT_RESOLUTIONS.firstOrNull { it.percent.toString() == props.getProperty(KEY_APP_RESOLUTION) }
                 ?: AppDefaults.DEFAULT_RESOLUTION,
             appInterfaceSize = props.getProperty(KEY_APP_INTERFACE_SIZE)?.toIntOrNull()?.takeIf { it in AppSettings.INTERFACE_SIZES }
@@ -231,9 +261,14 @@ class UserSettingsStore(private val file: File) {
             sharedHome = props.getProperty(KEY_SHARED_HOME)?.takeIf { it.startsWith("/") },
             flatpakTheme = FlatpakTheme.entries.firstOrNull { it.name.lowercase() == props.getProperty(KEY_THEME) } ?: FlatpakTheme.SYSTEM,
             security = security(props),
-            terminalFilter = props.getProperty(KEY_TERMINAL_FILTER) != "false",
-            terminalDuringSession = props.getProperty(KEY_TERMINAL_DURING_SESSION) == "true",
+            shellFilter = props.getProperty(KEY_SHELL_FILTER) != "false",
+            alpineSafeLaunch = props.getProperty(KEY_ALPINE_SAFE_LAUNCH) != "false",
+            alpineShellUser = AlpineShellUser.entries.firstOrNull { it.key == props.getProperty(KEY_ALPINE_SHELL_USER) } ?: AlpineShellUser.ROOT,
         )
+        // As the security level: a performance level saved by name sets its settings as Flatdroid
+        // defines them now; Custom (or none saved) keeps each setting as saved.
+        val level = PerformanceLevel.entries.firstOrNull { it.name.lowercase() == props.getProperty(KEY_PERFORMANCE_LEVEL) }
+        return level?.let { loaded.withPerformance(it.settings) } ?: loaded
     }
 
     /**
@@ -256,6 +291,7 @@ class UserSettingsStore(private val file: File) {
             checkFilesBeforeLaunch = flag(KEY_CHECK_FILES, default.checkFilesBeforeLaunch),
             androidFonts = flag(KEY_ANDROID_FONTS, default.androidFonts),
             shareClipboard = flag(KEY_SHARE_CLIPBOARD, default.shareClipboard),
+            appNotifications = flag(KEY_APP_NOTIFICATIONS, default.appNotifications),
             shareLocale = flag(KEY_SHARE_LOCALE, default.shareLocale),
         )
     }
@@ -270,6 +306,7 @@ class UserSettingsStore(private val file: File) {
         if (settings.appTime != AppTime.TIME_USED) props.setProperty(KEY_APP_TIME, settings.appTime.key)
         if (settings.cameraResolution != AndroidCameras.DEFAULT_RESOLUTION) props.setProperty(KEY_CAMERA_RESOLUTION, settings.cameraResolution.toString())
         if (settings.cameraFrameRate != AndroidCameras.DEFAULT_FRAME_RATE) props.setProperty(KEY_CAMERA_FRAME_RATE, settings.cameraFrameRate.toString())
+        if (settings.screenScale != ScreenStreamer.DEFAULT_SCALE) props.setProperty(KEY_SCREEN_SCALE, settings.screenScale.toString())
         if (settings.appResolution != AppDefaults.DEFAULT_RESOLUTION) props.setProperty(KEY_APP_RESOLUTION, settings.appResolution.percent.toString())
         if (settings.appInterfaceSize != AppDefaults.DEFAULT_INTERFACE_SIZE) props.setProperty(KEY_APP_INTERFACE_SIZE, settings.appInterfaceSize.toString())
         if (settings.reduceMotion) props.setProperty(KEY_REDUCE_MOTION, "true")
@@ -284,6 +321,7 @@ class UserSettingsStore(private val file: File) {
         if (settings.highQualityAudio) props.setProperty(KEY_HIGH_QUALITY_AUDIO, "true")
         settings.sharedHome?.let { props.setProperty(KEY_SHARED_HOME, it) }
         if (settings.flatpakTheme != FlatpakTheme.SYSTEM) props.setProperty(KEY_THEME, settings.flatpakTheme.name.lowercase())
+        props.setProperty(KEY_PERFORMANCE_LEVEL, settings.performanceLevel?.name?.lowercase() ?: CUSTOM)
         val level = settings.securityLevel
         props.setProperty(KEY_SECURITY_LEVEL, level?.name?.lowercase() ?: CUSTOM)
         if (level == null) {
@@ -297,10 +335,12 @@ class UserSettingsStore(private val file: File) {
             props.setProperty(KEY_CHECK_FILES, s.checkFilesBeforeLaunch.toString())
             props.setProperty(KEY_ANDROID_FONTS, s.androidFonts.toString())
             props.setProperty(KEY_SHARE_CLIPBOARD, s.shareClipboard.toString())
+            props.setProperty(KEY_APP_NOTIFICATIONS, s.appNotifications.toString())
             props.setProperty(KEY_SHARE_LOCALE, s.shareLocale.toString())
         }
-        if (!settings.terminalFilter) props.setProperty(KEY_TERMINAL_FILTER, "false")
-        if (settings.terminalDuringSession) props.setProperty(KEY_TERMINAL_DURING_SESSION, "true")
+        if (!settings.shellFilter) props.setProperty(KEY_SHELL_FILTER, "false")
+        if (!settings.alpineSafeLaunch) props.setProperty(KEY_ALPINE_SAFE_LAUNCH, "false")
+        if (settings.alpineShellUser != AlpineShellUser.ROOT) props.setProperty(KEY_ALPINE_SHELL_USER, settings.alpineShellUser.key)
         file.writeTextAtomically(StringWriter().also { props.store(it, null) }.toString())
         LiveSettings.theme.value = settings.theme
         LiveSettings.hideScreen.value = settings.security.hideScreen
@@ -310,6 +350,7 @@ class UserSettingsStore(private val file: File) {
     private companion object {
         private const val CUSTOM = "custom"
         private const val KEY_SECURITY_LEVEL = "security.level"
+        private const val KEY_PERFORMANCE_LEVEL = "performance.level"
         private const val KEY_EXTRA_SYSCALLS = "security.extraSyscalls"
         private const val KEY_HIDE_HELPERS = "security.hideHelpers"
         private const val KEY_PERMISSIONS_FROM_METADATA = "security.permissionsFromMetadata"
@@ -319,9 +360,11 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_CHECK_FILES = "security.checkFiles"
         private const val KEY_ANDROID_FONTS = "security.androidFonts"
         private const val KEY_SHARE_CLIPBOARD = "security.shareClipboard"
+        private const val KEY_APP_NOTIFICATIONS = "security.appNotifications"
         private const val KEY_SHARE_LOCALE = "security.shareLocale"
-        private const val KEY_TERMINAL_FILTER = "terminal.filter"
-        private const val KEY_TERMINAL_DURING_SESSION = "terminal.duringSession"
+        private const val KEY_SHELL_FILTER = "shell.filter"
+        private const val KEY_ALPINE_SAFE_LAUNCH = "alpine.safeLaunch"
+        private const val KEY_ALPINE_SHELL_USER = "terminal.shellUser"
         private const val KEY_LANGUAGES = "flatpak.languages"
         private const val KEY_DEVELOPER = "ui.developerOptions"
         private const val KEY_VNC_VIEWER = "vnc.viewer"
@@ -344,6 +387,7 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_APP_RENDERING = "apps.rendering"
         private const val KEY_REDUCE_MOTION = "display.reduceMotion"
         private const val KEY_CAMERA_FRAME_RATE = "camera.frameRate"
+        private const val KEY_SCREEN_SCALE = "screen.scale"
     }
 }
 

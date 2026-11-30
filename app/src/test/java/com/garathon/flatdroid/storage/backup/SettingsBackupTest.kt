@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.storage.backup
 
+import com.garathon.flatdroid.session.AlpineShellUser
 import com.garathon.flatdroid.settings.MobileData
 import com.garathon.flatdroid.settings.SecuritySettings
 import com.garathon.flatdroid.settings.UserSettings
@@ -50,7 +51,7 @@ class SettingsBackupTest {
     fun anAppTheZipLacksKeepsWhatWidensItsReach() {
         val local = mapOf(
             "org.kde.kate.properties" to "permission.network=false\nhome.mode=private\ndisplay.x11=true\n".toByteArray(),
-            "org.kde.kmines.properties" to "permission.camera=false\nusage.launches=7\n".toByteArray(),
+            "org.kde.kmines.properties" to "permission.camera.always=true\nusage.launches=7\n".toByteArray(),
         )
         val files = mapOf(
             "settings.properties" to ByteArray(0),
@@ -65,7 +66,7 @@ class SettingsBackupTest {
         assertEquals("false", kate.getProperty("display.x11"))
         // Not in the zip: only the protected keys stay.
         val kmines = props(out.getValue("org.kde.kmines.properties"))
-        assertEquals("false", kmines.getProperty("permission.camera"))
+        assertEquals("true", kmines.getProperty("permission.camera.always"))
         assertEquals("7", kmines.getProperty("usage.launches"))
     }
 
@@ -90,23 +91,25 @@ class SettingsBackupTest {
     fun anImportKeepsThisDevicesChoices() {
         val device = UserSettings(
             flatpakLanguages = "de;en", vncViewer = "com.example.viewer", externalViewer = true,
-            security = SecuritySettings(extraSyscallFilter = false), terminalFilter = false, terminalDuringSession = true,
+            security = SecuritySettings(extraSyscallFilter = false), shellFilter = false, alpineSafeLaunch = false,
+            alpineShellUser = AlpineShellUser.APP_USER,
         )
         val zip = UserSettings(
             flatpakLanguages = "--install-everything", vncViewer = "com.other.viewer", externalViewer = false,
-            security = SecuritySettings(), terminalFilter = true, terminalDuringSession = false, mobileData = MobileData.NEVER,
+            security = SecuritySettings(), shellFilter = true, alpineSafeLaunch = true, mobileData = MobileData.NEVER,
         )
         val kept = SettingsBackup.keepingDevice(zip, device)
         assertEquals("de;en", kept.flatpakLanguages)
         assertEquals("com.example.viewer", kept.vncViewer)
         assertEquals(true, kept.externalViewer)
         assertEquals(device.security, kept.security)
-        assertEquals(false, kept.terminalFilter)
-        assertEquals(true, kept.terminalDuringSession)
+        assertEquals(false, kept.shellFilter)
+        assertEquals(false, kept.alpineSafeLaunch)
         // What isn't a device choice comes from the zip.
         assertEquals(zip.copy(
             flatpakLanguages = device.flatpakLanguages, vncViewer = device.vncViewer, externalViewer = true,
-            security = device.security, terminalFilter = false, terminalDuringSession = true,
+            security = device.security, shellFilter = false, alpineSafeLaunch = false,
+            alpineShellUser = AlpineShellUser.APP_USER,
         ), kept)
     }
 }

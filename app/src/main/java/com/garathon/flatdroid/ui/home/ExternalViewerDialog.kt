@@ -10,7 +10,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +32,7 @@ import com.garathon.flatdroid.session.SessionState
 import com.garathon.flatdroid.session.ExternalViewer
 import com.garathon.flatdroid.ui.common.IconAction
 import kotlinx.coroutines.launch
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /**
  * How to reach the running app from an external VNC viewer: its address, the username (for a
@@ -45,7 +45,7 @@ fun ExternalViewerDialog(session: SessionState.Running, onDismiss: () -> Unit) {
     var shown by rememberSaveable { mutableStateOf(false) }
     // An external viewer's session always has one.
     val password = session.password.orEmpty()
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.session_external_title)) },
         text = {

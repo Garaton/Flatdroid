@@ -9,9 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +35,8 @@ import com.garathon.flatdroid.flatpak.FlatpakRef
 import com.garathon.flatdroid.util.debug.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /** What Flathub said about the app of a link. */
 private sealed interface LinkApp {
@@ -85,7 +85,7 @@ fun InstallLinkDialog(
             } catch (_: FlathubNotFoundException) {
                 LinkApp.NotFound
             } catch (e: Exception) {
-                DebugLog.w("Asking Flathub about $appId failed: $e")
+                DebugLog.w { "Asking Flathub about $appId failed: $e" }
                 when (e) {
                     is FlathubHttpException -> LinkApp.Failed(R.string.install_link_server_error, e.code)
                     is FlathubBadAnswerException -> LinkApp.Failed(R.string.install_link_bad_answer)
@@ -97,7 +97,7 @@ fun InstallLinkDialog(
     val found = (result as? LinkApp.Found)?.app
     // While a task or app runs, Install queues it (FlatpakTaskService.run).
     val canInstall = found != null && found.builtFor(arch) && installed == false
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +114,7 @@ fun InstallLinkDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (val r = result) {
                     LinkApp.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 3.dp)
+                        BusySpinner(Modifier.size(20.dp), strokeWidth = 3.dp)
                         Text(stringResource(R.string.flathub_loading))
                     }
                     LinkApp.NotFound -> Text(stringResource(R.string.flathub_not_found, appId))

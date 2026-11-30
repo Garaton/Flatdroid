@@ -12,6 +12,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.garathon.flatdroid.flatpak.integrity.PendingReinstall
+import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.MainActivity
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.util.DoneNotice
@@ -79,8 +81,9 @@ class SetupService : Service() {
                     SetupController.beginReset()
                     SetupController.reporter.progress(null, getString(R.string.reset_running))
                     runInterruptible { reset.finish() }
-                    // The reset deleted Flatdroid's settings file.
+                    // The reset deleted Flatdroid's settings file, and with the Flatpaks their unfinished reinstalls.
                     SetupController.settings(applicationContext).loadLive()
+                    PendingReinstall.refresh(applicationContext)
                     SetupController.cleared()
                     SetupController.reporter.log(getString(R.string.reset_done))
                 }
@@ -172,6 +175,8 @@ class SetupService : Service() {
         /** Requests a reset of the Alpine environment and carries it out; setup isn't started. */
         fun reset(context: Context, mode: ResetMode) {
             SetupController.reset(context).request(mode)
+            // A new Alpine has nothing an Alpine program changed (the reset finishes before anything runs in it).
+            AlpineChanges.clear(context)
             SetupController.beginReset()
             SetupController.refresh(context)
             ContextCompat.startForegroundService(

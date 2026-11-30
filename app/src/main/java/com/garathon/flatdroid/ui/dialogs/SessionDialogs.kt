@@ -9,9 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,23 +30,53 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.garathon.flatdroid.alpine.programs.AlpinePackages
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.flatpak.flathub.FlathubLinkApproval
 import com.garathon.flatdroid.flatpak.InstalledApps
+import com.garathon.flatdroid.session.Sensor
 import com.garathon.flatdroid.session.SessionState
+import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.ui.common.LogText
 import com.garathon.flatdroid.ui.common.rememberFlathubLinksAllowed
 import kotlinx.coroutines.launch
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
-/** A download is about to start on a metered connection (mobile data, mostly): the user decides. */
+/** A download is about to start on a metered connection (mobile data, mostly): the user decides, or it waits for Wi-Fi ([onWait]). */
 @Composable
-fun MobileDataDialog(onDownload: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+fun MobileDataDialog(onDownload: () -> Unit, onWait: () -> Unit, onDismiss: () -> Unit) {
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.mobile_data_title)) },
         text = { Text(stringResource(R.string.mobile_data_text)) },
         confirmButton = { Button(onClick = onDownload) { Text(stringResource(R.string.mobile_data_download)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = onWait) { Text(stringResource(R.string.metered_wait_wifi)) }
+            }
+        },
+    )
+}
+
+/**
+ * A running download found itself on a metered connection and is paused (FlatpakTaskUi.meteredWait):
+ * it goes on here on mobile data, waits for Wi-Fi without the dialog ([onWait]), or goes on on
+ * Wi-Fi by itself. Only its buttons close it.
+ */
+@Composable
+fun MeteredPauseDialog(onContinue: () -> Unit, onWait: () -> Unit, onCancel: () -> Unit) {
+    FlatdroidAlertDialog(
+        onDismissRequest = {},
+        title = { Text(stringResource(R.string.metered_pause_title)) },
+        text = { Text(stringResource(R.string.metered_pause_text)) },
+        confirmButton = { Button(onClick = onContinue) { Text(stringResource(R.string.metered_continue)) } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = onWait) { Text(stringResource(R.string.metered_wait_wifi)) }
+            }
+        },
     )
 }
 
@@ -68,7 +96,7 @@ fun InstallDialog(
     var id by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     val words = InstalledApps.splitIds(id)
-    val notIds = words.filterNot(InstalledApps::isValidId)
+    val notIds = words.filterNot(InstalledApps::isFlatpakId)
     val problemText = when (problem) {
         PROBLEM_NOT_ID -> stringResource(R.string.install_not_an_id, notIds.joinToString(", "))
         PROBLEM_UNKNOWN -> stringResource(R.string.install_unknown_id, words.filter { inCatalog != null && !inCatalog(it) }.joinToString(", "))
@@ -84,7 +112,7 @@ fun InstallDialog(
         }
         if (problem == null && words.isNotEmpty()) onInstall(words)
     }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.install_title)) },
         text = {
@@ -126,6 +154,42 @@ fun InstallDialog(
     )
 }
 
+/**
+ * Typed Alpine package names to add (the catalog browser's Terminal icon). Install
+ * checks they are names; apk itself says which one Alpine doesn't have.
+ */
+@Composable
+fun AlpineInstallDialog(onInstall: (List<String>) -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
+    val notNames = words.filterNot(AlpinePackages::isPackageName)
+    val submit = { AlpinePackages.parseNames(text)?.let(onInstall) }
+    FlatdroidAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.alpine_install_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.alpine_install_text))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text(stringResource(R.string.alpine_install_label)) },
+                    placeholder = { Text("mousepad") },
+                    singleLine = true,
+                    isError = notNames.isNotEmpty(),
+                    supportingText = if (notNames.isEmpty()) null else ({ Text(stringResource(R.string.alpine_install_not_names, notNames.joinToString(", "))) }),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(onGo = { submit() }),
+                )
+            }
+        },
+        confirmButton = { Button(onClick = { submit() }, enabled = words.isNotEmpty() && notNames.isEmpty()) { Text(stringResource(R.string.install)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
 private const val PROBLEM_NOT_ID = "notId"
 private const val PROBLEM_UNKNOWN = "unknown"
 private const val PROBLEM_INSTALLED = "installed"
@@ -133,7 +197,7 @@ private const val PROBLEM_INSTALLED = "installed"
 /** Asks before downloading Electron for this device, or explains why a swap can't work. */
 @Composable
 fun ElectronDialog(offer: SessionState.ElectronOffer, appName: String, deviceArch: String, onAccept: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.electron_title)) },
         text = {
@@ -150,30 +214,45 @@ fun ElectronDialog(offer: SessionState.ElectronOffer, appName: String, deviceArc
     )
 }
 
-/** The file check found changed files: the launch was refused; Reinstall restores the packages. */
+/**
+ * Asks before downloading X11 or a terminal into Alpine for [appName], each with its own text.
+ * [metered]: on mobile data, which the text says.
+ */
 @Composable
-fun FilesChangedDialog(state: SessionState.FilesChanged, appName: String, onReinstall: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+fun PackagesDialog(offer: SessionState.PackagesOffer, appName: String, downloadMb: Int, metered: Boolean, onAccept: () -> Unit, onDismiss: () -> Unit) {
+    val (title, text) = when (offer.group) {
+        PackageGroup.X11 -> R.string.packages_x11_title to R.string.packages_x11_text
+        PackageGroup.TERMINAL -> R.string.packages_terminal_title to R.string.packages_terminal_text
+    }
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.files_changed_title, appName)) },
-        text = { SelectionContainer { Text(state.detail, style = MaterialTheme.typography.bodyMedium) } },
-        confirmButton = { Button(onClick = onReinstall) { Text(stringResource(R.string.session_reinstall)) } },
+        title = { Text(stringResource(title)) },
+        text = {
+            Text(stringResource(text, appName, downloadMb) + if (metered) "\n\n" + stringResource(R.string.packages_metered) else "")
+        },
+        confirmButton = { Button(onClick = onAccept) { Text(stringResource(R.string.electron_download)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
 /**
- * Before launching an app whose microphone asks, when Flatdroid can't post the question later
- * (notifications are off): the answer holds for the session. Dismissing it cancels the launch.
+ * Before launching an app whose microphone or camera ([sensor]) asks, when Flatdroid can't post the
+ * question later (notifications are off): the answer holds for the session. Dismissing it cancels
+ * the launch. Never for the screen, which Android asks about at each share.
  */
 @Composable
-fun MicrophoneLaunchDialog(appName: String, onAnswer: (allow: Boolean) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+fun UseLaunchDialog(sensor: Sensor, appName: String, onAnswer: (allow: Boolean) -> Unit, onDismiss: () -> Unit) {
+    val (title, text) = when (sensor) {
+        Sensor.MICROPHONE -> R.string.mic_launch_title to R.string.mic_launch_text
+        Sensor.CAMERA -> R.string.camera_launch_title to R.string.camera_launch_text
+        Sensor.SCREEN -> throw IllegalArgumentException("the screen is asked about at each share")
+    }
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.mic_launch_title, appName)) },
-        text = { Text(stringResource(R.string.mic_launch_text)) },
-        confirmButton = { Button(onClick = { onAnswer(true) }) { Text(stringResource(R.string.mic_allow)) } },
-        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text(stringResource(R.string.mic_deny)) } },
+        title = { Text(stringResource(title, appName)) },
+        text = { Text(stringResource(text)) },
+        confirmButton = { Button(onClick = { onAnswer(true) }) { Text(stringResource(R.string.ask_allow)) } },
+        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text(stringResource(R.string.ask_deny)) } },
     )
 }
 
@@ -184,7 +263,7 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     // Opens at the end, where the latest output is.
     LaunchedEffect(Unit) { scroll.scrollTo(scroll.maxValue) }
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -199,5 +278,7 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
+        // The log scrolls itself, with the buttons to its top and end.
+        scrollText = false,
     )
 }

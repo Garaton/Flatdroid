@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.proot
 
+import android.annotation.SuppressLint
 import android.os.Build
 import com.garathon.flatdroid.proot.processes.AndroidSignals
 import com.garathon.flatdroid.proot.processes.ProcessStopper
@@ -84,26 +85,41 @@ object ProotRunner {
     const val MAX_LINE_CHARS = 8192
 
     /**
+     * Where a started proot's standard input, output and error go instead of Flatdroid's pipes
+     * ([start]'s stdin and onLine then get nothing): files, or paths such as `/proc/self/fd/N` that
+     * reopen what Flatdroid holds. Android 8 and later (redirects).
+     */
+    data class Stdio(val input: File, val output: File, val error: File)
+
+    /**
      * Starts [invocation]; [stdin] is written and closed. Without [stdin] the input is /dev/null, as
      * a desktop starts apps: some read a pipe on their input as data to work on (a QR scanner
      * decoding an image from it, say). Android 7 can't redirect, so there it is an empty pipe (verify).
      */
+    @SuppressLint("NewApi") // The redirects run only from Android 8 (the SDK_INT checks below), which lint doesn't follow.
     fun start(
         invocation: ProotInvocation,
         workDir: File,
         stdin: ByteArray? = null,
         signals: Signals = AndroidSignals,
+        stdio: Stdio? = null,
         onLine: (String) -> Unit = {},
     ): ProotProcess {
         val builder = ProcessBuilder(invocation.argv)
             .directory(workDir)
-            .redirectErrorStream(true)
+            .redirectErrorStream(stdio == null)
         builder.environment().apply {
             clear()
             putAll(invocation.env)
         }
-        val devNull = stdin == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        if (devNull) builder.redirectInput(File("/dev/null"))
+        val devNull = (stdin == null || stdio != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        if (stdio != null) {
+            require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) { "Redirects need Android 8" }
+            // Appended to, not truncated: a file the caller opened for its output keeps what it holds.
+            builder.redirectInput(stdio.input)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(stdio.output))
+                .redirectError(ProcessBuilder.Redirect.appendTo(stdio.error))
+        } else if (devNull) builder.redirectInput(File("/dev/null"))
         val process = builder.start()
         val writer = if (devNull) null else thread(name = "proot-input") {
             try {
@@ -135,7 +151,8 @@ object ProotRunner {
      * Blocks until the process exits. [onLine] is called for each output line as it arrives, on a
      * background thread. An interrupt of the calling thread (cancelling) stops the process and is
      * rethrown as [RunInterruptedException]. The timeout stops it too and returns a result with
-     * [ProcessResult.timedOut].
+     * [ProcessResult.timedOut]; time [pausedMillis] counts (a caller that pauses the process, its
+     * total so far) doesn't count toward it. [onStarted] gets the process once it runs.
      */
     fun run(
         invocation: ProotInvocation,
@@ -144,6 +161,8 @@ object ProotRunner {
         stdin: ByteArray? = null,
         signals: Signals = AndroidSignals,
         interruptGraceMillis: Long = ProcessStopper.SHORT_GRACE_MS,
+        pausedMillis: () -> Long = { 0L },
+        onStarted: (ProotProcess) -> Unit = {},
         onLine: (String) -> Unit = {},
     ): ProcessResult {
         val output = StringBuilder()
@@ -156,12 +175,20 @@ object ProotRunner {
             }
             onLine(it)
         }
+        onStarted(proc)
         // Process.waitFor(timeout) needs API 26; minSdk is 24.
         val timedOut = AtomicBoolean(false)
         val killed = AtomicBoolean(false)
+        val began = System.nanoTime()
+        val pausedBefore = pausedMillis()
         val watchdog = thread(name = "proot-timeout", isDaemon = true) {
             try {
-                Thread.sleep(TimeUnit.SECONDS.toMillis(timeoutSeconds))
+                while (true) {
+                    val ran = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) - (pausedMillis() - pausedBefore)
+                    val left = TimeUnit.SECONDS.toMillis(timeoutSeconds) - ran
+                    if (left <= 0) break
+                    Thread.sleep(left)
+                }
                 timedOut.set(true)
                 killed.set(proc.stop(interruptGraceMillis))
             } catch (_: InterruptedException) {

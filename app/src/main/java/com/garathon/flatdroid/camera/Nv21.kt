@@ -4,9 +4,11 @@ import java.nio.ByteBuffer
 
 /**
  * Packs a camera image's YUV 4:2:0 planes into NV21: the Y plane, then V and U interleaved, the
- * format Android's JPEG encoder ([android.graphics.YuvImage]) takes. Android's cameras mostly give
- * interleaved chroma ([Order.VU] as NV21 or [Order.UV] as NV12 in memory), whose rows are copied
- * whole; planar chroma is interleaved here.
+ * format Android's JPEG encoder ([android.graphics.YuvImage]) takes; or into NV12 (U before V), the
+ * raw format apps take. Android's cameras mostly give interleaved chroma ([Order.VU] as NV21 or
+ * [Order.UV] as NV12 in memory), whose rows are copied whole, in the camera's order; planar
+ * chroma is interleaved here. Turning a frame, trading its chroma order and the screen's RGBA
+ * pixels are [NativeFrames]' (C).
  */
 object Nv21 {
     /** How the U and V planes of a pixel stride of 2 lie in memory. */
@@ -45,15 +47,18 @@ object Nv21 {
     }
 
     /**
-     * Writes [width]×[height] NV21 into [out] ([bytes] long). [order] is [Nv21.order]'s answer
-     * for a pixel stride of 2; [row] is scratch space of at least [width] bytes.
+     * Writes [width]×[height] NV21 (or NV12 with [into] [Order.UV]) into [out] ([bytes] long),
+     * and returns the order written: interleaved chroma stays in the camera's [order] (its rows
+     * copied whole), so when that isn't [into], [NativeFrames] trades it, during the turn if the
+     * frame is turned. [order] is [Nv21.order]'s answer for a pixel stride of 2; [row] is scratch
+     * space of at least [width] bytes.
      */
     fun pack(
         width: Int, height: Int,
         y: ByteBuffer, yRowStride: Int,
         u: ByteBuffer, v: ByteBuffer, uvRowStride: Int, uvPixelStride: Int, order: Order?,
-        out: ByteArray, row: ByteArray,
-    ) {
+        out: ByteArray, row: ByteArray, into: Order = Order.VU,
+    ): Order {
         for (r in 0 until height) {
             y.position(r * yRowStride)
             y.get(out, r * width, width)
@@ -72,79 +77,26 @@ object Nv21 {
                     first.position(start)
                     first.get(out, base, n)
                     if (n < width) out[base + width - 1] = second.get(start + 2 * (half - 1))
-                    if (order == Order.UV) {
-                        for (i in base until base + width step 2) {
-                            val swap = out[i]
-                            out[i] = out[i + 1]
-                            out[i + 1] = swap
-                        }
-                    }
                 }
                 uvPixelStride == 1 -> {
-                    v.position(start)
-                    v.get(row, 0, half)
+                    val (first, second) = if (into == Order.VU) v to u else u to v
+                    first.position(start)
+                    first.get(row, 0, half)
                     for (c in 0 until half) out[base + 2 * c] = row[c]
-                    u.position(start)
-                    u.get(row, 0, half)
+                    second.position(start)
+                    second.get(row, 0, half)
                     for (c in 0 until half) out[base + 2 * c + 1] = row[c]
                 }
-                else -> for (c in 0 until half) {
-                    out[base + 2 * c] = v.get(start + c * uvPixelStride)
-                    out[base + 2 * c + 1] = u.get(start + c * uvPixelStride)
+                else -> {
+                    val (first, second) = if (into == Order.VU) v to u else u to v
+                    for (c in 0 until half) {
+                        out[base + 2 * c] = first.get(start + c * uvPixelStride)
+                        out[base + 2 * c + 1] = second.get(start + c * uvPixelStride)
+                    }
                 }
             }
         }
-    }
-
-    /**
-     * [src] ([width]×[height] NV21) turned clockwise by [degrees] (90, 180 or 270) into [dst], which
-     * is then height×width for 90 and 270.
-     */
-    fun rotate(src: ByteArray, width: Int, height: Int, degrees: Int, dst: ByteArray) {
-        val (outW, outH) = if (degrees % 180 == 0) width to height else height to width
-        // Each source row lands at a fixed step in the turned plane, so only its start is worked out.
-        // Y, one byte per pixel.
-        val step = step(outW, degrees)
-        for (y in 0 until height) {
-            val row = y * width
-            var to = target(0, y, width, height, outW, degrees)
-            for (x in 0 until width) {
-                dst[to] = src[row + x]
-                to += step
-            }
-        }
-        // Interleaved V and U at half size, two bytes per sample.
-        val cw = width / 2
-        val ch = height / 2
-        val outCw = outW / 2
-        val chroma = width * height
-        val outChroma = outW * outH
-        val chromaStep = 2 * step(outCw, degrees)
-        for (y in 0 until ch) {
-            val row = chroma + y * width
-            var to = outChroma + 2 * target(0, y, cw, ch, outCw, degrees)
-            for (x in 0 until cw) {
-                dst[to] = src[row + 2 * x]
-                dst[to + 1] = src[row + 2 * x + 1]
-                to += chromaStep
-            }
-        }
-    }
-
-    /** How far [target] moves in a plane [outW] wide for one step along a source row. */
-    private fun step(outW: Int, degrees: Int): Int = when (degrees) {
-        90 -> outW
-        180 -> -1
-        270 -> -outW
-        else -> 1
-    }
-
-    /** Where pixel ([x], [y]) of a [w]×[h] plane lands, as an index into the turned plane [outW] wide. */
-    private fun target(x: Int, y: Int, w: Int, h: Int, outW: Int, degrees: Int): Int = when (degrees) {
-        90 -> x * outW + (h - 1 - y)
-        180 -> (h - 1 - y) * outW + (w - 1 - x)
-        270 -> (w - 1 - x) * outW + y
-        else -> y * outW + x
+        return if (uvPixelStride == 2 && order != null) order else into
     }
 
     private const val SAMPLES = 64

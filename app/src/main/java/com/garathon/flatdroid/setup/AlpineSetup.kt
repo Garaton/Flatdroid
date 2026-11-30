@@ -5,6 +5,8 @@ import android.os.StatFs
 import com.garathon.flatdroid.BuildConfig
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.alpine.AlpineEnvironment
+import com.garathon.flatdroid.alpine.programs.AlpinePackages
+import com.garathon.flatdroid.alpine.programs.AlpinePrograms
 import com.garathon.flatdroid.flatpak.tasks.FlatpakCommands
 import com.garathon.flatdroid.launcher.LauncherFiles
 import com.garathon.flatdroid.proot.ProcessResult
@@ -107,7 +109,30 @@ class AlpineSetup(
         requireFiles(PACKAGE_FILES)
         val flatpak = run(listOf(FlatpakCommands.FLATPAK, "--version"), reporter)
         if (flatpak.exitCode != 0) throw IOException(context.getString(R.string.setup_error_flatpak_check, lastLine(flatpak).ifEmpty { "exit ${flatpak.exitCode}" }))
+        addBackUserPackages(cache, reporter)
         AndroidTarFs.deleteTree(cache)
+    }
+
+    /**
+     * The packages the user had added before a reset that kept Flatpaks ([AlpineReset]), added
+     * again. One try: a package gone from Alpine since only shows in the log, and setup goes on.
+     */
+    private fun addBackUserPackages(cache: File, reporter: SetupReporter) {
+        val file = SetupController.userPackagesFile(context)
+        // Not what the fresh Alpine has already (its own base packages, setup's).
+        val present = AlpinePrograms.worldOf(env.installer.rootfs)
+        val names = runCatching { file.readText() }.getOrNull()?.lines()?.filter { AlpinePackages.isPackageName(it) && it !in present }.orEmpty()
+        if (names.isNotEmpty()) {
+            reporter.progress(null, context.getString(R.string.setup_progress_user_packages))
+            try {
+                val run = apk(listOf("add") + names, cache, reporter)
+                if (run.exitCode != 0 || !run.summary.ok) reporter.log("Your packages weren't all added back: ${run.summary.errors.firstOrNull() ?: run.summary.line ?: "exit ${run.exitCode}"}")
+            } catch (e: IOException) {
+                // apk refused (a package no longer in Alpine): setup itself is done, so it doesn't fail for this.
+                reporter.log("Your packages weren't added back: ${e.message}")
+            }
+        }
+        file.delete()
     }
 
     /** An apk command's end: its exit code and what it printed last. */
@@ -201,7 +226,17 @@ class AlpineSetup(
                 if (attempt == 1) context.getString(R.string.setup_progress_flathub)
                 else context.getString(R.string.setup_progress_flathub_retry, attempt, REMOTE_ADD_ATTEMPTS),
             )
-            val result = run(FlatpakCommands.addFlathub, reporter, 5 * 60)
+            // A remote-add that hangs (an IPv6 route that connects and then sends nothing) is tried
+            // again like one that failed, not the end of setup.
+            val result = try {
+                run(FlatpakCommands.addFlathub, reporter, REMOTE_ADD_TIMEOUT_SECONDS)
+            } catch (e: IOException) {
+                if (attempt == REMOTE_ADD_ATTEMPTS) throw e
+                reporter.log(e.message ?: "remote-add failed")
+                run(FlatpakCommands.deleteFlathub, reporter)
+                Thread.sleep(RETRY_DELAY_MS * attempt)
+                continue
+            }
             if (result.exitCode == 0 && key.isFile) {
                 // The remote is listed, not only written: the repository can be read.
                 val remotes = run(FlatpakCommands.listRemotes, reporter)
@@ -255,26 +290,34 @@ class AlpineSetup(
 
     companion object {
         /**
-         * Xvnc is Alpine's tigervnc (an own build would save little: the camera stack needs Mesa
-         * too), Openbox its window manager; labwc, wayvnc and wlr-randr are the Wayland session:
-         * the compositor, its VNC server and what sets the output's size. Openbox needs a font:
-         * without one its title bars collapse to a few pixels. ostree repairs the Flatpak repository after
+         * labwc, wayvnc and wlr-randr are the Wayland session: the compositor, its VNC server and
+         * what sets the output's size. X11's (Xvnc, Openbox) and a terminal app's (foot) are added
+         * at first use ([PackageGroup]). labwc and Openbox need a font: without one their title bars
+         * collapse to a few pixels. ostree repairs the Flatpak repository after
          * an interrupted removal (FlatpakTaskService). dbus and xdg-dbus-proxy give apps their session bus
          * (SessionBus); PipeWire, WirePlumber, the portal and GStreamer's PipeWire elements carry
          * the camera (gst-plugins-good to split its JPEG frames), and pipewire-tools tells when an app uses it.
          */
         val PACKAGES = listOf(
-            "flatpak", "ostree", "tigervnc", "openbox", "labwc", "wayvnc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
+            "flatpak", "ostree", "labwc", "wayvnc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
             "dbus", "xdg-dbus-proxy", "pipewire", "wireplumber", "xdg-desktop-portal", "gst-plugin-pipewire", "gstreamer-tools", "gst-plugins-good",
             "pipewire-tools",
         )
 
         /** What the packages must have left in the rootfs (relative to it): the programs setup's later steps and every launch run. */
         val PACKAGE_FILES = listOf(
-            "usr/bin/flatpak", "usr/bin/ostree", "usr/bin/Xvnc", "usr/bin/openbox", "usr/bin/labwc", "usr/bin/wayvnc", "usr/bin/wlr-randr",
+            "usr/bin/flatpak", "usr/bin/ostree", "usr/bin/labwc", "usr/bin/wayvnc", "usr/bin/wlr-randr",
             "usr/bin/pulseaudio", "usr/bin/dbus-daemon", "usr/bin/xdg-dbus-proxy", "usr/bin/pipewire", "usr/bin/wireplumber",
             "usr/bin/gst-launch-1.0", "usr/bin/pw-cli",
         )
+
+        /** What Alpine's updates make sure is installed: setup's packages and the groups added since ([PackageGroup]). */
+        fun updateList(rootfs: File, androidMonospace: Boolean): List<String> =
+            PACKAGES + PackageGroup.entries.filter { it.addedIn(rootfs) }.flatMap { it.packages(androidMonospace) }
+
+        /** The apk commands' arguments that install [updateList]: setup's packages, then each group added since under its virtual package. */
+        fun updateAdds(rootfs: File, androidMonospace: Boolean): List<List<String>> =
+            listOf(listOf("add") + PACKAGES) + PackageGroup.entries.filter { it.addedIn(rootfs) }.map { it.addArgs(androidMonospace) }
 
         /** Where apk's package cache is bound: a directory in Flatdroid's cache, deleted afterwards. */
         const val APK_CACHE = "/var/cache/apk"
@@ -285,6 +328,8 @@ class AlpineSetup(
         private const val ROOTFS_BYTES = 20L shl 20
         private const val PACKAGES_BYTES = 600L shl 20
         private const val REMOTE_ADD_ATTEMPTS = 3
+        /** Per attempt: remote-add takes under a second when the network answers. */
+        private const val REMOTE_ADD_TIMEOUT_SECONDS = 2 * 60L
         private const val RETRY_DELAY_MS = 2_000L
     }
 }

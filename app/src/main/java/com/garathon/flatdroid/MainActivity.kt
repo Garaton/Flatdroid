@@ -22,6 +22,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -41,7 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.lifecycleScope
+import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.alpine.AlpineEnvironment
 import com.garathon.flatdroid.alpine.GuestFiles
 import com.garathon.flatdroid.audio.MicStreamer
@@ -52,29 +56,48 @@ import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTask
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskService
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
+import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.flatpak.InstalledApps
 import com.garathon.flatdroid.session.SessionController
+import com.garathon.flatdroid.shortcuts.ShortcutActivity
+import com.garathon.flatdroid.shortcuts.QuietLaunch
+import com.garathon.flatdroid.shortcuts.ShortcutLaunch
+import com.garathon.flatdroid.shortcuts.Shortcuts
 import com.garathon.flatdroid.ui.home.HomeViewModel
 import com.garathon.flatdroid.ui.storage.StorageFlows
 import com.garathon.flatdroid.viewer.ViewerActivity
+import com.garathon.flatdroid.session.Sensor
+import com.garathon.flatdroid.session.AlpineShell
+import com.garathon.flatdroid.session.AlpineShellUser
 import com.garathon.flatdroid.session.SessionService
 import com.garathon.flatdroid.session.SessionState
 import com.garathon.flatdroid.session.ExternalViewer
 import com.garathon.flatdroid.settings.AppTime
+import com.garathon.flatdroid.settings.MeteredWait
 import com.garathon.flatdroid.settings.MobileData
+import com.garathon.flatdroid.settings.MobileDataConsent
 import com.garathon.flatdroid.settings.mobileDataPolicy
 import com.garathon.flatdroid.settings.UserSettings
 import com.garathon.flatdroid.storage.tasks.ImportTarget
 import com.garathon.flatdroid.storage.sizes.SavedSizes
 import com.garathon.flatdroid.storage.tasks.StorageTasks
+import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.setup.ResetMode
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.setup.SetupService
 import com.garathon.flatdroid.setup.SetupStep
 import com.garathon.flatdroid.ui.setup.CommandState
 import com.garathon.flatdroid.ui.dialogs.ElectronDialog
+import com.garathon.flatdroid.ui.dialogs.ExtraDataRestoredDialog
 import com.garathon.flatdroid.ui.dialogs.FilesChangedDialog
+import com.garathon.flatdroid.ui.dialogs.ReinstallFailedDialog
+import com.garathon.flatdroid.flatpak.integrity.PendingPackage
+import com.garathon.flatdroid.flatpak.integrity.PendingReinstall
+import com.garathon.flatdroid.flatpak.integrity.ChangedPackage
+import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
+import com.garathon.flatdroid.ui.dialogs.PackagesDialog
 import com.garathon.flatdroid.ui.home.HomeScreen
+import com.garathon.flatdroid.ui.home.LaunchCover
 import com.garathon.flatdroid.ui.home.InstallLinkDialog
 import com.garathon.flatdroid.ui.home.StatusBar
 import com.garathon.flatdroid.ui.browse.BrowseAppPager
@@ -90,13 +113,15 @@ import com.garathon.flatdroid.flatpak.catalog.CatalogState
 import com.garathon.flatdroid.ui.home.forgetIcons
 import com.garathon.flatdroid.util.DoneNotice
 import com.garathon.flatdroid.ui.home.rememberHomeListState
+import com.garathon.flatdroid.ui.dialogs.AlpineChangedDialog
+import com.garathon.flatdroid.ui.dialogs.AlpineInstallDialog
 import com.garathon.flatdroid.ui.dialogs.InstallDialog
 import com.garathon.flatdroid.ui.dialogs.LogDialog
-import com.garathon.flatdroid.ui.dialogs.MicrophoneLaunchDialog
+import com.garathon.flatdroid.ui.dialogs.UseLaunchDialog
+import com.garathon.flatdroid.ui.dialogs.MeteredPauseDialog
 import com.garathon.flatdroid.ui.dialogs.MobileDataDialog
 import com.garathon.flatdroid.ui.setup.ResetScreen
 import com.garathon.flatdroid.ui.setup.SetupSettingsScreen
-import com.garathon.flatdroid.ui.terminal.TerminalScreen
 import com.garathon.flatdroid.ui.setup.SetupScreen
 import com.garathon.flatdroid.ui.common.followHideScreen
 import com.garathon.flatdroid.ui.settings.AppPage
@@ -108,13 +133,16 @@ import com.garathon.flatdroid.ui.settings.global.GlobalSettingsScreen
 import com.garathon.flatdroid.ui.settings.global.GlobalStorageActions
 import com.garathon.flatdroid.ui.settings.SettingsDraftModel
 import com.garathon.flatdroid.ui.theme.FlatdroidTheme
+import com.garathon.flatdroid.ui.home.LaunchQuestions
 import com.garathon.flatdroid.ui.home.PendingLaunch
 import com.garathon.flatdroid.ui.settings.PermissionAnswer
 import com.garathon.flatdroid.ui.settings.PermissionAsk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -145,15 +173,42 @@ class MainActivity : ComponentActivity() {
             if (appId != null) continueLaunch(PendingLaunch(appId, prepareElectron = false)) else if (setup) SetupService.start(this)
         }
 
+    /** Android's answer to the microphone or camera permission an Allow before a launch asked for: the launch goes on either way. */
+    private val launchPermissionRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val questions = home.launchPermission ?: return@registerForActivityResult
+            home.launchPermission = null
+            if (!granted) Toast.makeText(this, refusedText(questions.asking), Toast.LENGTH_LONG).show()
+            answered(questions, granted)
+        }
+
     private val storage = StorageFlows(this, { home }, { viewModel })
 
+    /** Whether the launcher takes home-screen shortcuts (asked once per window). */
+    private val shortcutsSupported by lazy { Shortcuts.supported(this) }
+
+    /** Asks the launcher to add [app]'s shortcut; it confirms with the user. */
+    private fun addShortcut(app: InstalledApp) {
+        lifecycleScope.launch {
+            val added = withContext(Dispatchers.IO) { Shortcuts.pin(this@MainActivity, app) }
+            if (!added) Toast.makeText(this@MainActivity, R.string.shortcut_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
     /**
-     * An app a Flathub link named ([LinkActivity]): its confirmation opens in the window. Not when
+     * An app a Flathub link named ([LinkActivity]): its confirmation opens in the window. An app a
+     * home-screen shortcut started ([ShortcutActivity]): it starts once the window is up. Not when
      * the window is reopened from Recents, which hands back the intent that first started it.
      */
     private fun handleLink(intent: Intent?) {
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val id = intent.getStringExtra(EXTRA_INSTALL)?.takeIf(InstalledApps::isValidId) ?: return
+        intent.getStringExtra(EXTRA_LAUNCH)?.let { token ->
+            intent.removeExtra(EXTRA_LAUNCH)
+            val id = takeLaunch(token) ?: return@let
+            // Only once set up: a launch held until setup ends would start unasked.
+            if (InstalledApps.isValidId(id) && SetupController.state.value.isComplete) home.requestShortcutLaunch(id)
+        }
+        val id = intent.getStringExtra(EXTRA_INSTALL)?.takeIf(InstalledApps::isFlatpakId) ?: return
         intent.removeExtra(EXTRA_INSTALL)
         home.requestInstall(id)
     }
@@ -169,7 +224,7 @@ class MainActivity : ComponentActivity() {
         // Flatdroid's icon, on a task that is open already but was started some other way (from a
         // notification, say): Android adds a second window on top. Close it, so the task shows what
         // was open (the viewer of a running app) as the icon would otherwise.
-        if (savedInstanceState == null && !isTaskRoot && isLauncherIntent(intent) && !intent.hasExtra(EXTRA_INSTALL)) {
+        if (savedInstanceState == null && !isTaskRoot && isLauncherIntent(intent) && !intent.hasExtra(EXTRA_INSTALL) && !intent.hasExtra(EXTRA_LAUNCH)) {
             finish()
             return
         }
@@ -228,7 +283,23 @@ class MainActivity : ComponentActivity() {
                                     command = if (SetupStep.ROOTFS in setup.completed) CommandState(output, running, viewModel::run, viewModel::cancel) else null,
                                 )
                             }
-                            AppStage.MAIN -> Main(screen, { screen = it }, languages, modifier)
+                            AppStage.MAIN -> Box {
+                                Main(screen, { screen = it }, languages, modifier)
+                                // A shortcut's app on its way: the window behind isn't seen until its viewer opens.
+                                val cover by home.launchCover.collectAsState()
+                                cover?.let { id ->
+                                    val apps by home.apps.collectAsState()
+                                    val session by SessionController.ui.collectAsState()
+                                    LaunchCover(
+                                        appId = id,
+                                        app = apps?.firstOrNull { it.id == id },
+                                        state = session.state,
+                                        onSkipCheck = { SessionController.skipFileCheck() },
+                                        onStop = { home.clearLaunchCover(); SessionService.stop(this@MainActivity) },
+                                        onBack = home::clearLaunchCover,
+                                    )
+                                }
+                            }
                             AppStage.RESETTING -> ResetScreen(setup.detail, modifier)
                         }
                     }
@@ -240,10 +311,9 @@ class MainActivity : ComponentActivity() {
     /** Where the first run is: the user's choices, the installation, then the app itself; and the reset between. */
     private enum class AppStage { CHOICES, SETUP, MAIN, RESETTING }
 
-    /** Everything after setup: home, Settings (with the terminal) and each app's settings. */
+    /** Everything after setup: home, Settings and each app's settings. */
     @Composable
     private fun Main(screen: Screen, navigate: (Screen) -> Unit, languages: String, modifier: Modifier) {
-        val running by viewModel.running.collectAsState()
         val applying by viewModel.applying.collectAsState()
         val settingsError by viewModel.settingsError.collectAsState()
         val apps by home.apps.collectAsState()
@@ -254,7 +324,6 @@ class MainActivity : ComponentActivity() {
         // whose lambda keeps what is computed here until this body runs again. Reading it only
         // while the session was idle left the buttons disabled after a session ended.
         val sessionState = session.state
-        val sessionActive = sessionState !is SessionState.Idle && sessionState !is SessionState.Question
         val sessionBusy = sessionState !is SessionState.Idle
         // The home list's position and search, kept here so they survive a visit to Settings.
         val homeListState = rememberHomeListState()
@@ -277,15 +346,24 @@ class MainActivity : ComponentActivity() {
         // The viewer opened some other way (the notification's Open app): this window has nothing left to open.
         val viewerOpen by SessionController.viewerVisible.collectAsState()
         LaunchedEffect(viewerOpen) { if (viewerOpen) home.autoOpenApp = null }
+        // A relaunch (newer Electron's flags, or without /.flatpak-info) closes the viewer with the
+        // first process: the app it showed is opened again once it is back up.
+        var viewedApp by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(sessionState, viewerOpen) {
+            when (val s = sessionState) {
+                is SessionState.Running -> if (viewerOpen) viewedApp = s.appId
+                is SessionState.Starting -> if (s.appId == viewedApp) { viewedApp = null; home.autoOpenApp = s.appId }
+                is SessionState.Idle -> viewedApp = null
+                else -> Unit
+            }
+        }
         var wasBusy by remember { mutableStateOf(false) }
         LaunchedEffect(sessionBusy) {
             if (sessionBusy) wasBusy = true else if (wasBusy) { wasBusy = false; home.autoOpenApp = null }
         }
         val taskRunning = task.running != null
-        // No task while an app runs, and no app while a task or (unless allowed) a terminal command
-        // runs: a running app could take over Alpine processes started after it ([AlpineCommands]).
-        val terminalWithApps = saved.terminalWithApps
-        val terminalRunning = running
+        // No task while an app runs, and no app while a task runs: a running app could take over
+        // Alpine processes started after it ([AlpineCommands]).
         val nameOf = { id: String -> apps?.firstOrNull { it.id == id }?.name ?: id }
         // Settings open with fresh drafts, wherever they are opened from (Home, or an app's page in the browser).
         val go = { target: Screen ->
@@ -298,6 +376,44 @@ class MainActivity : ComponentActivity() {
                 }
             }
             navigate(target)
+        }
+        // A home-screen shortcut's app: started from Home as its row would be, shown when it runs, or
+        // refused (another app or a task came first since the shortcut's own check).
+        val shortcutLaunch by home.shortcutLaunch.collectAsState()
+        LaunchedEffect(shortcutLaunch) {
+            val id = shortcutLaunch ?: return@LaunchedEffect
+            home.clearShortcutLaunch()
+            val decision = ShortcutLaunch.decide(id, sessionState, busy = taskRunning)
+            ShortcutActivity.refusal(this@MainActivity, decision)?.let {
+                home.clearLaunchCover()
+                return@LaunchedEffect Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show()
+            }
+            go(Screen.Home)
+            when {
+                upSession?.appId == id -> openViewer(upSession)
+                // Starting (or asking): its viewer opens once it is up.
+                sessionState.appIdOrNull == id -> home.autoOpenApp = id
+                else -> {
+                    home.lastStarted = null
+                    launch(id)
+                    // It stopped to ask something (or was refused): the questions show over Home, uncovered.
+                    if (home.lastStarted != id) home.clearLaunchCover()
+                }
+            }
+        }
+        // The cover goes once the window is hidden behind the app's viewer (its own or an external
+        // one), not while the viewer is still coming in over it; or when the start ended without
+        // one. A start that never got going goes after a few seconds.
+        val cover by home.launchCover.collectAsState()
+        var coverSeenBusy by remember(cover) { mutableStateOf(false) }
+        LaunchedEffect(cover, sessionState.appIdOrNull == cover, upSession?.appId == cover, inFront) {
+            val id = cover ?: return@LaunchedEffect
+            when {
+                upSession?.appId == id && !inFront.isAtLeast(Lifecycle.State.STARTED) -> home.clearLaunchCover()
+                sessionState.appIdOrNull == id -> coverSeenBusy = true
+                coverSeenBusy -> home.clearLaunchCover()
+                else -> { delay(COVER_WAIT_MS); home.clearLaunchCover() }
+            }
         }
         // The drafts go once the settings screens are left and no longer drawn (they stay while one slides out).
         val inSettings = screen.inSettings()
@@ -345,7 +461,26 @@ class MainActivity : ComponentActivity() {
         val catalogIndex = (catalog as? CatalogState.Ready)?.index
         // Over Home and the browser: typed app IDs, the mobile data question, the logs of the bottom bar.
         var installDialog by rememberSaveable { mutableStateOf(false) }
+        var alpineInstallDialog by rememberSaveable { mutableStateOf(false) }
+        // Alpine safe launch found changes: asked until answered, since nothing runs in Alpine meanwhile.
+        val alpineChanged by AlpineChanges.pendingState.collectAsState()
+        alpineChanged?.let { changes ->
+            AlpineChangedDialog(
+                changes,
+                onReinstall = { go(Screen.Home); resetAlpine(ResetMode.KEEP_FLATPAKS) },
+                onKeep = { AlpineChanges.clear(this@MainActivity) },
+            )
+        }
         var log by rememberSaveable { mutableStateOf<LogKind?>(null) }
+        if (alpineInstallDialog) {
+            AlpineInstallDialog(
+                onInstall = {
+                    startDownload(FlatpakTask.AlpineInstall(it))
+                    alpineInstallDialog = false
+                },
+                onDismiss = { alpineInstallDialog = false },
+            )
+        }
         if (installDialog) {
             InstallDialog(
                 onInstall = {
@@ -376,24 +511,84 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { SessionController.ended(null) },
             )
         }
-        (session.state as? SessionState.FilesChanged)?.let { changed ->
-            FilesChangedDialog(
-                changed, nameOf(changed.appId),
-                onReinstall = { SessionController.ended(null); startDownload(FlatpakTask.Reinstall(changed.appId)) },
+        (session.state as? SessionState.PackagesOffer)?.let { offer ->
+            val monospace = remember { PackageGroup.ANDROID_MONOSPACE.isFile }
+            val policy = mobileDataPolicy()
+            PackagesDialog(
+                offer, nameOf(offer.appId), offer.group.downloadMb(monospace), metered = policy != MobileData.ALWAYS,
+                onAccept = {
+                    SessionController.ended(null)
+                    when {
+                        mobileDataPolicy() == MobileData.NEVER -> Toast.makeText(this, R.string.mobile_data_blocked, Toast.LENGTH_LONG).show()
+                        offer.appId == AlpineShell.ID -> openAlpineShell(null, offer.group)
+                        else -> continueLaunch(PendingLaunch(offer.appId, prepareElectron = false, addPackages = offer.group, shell = offer.shell))
+                    }
+                },
                 onDismiss = { SessionController.ended(null) },
             )
         }
-        home.microphoneQuestion?.let { pending ->
-            MicrophoneLaunchDialog(
-                nameOf(pending.appId),
-                onAnswer = { allow -> home.microphoneQuestion = null; start(pending, allow) },
-                onDismiss = { home.microphoneQuestion = null },
+        (session.state as? SessionState.FilesChanged)?.let { changed ->
+            FilesChangedDialog(
+                stringResource(R.string.files_changed_title, nameOf(changed.appId)), stringResource(R.string.session_files_changed),
+                remember(changed) { ChangedPackage.of(changed.problems) }, stringResource(R.string.session_reinstall),
+                onReinstall = { SessionController.ended(null); startDownload(FlatpakTask.Reinstall(changed.appId)) },
+                // Kept: the app starts again by the user's tap, as the check now passes.
+                onKeep = { SessionController.ended(null); keepChanges(changed.problems) {} },
+                onDismiss = { SessionController.ended(null) },
             )
         }
-        home.meteredQuestion?.let { task ->
+        task.changedBeforeUpdate?.let { problems ->
+            FilesChangedDialog(
+                stringResource(R.string.update_files_changed_title), stringResource(R.string.update_files_changed_text),
+                remember(problems) { ChangedPackage.of(problems) }, stringResource(R.string.update_files_changed_reinstall),
+                onReinstall = { FlatpakTasks.answerChanged(); reinstallThenUpdate(problems) },
+                onKeep = { FlatpakTasks.answerChanged(); keepChanges(problems) { startDownload(FlatpakTask.UpdateAll) } },
+                onDismiss = FlatpakTasks::answerChanged,
+            )
+        }
+        val unfinished by PendingReinstall.state.collectAsState()
+        val failed = remember(unfinished) { unfinished.filterNot { it.auto } }
+        // Not over a reinstall that runs or waits, nor over the question about its download.
+        if (failed.isNotEmpty() && !taskRunning && task.queue.none { it is FlatpakTask.Restore } && home.meteredQuestion == null) {
+            ReinstallFailedDialog(
+                remember(failed) { ChangedPackage.ofPending(failed) },
+                onReinstall = { startDownload(FlatpakTask.Restore(asked = true)) },
+                onKeep = { keepPending(failed) },
+                onClose = { forgetPending(failed) },
+            )
+        }
+        task.extraDataRestored?.let { ExtraDataRestoredDialog(it.scripts, it.changed, FlatpakTasks::answerExtraData) }
+        home.launchQuestions?.let { questions ->
+            UseLaunchDialog(
+                questions.asking,
+                nameOf(questions.launch.appId),
+                onAnswer = { allow ->
+                    home.launchQuestions = null
+                    // Android's own permission, at the first Allow.
+                    val permission = SessionService.permission(questions.asking)
+                    if (allow && permission != null && !SessionService.hasPermission(this, questions.asking)) {
+                        home.launchPermission = questions
+                        launchPermissionRequest.launch(permission)
+                    } else {
+                        answered(questions, allow)
+                    }
+                },
+                onDismiss = { home.launchQuestions = null },
+            )
+        }
+        home.meteredQuestion?.let { tasks ->
             MobileDataDialog(
-                onDownload = { home.meteredQuestion = null; startTask(task) },
+                // The answer holds for this network, so a download already waiting on it follows it too.
+                onDownload = { home.meteredQuestion = null; MobileDataConsent.allowNow(this); FlatpakTaskService.mobileDataChanged(); tasks.forEach(::startTask) },
+                onWait = { home.meteredQuestion = null; MobileDataConsent.waitNow(this); FlatpakTaskService.mobileDataChanged(); tasks.forEach(::startTask) },
                 onDismiss = { home.meteredQuestion = null },
+            )
+        }
+        if (task.meteredWait == MeteredWait.ASK) {
+            MeteredPauseDialog(
+                onContinue = FlatpakTaskService::continueOnMobileData,
+                onWait = FlatpakTaskService::waitForWifi,
+                onCancel = { FlatpakTaskService.cancel(this) },
             )
         }
         val installedIds = remember(apps) { apps?.map { it.id }?.toSet() }
@@ -437,10 +632,14 @@ class MainActivity : ComponentActivity() {
         val savedSizes by SavedSizes.updates.collectAsState()
         // Read again after storage tasks and once sizes measured in the background are saved.
         if (screen is Screen.Settings) LaunchedEffect(storageTasks.generation, savedSizes) { home.measureFlatdroid() }
-        // Between levels (home, settings, terminal) the screen slides sideways; pages of one
+        // The bottom bar is on every screen, below them and outside their transitions: it stays still
+        // while a screen slides, and a screen ends above it, so nothing scrolls under it.
+        Column(modifier) {
+        // Between levels (home, settings, the browser) the screen slides sideways; pages of one
         // level change inside their own screen.
         AnimatedContent(
             targetState = screen,
+            modifier = Modifier.weight(1f),
             contentKey = { it.level },
             transitionSpec = {
                 val forward = targetState.level > initialState.level
@@ -479,7 +678,6 @@ class MainActivity : ComponentActivity() {
                         storageBusy = storageTasks.running != null || storageTasks.queued.isNotEmpty(),
                         canReset = !sessionBusy && !taskRunning,
                         runningAppId = sessionState.appIdOrNull,
-                        canOpenTerminal = !sessionActive || terminalWithApps,
                         actions = GlobalStorageActions(
                             onChangeSharedHome = storage::changeSharedHome,
                             onAllFilesAccess = storage::openAllFilesAccess,
@@ -501,16 +699,15 @@ class MainActivity : ComponentActivity() {
                             onResetAllAppData = home::resetAllAppData,
                             onAppStorage = { id, action -> storage.storageAction(id, action) },
                             onOpenHome = storage::openHomeInFiles,
-                            onUninstall = { id, deleteData, keepRuntimes ->
-                                FlatpakTaskService.run(this@MainActivity, FlatpakTask.Uninstall(id, deleteData, keepRuntimes))
-                            },
+                            onUninstall = { id, deleteData, keepRuntimes -> uninstall(apps, id, deleteData, keepRuntimes) },
                             onRemoveRuntime = { id ->
                                 FlatpakTaskService.run(this@MainActivity, FlatpakTask.RemoveRuntime(id))
                             },
                         ),
                         onReset = { mode -> go(Screen.Home); resetAlpine(mode) },
                         onResetSettings = { viewModel.applySettings(UserSettings.defaults(languages), MainViewModel.AfterApply.HOME) },
-                        onTerminal = { go(Screen.Terminal) },
+                        canStartSession = !sessionBusy && !taskRunning,
+                        onAlpineShell = { user -> go(Screen.Home); openAlpineShell(user) },
                         apps = apps.orEmpty(),
                         taskText = task.running?.let { task.phase ?: FlatpakTaskService.describe(this@MainActivity, it) },
                         hasCamera = remember { AndroidCameras.present(this@MainActivity) },
@@ -524,13 +721,7 @@ class MainActivity : ComponentActivity() {
                     onSaveAndReinstallAll = { new -> viewModel.applySettings(withSavedHome(new), MainViewModel.AfterApply.REINSTALL_ALL) },
                     onSaveAndBaselineAll = { new -> viewModel.applySettings(withSavedHome(new), MainViewModel.AfterApply.BASELINE_ALL) },
                     onDiscard = { go(Screen.Home); viewModel.clearSettingsError() },
-                    modifier = modifier,
                 )
-            }
-            Screen.Terminal -> {
-                // Read here and not in Main: the output changes ten times a second while a command runs.
-                val output by viewModel.output.collectAsState()
-                TerminalScreen(output, running, viewModel::run, viewModel::cancel, onBack = { go(Screen.Settings(GlobalPage.DEVELOPER)) }, modifier = modifier)
             }
             is Screen.AppSettings -> {
                 val list = apps ?: return@AnimatedContent
@@ -579,28 +770,33 @@ class MainActivity : ComponentActivity() {
                         permissionAnswer = drafts.permissionAnswer,
                         onPermissionHandled = { drafts.permissionAnswer = null },
                         onUninstall = { deleteData, keepRuntimes ->
-                            FlatpakTaskService.run(this@MainActivity, FlatpakTask.Uninstall(app.id, deleteData, keepRuntimes))
+                            uninstall(apps, app.id, deleteData, keepRuntimes)
                             go(Screen.Home)
                         },
+                        onAddShortcut = if (shortcutsSupported) ({ addShortcut(app) }) else null,
                         sharedHome = storage.sharedHomeDisplay,
                         broadAccess = storage.broadAccess,
                         onStorage = { action -> storage.storageAction(app.id, action) },
                         onOpenHome = { storage.openHomeInFiles(app.id) },
                         limitDevices = saved.security.limitDevices,
                         onResetFlatdroidSettings = { store.delete(); go(target.parent ?: Screen.Home) },
+                        canOpenTerminal = !sessionBusy && !taskRunning,
+                        onOpenTerminal = { go(Screen.Home); continueLaunch(PendingLaunch(app.id, prepareElectron = false, shell = true)) },
                     ),
                     onSave = { new ->
                         // Written off the main thread; a failed write (storage full) keeps the screen open.
                         lifecycleScope.launch {
                             val failure = withContext(Dispatchers.IO) {
                                 try {
-                                    // Keep what the launcher manages: last opened, the Electron flags and /.flatpak-info.
+                                    // Keep what the launcher manages: last opened, the Electron flags, /.flatpak-info and what the camera was seen used through.
                                     store.update { old ->
                                         new.copy(
                                             lastOpened = old.lastOpened,
                                             launches = old.launches,
                                             usedMillis = old.usedMillis,
                                             newerElectronFlags = old.newerElectronFlags,
+                                            cameraPortalSeen = old.cameraPortalSeen,
+                                            cameraDeviceUsed = old.cameraDeviceUsed,
                                             withoutFlatpakInfo = old.withoutFlatpakInfo,
                                             wholeDev = if (developerOptions) new.wholeDev else old.wholeDev,
                                         )
@@ -615,7 +811,6 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onDiscard = { go(target.parent ?: Screen.Home) },
-                    modifier = modifier,
                 )
             }
             Screen.Browse -> {
@@ -633,9 +828,8 @@ class MainActivity : ComponentActivity() {
                     onOpenApp = { go(Screen.BrowseApp(it)) },
                     onRefresh = { startDownload(FlatpakTask.RefreshCatalog) },
                     onInstallById = { installDialog = true },
+                    onAlpineInstall = { alpineInstallDialog = true },
                     onRetry = { Catalog.open(this@MainActivity) },
-                    bottomBar = bottomBar,
-                    modifier = modifier,
                 )
             }
             is Screen.BrowseApp -> {
@@ -649,12 +843,11 @@ class MainActivity : ComponentActivity() {
                         go(Screen.BrowseApp(id))
                     },
                     onBack = { go(Screen.Browse) },
-                    bottomBar = bottomBar,
-                    modifier = modifier,
-                ) { id, onTitle ->
+                ) { id, onScreen, onTitle ->
                     val entry = catalogIndex?.app(id)
                     BrowseAppScreen(
                         appId = id,
+                        onScreen = onScreen,
                         app = entry,
                         index = catalogIndex,
                         catalogLoading = catalog is CatalogState.Loading || catalog is CatalogState.Idle,
@@ -684,7 +877,7 @@ class MainActivity : ComponentActivity() {
                                 is SessionState.Stopping -> OpenState.BUSY
                                 else -> OpenState.STARTING
                             }
-                            !sessionBusy && !taskRunning && (!terminalRunning || terminalWithApps) -> OpenState.READY
+                            !sessionBusy && !taskRunning -> OpenState.READY
                             else -> OpenState.BUSY
                         },
                         onOpen = { upSession?.takeIf { it.appId == id }?.let(::openViewer) ?: launch(id) },
@@ -696,6 +889,7 @@ class MainActivity : ComponentActivity() {
                         onUninstall = { deleteData, keepRuntimes ->
                             FlatpakTaskService.run(this@MainActivity, FlatpakTask.Uninstall(id, deleteData, keepRuntimes))
                         },
+                        onAddShortcut = apps?.firstOrNull { it.id == id }?.takeIf { shortcutsSupported }?.let { app -> { addShortcut(app) } },
                         onTitle = onTitle,
                     )
                 }
@@ -708,7 +902,7 @@ class MainActivity : ComponentActivity() {
                     listState = homeListState,
                     developerOptions = developerOptions,
                     showTimeUsed = showTimeUsed,
-                    canLaunch = !sessionBusy && !taskRunning && (!terminalRunning || terminalWithApps),
+                    canLaunch = !sessionBusy && !taskRunning,
                     // Browsing needs nothing idle; an install then waits in the queue.
                     canInstall = true,
                     // Waits in the queue behind what runs; off while an update runs or waits.
@@ -724,11 +918,11 @@ class MainActivity : ComponentActivity() {
                     onStopApp = { SessionService.stop(this@MainActivity) },
                     onSessionLog = { log = LogKind.SESSION },
                     onSkipCheck = { SessionController.skipFileCheck() },
-                    bottomBar = bottomBar,
-                    modifier = modifier,
                 )
             }
         }
+        }
+        bottomBar()
         }
     }
 
@@ -737,12 +931,57 @@ class MainActivity : ComponentActivity() {
         FlatpakTaskService.run(this, task)
     }
 
+    /** Uninstalls [id]: a Flatpak, or an Alpine program's package ([InstalledApp.alpinePackage]). */
+    private fun uninstall(apps: List<InstalledApp>?, id: String, deleteData: Boolean, keepRuntimes: Boolean) {
+        val alpinePackage = apps?.firstOrNull { it.id == id }?.alpinePackage
+        FlatpakTaskService.run(
+            this, if (alpinePackage != null) FlatpakTask.AlpineRemove(id, alpinePackage, deleteData) else FlatpakTask.Uninstall(id, deleteData, keepRuntimes),
+        )
+    }
+
     /** Starts a task that downloads, first doing what the mobile data setting says on a metered connection. */
-    private fun startDownload(task: FlatpakTask) {
+    private fun startDownload(task: FlatpakTask) = startDownloads(listOf(task))
+
+    /** [startDownload] for [tasks], in order, with one question for all of them. */
+    private fun startDownloads(tasks: List<FlatpakTask>) {
         when (mobileDataPolicy()) {
-            MobileData.ALWAYS -> startTask(task)
-            MobileData.ASK -> home.meteredQuestion = task
+            MobileData.ALWAYS -> tasks.forEach(::startTask)
+            MobileData.ASK -> home.meteredQuestion = tasks
             MobileData.NEVER -> Toast.makeText(this, R.string.mobile_data_blocked, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Records [problems]' changed files as the originals ([IntegrityGuard.keep]), then [then]. */
+    private fun keepChanges(problems: List<IntegrityGuard.Problem>, then: () -> Unit) {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { IntegrityGuard(this@MainActivity).keep(problems) }
+            then()
+        }
+    }
+
+    /** The user keeps what a failed reinstall left changed in [packages], and it is forgotten. */
+    private fun keepPending(packages: List<PendingPackage>) {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                val guard = IntegrityGuard(this@MainActivity)
+                guard.keep(guard.problems(packages))
+                PendingReinstall.update(this@MainActivity) { record -> PendingReinstall.without(record, packages.map { it.ref }) }
+            }
+        }
+    }
+
+    /** The user closed the dialog about [packages]: their reinstall is forgotten. */
+    private fun forgetPending(packages: List<PendingPackage>) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            PendingReinstall.update(this@MainActivity) { record -> PendingReinstall.without(record, packages.map { it.ref }) }
+        }
+    }
+
+    /** Reinstalls what [problems] changed, through as few apps as cover it, then updates everything. */
+    private fun reinstallThenUpdate(problems: List<IntegrityGuard.Problem>) {
+        lifecycleScope.launch {
+            val apps = withContext(Dispatchers.IO) { IntegrityGuard(this@MainActivity).appsToReinstall(problems) }
+            startDownloads(apps.map(FlatpakTask::Reinstall) + FlatpakTask.UpdateAll)
         }
     }
 
@@ -761,26 +1000,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The storage checks (StorageFlows.beforeLaunch), then the microphone question when needed, then the session. */
+    /** The storage checks (StorageFlows.beforeLaunch), then the microphone and camera questions when needed, then the session. */
     private fun continueLaunch(pending: PendingLaunch) = storage.beforeLaunch(pending.appId, onReady = {
-        if (needsMicrophoneQuestion(pending.appId)) home.microphoneQuestion = pending else start(pending, micAnswer = null)
+        ask(LaunchQuestions(pending, QuietLaunch.launchQuestions(this, pending.appId), emptyMap()))
     })
 
-    private fun start(pending: PendingLaunch, micAnswer: Boolean?) {
+    /** The next question before the launch, or the launch once none is left. */
+    private fun ask(questions: LaunchQuestions) {
+        if (questions.remaining.isEmpty()) start(questions.launch, questions.answers) else home.launchQuestions = questions
+    }
+
+    private fun answered(questions: LaunchQuestions, allow: Boolean) =
+        ask(questions.copy(remaining = questions.remaining.drop(1), answers = questions.answers + (questions.asking to allow)))
+
+    private fun refusedText(sensor: Sensor) = when (sensor) {
+        Sensor.MICROPHONE -> R.string.app_settings_microphone_android_denied
+        Sensor.CAMERA -> R.string.app_settings_camera_android_denied
+        Sensor.SCREEN -> R.string.app_settings_screen_android_denied
+    }
+
+    private fun start(pending: PendingLaunch, answers: Map<Sensor, Boolean>) {
+        home.lastStarted = pending.appId
         // Started from this window: when the app is up and this window is in front, its viewer opens.
         home.autoOpenApp = pending.appId
-        if (pending.prepareElectron) SessionService.prepareElectronAndLaunch(this, pending.appId, micAnswer)
-        else SessionService.launch(this, pending.appId, micAnswer)
+        when {
+            pending.prepareElectron -> SessionService.prepareElectronAndLaunch(this, pending.appId, answers)
+            pending.addPackages != null -> SessionService.addPackagesAndLaunch(this, pending.appId, pending.addPackages, answers, pending.shell)
+            else -> SessionService.launch(this, pending.appId, answers, pending.shell)
+        }
     }
 
     /**
-     * The app's microphone is on but will ask, and Flatdroid can't post the question when the app
-     * records (notifications are off): it is asked before the launch instead, for the session.
+     * Alpine's shell in a window, as [user] (null: the saved setting), after adding [packages] when
+     * the user agreed to; its viewer opens when it is up, as an app's does.
      */
-    private fun needsMicrophoneQuestion(appId: String): Boolean {
-        val settings = AppData.settings(this, appId).load()
-        return !settings.alwaysAllowMicrophone && MicStreamer.hasPermission(this) && !SessionService.canAskInNotification(this) &&
-            settings.microphoneAllowed(InstalledApps(this).sockets(appId))
+    private fun openAlpineShell(user: AlpineShellUser?, packages: PackageGroup? = null) {
+        home.autoOpenApp = AlpineShell.ID
+        SessionService.alpineShell(this, user, packages)
     }
 
     /** Asks Android for the microphone permission; the answer reaches the Permissions page ([SettingsDraftModel.permissionAnswer]). */
@@ -852,19 +1108,42 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_INSTALL = "com.garathon.flatdroid.INSTALL"
+        private const val EXTRA_LAUNCH = "com.garathon.flatdroid.LAUNCH"
+        /** How long a shortcut's cover waits for a start that doesn't begin. */
+        private const val COVER_WAIT_MS = 4_000L
 
         private fun isLauncherIntent(intent: Intent?) = intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
 
         /**
-         * Brings Flatdroid's window forward, as it was, to ask about installing [appId]. The intent
-         * is the launcher's (extras don't count), so the task it may start is the one the icon
-         * opens later, and the window already open is reused, not stacked again.
+         * Brings Flatdroid's window forward, as it was. The intent is the launcher's (extras don't
+         * count), so the task it may start is the one the icon opens later, and the window already
+         * open is reused, not stacked again.
          */
-        fun installIntent(context: Context, appId: String): Intent = Intent(Intent.ACTION_MAIN)
+        fun windowIntent(context: Context): Intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setClass(context, MainActivity::class.java)
-            .putExtra(EXTRA_INSTALL, appId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+
+        /** The window, to ask about installing [appId]. */
+        fun installIntent(context: Context, appId: String): Intent = windowIntent(context).putExtra(EXTRA_INSTALL, appId)
+
+        /**
+         * The window, to start [appId] as a tap in its list does (or show it, when it runs). The
+         * window is exported, so the intent carries a one-time token, not the app: another app can
+         * open the window but can't start anything in it.
+         */
+        fun launchIntent(context: Context, appId: String): Intent {
+            val token = UUID.randomUUID().toString()
+            pendingLaunch = token to appId
+            return windowIntent(context).putExtra(EXTRA_LAUNCH, token)
+        }
+
+        /** The last [launchIntent]'s token and app. */
+        @Volatile private var pendingLaunch: Pair<String, String>? = null
+
+        /** The app [token] stands for, once; null for a token Flatdroid didn't hand out. */
+        @Synchronized private fun takeLaunch(token: String): String? =
+            pendingLaunch?.takeIf { it.first == token }?.second?.also { pendingLaunch = null }
     }
 }
 
@@ -872,7 +1151,7 @@ class MainActivity : ComponentActivity() {
 private sealed interface Screen {
     val key: String
 
-    /** Home is the first level, settings (with an app's) the second, the terminal the third: screens slide between levels. */
+    /** Home is the first level, settings (with an app's) the second: screens slide between levels. */
     val level: Int
 
     /** Which side of the home screen it slides in from: 1 right, -1 left. */
@@ -903,12 +1182,6 @@ private sealed interface Screen {
         override val side = 1
     }
 
-    data object Terminal : Screen {
-        override val key = "terminal"
-        override val level = 2
-        override val side = 1
-    }
-
     /** [fromBrowser]: opened from the app's page in the browser, which Back, Save and Discard return to. */
     data class AppSettings(val appId: String, val page: AppPage = AppPage.OVERVIEW, val fromBrowser: Boolean = false) : Screen {
         override val key get() = "${if (fromBrowser) BROWSER_APP_PREFIX else APP_PREFIX}${page.key}:$appId"
@@ -917,13 +1190,12 @@ private sealed interface Screen {
     }
 
     /** Whether it is one of the screens that edit a draft ([SettingsDraftModel]). */
-    fun inSettings(): Boolean = this is Settings || this is AppSettings || this == Terminal
+    fun inSettings(): Boolean = this is Settings || this is AppSettings
 
     /** Where Back goes; null on the home screen. */
     val parent: Screen?
         get() = when (this) {
             Home -> null
-            Terminal -> Settings(GlobalPage.DEVELOPER)
             is BrowseApp -> Browse
             Browse -> Home
             is AppSettings -> if (fromBrowser) BrowseApp(appId) else Home
@@ -944,9 +1216,8 @@ private sealed interface Screen {
                     key.startsWith(APP_PREFIX) -> key.removePrefix(APP_PREFIX).split(":", limit = 2).let { AppSettings(it.getOrElse(1) { "" }, AppPage.of(it[0])) }
                     key.startsWith(BROWSER_APP_PREFIX) -> key.removePrefix(BROWSER_APP_PREFIX).split(":", limit = 2)
                         .let { AppSettings(it.getOrElse(1) { "" }, AppPage.of(it[0]), fromBrowser = true) }
-                    key == Terminal.key -> Terminal
                     key == Browse.key -> Browse
-                    key.startsWith(BROWSE_PREFIX) -> key.removePrefix(BROWSE_PREFIX).takeIf(InstalledApps::isValidId)?.let { BrowseApp(it) } ?: Browse
+                    key.startsWith(BROWSE_PREFIX) -> key.removePrefix(BROWSE_PREFIX).takeIf(InstalledApps::isFlatpakId)?.let { BrowseApp(it) } ?: Browse
                     else -> Home
                 }
             },

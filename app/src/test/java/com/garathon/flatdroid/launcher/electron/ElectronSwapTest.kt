@@ -133,9 +133,12 @@ class ElectronSwapTest {
         val caches = File(tmp.root, "cache/appcache")
         File(caches, id).mkdirs()
         File(caches, "gone.App/x").apply { parentFile!!.mkdirs(); writeText("x") }
+        // An installed Alpine program's cache stays.
+        val program = File(caches, "alpine+htop").apply { mkdirs() }
         val installation = FlatpakInstallation(File(tmp.root, "flatpak"), "aarch64")
 
-        val removed = Leftovers(installation, electronDir, listOf(caches), JvmTarFs).clean()
+        val removed = Leftovers(installation, electronDir, listOf(caches), JvmTarFs) { setOf("alpine+htop") }.clean()
+        assertTrue(program.isDirectory)
 
         assertEquals(setOf(stale, oldBuild, File(caches, "gone.App")), removed.toSet())
         assertTrue(File(electronDir, id).isDirectory)
@@ -143,6 +146,21 @@ class ElectronSwapTest {
         // A swap made for an older deployment goes too.
         File(electronDir, id).resolve(".flatdroid-electron").writeText("deploy=oldhash\n")
         assertEquals(listOf(File(electronDir, id)), Leftovers(installation, electronDir, emptyList(), JvmTarFs).clean())
+    }
+
+    @Test
+    fun leftoversRemoveAppFoldersWithNothingButALinkStore() {
+        val installation = FlatpakInstallation(File(tmp.root, "flatpak"), "aarch64")
+        val appData = File(tmp.root, "files/appdata")
+        val onlyStore = File(appData, "alpine+gone/l2s").apply { mkdirs() }.parentFile!!
+        val empty = File(appData, "gone.Empty").apply { mkdirs() }
+        // Kept data of an app that isn't installed stays, and so does an installed program's store.
+        val kept = File(appData, "gone.Kept/config").apply { mkdirs() }.parentFile!!
+        val program = File(appData, "alpine+htop/l2s").apply { mkdirs() }.parentFile!!
+        val removed = Leftovers(installation, File(tmp.root, "files/electron"), emptyList(), JvmTarFs, appData) { setOf("alpine+htop") }.clean()
+        assertEquals(setOf(onlyStore, empty), removed.toSet())
+        assertTrue(kept.isDirectory)
+        assertTrue(program.isDirectory)
     }
 
     @Test

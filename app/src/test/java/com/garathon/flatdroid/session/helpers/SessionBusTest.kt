@@ -22,9 +22,37 @@ class SessionBusTest {
                 "--own=org.kde.kmines.*", "--own=org.mpris.MediaPlayer2.org.kde.kmines.*",
                 "--talk=org.kde.StatusNotifierWatcher", "--own=org.example.Own.*",
             ),
-            args,
+            args.filter { "portal" !in it },
         )
-        assertTrue(args.none { "portal" in it })
+        assertTrue(args.none { "Camera" in it })
+        // An Alpine program's desktop file name that isn't a bus name owns nothing.
+        assertTrue(SessionBus.proxyArgs("htop", emptyMap(), camera = false).none { it.startsWith("--own=") })
+    }
+
+    @Test
+    fun flatdroidsPortalInterfacesForEveryApp() {
+        val portal = SessionBus.proxyArgs("org.example.App", emptyMap(), camera = false).filter { "portal" in it }
+        assertTrue(portal.all { it.startsWith("--call=org.freedesktop.portal.Desktop=") || it.startsWith("--broadcast=org.freedesktop.portal.Desktop=") })
+        assertTrue(portal.all { it.endsWith("@/org/freedesktop/portal/desktop") || it.endsWith("@/org/freedesktop/portal/desktop/request/*") })
+        assertFalse(portal.any { it.endsWith("=*") || "org.freedesktop.portal.*" in it })
+        for (iface in listOf("Settings", "NetworkMonitor", "ProxyResolver")) {
+            assertTrue("--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.$iface.*@/org/freedesktop/portal/desktop" in portal)
+        }
+        assertTrue("--broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.SettingChanged@/org/freedesktop/portal/desktop" in portal)
+        assertTrue("--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.*@/org/freedesktop/portal/desktop" in portal)
+        assertTrue("--broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Request.Response@/org/freedesktop/portal/desktop/request/*" in portal)
+    }
+
+    @Test
+    fun theRealPortalsLinksForAddressesOnly() {
+        val portal = SessionBus.proxyArgs("org.example.App", emptyMap(), camera = true).filter { "OpenURI" in it }
+        assertEquals(
+            listOf(
+                "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenURI@/org/freedesktop/portal/desktop",
+                "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.SchemeSupported@/org/freedesktop/portal/desktop",
+            ),
+            portal,
+        )
     }
 
     @Test
@@ -44,6 +72,21 @@ class SessionBusTest {
     }
 
     @Test
+    fun screenSaverAndFileManagerAsInFlatpak() {
+        val names = listOf("org.freedesktop.ScreenSaver", "org.freedesktop.FileManager1")
+        fun policy(args: List<String>) = args.filter { arg -> names.any { it in arg } }
+        assertEquals(emptyList<String>(), policy(SessionBus.proxyArgs("org.example.App", emptyMap(), camera = false)))
+        assertEquals(
+            listOf("--talk=org.freedesktop.ScreenSaver", "--talk=org.freedesktop.FileManager1"),
+            policy(SessionBus.proxyArgs("org.example.App", emptyMap(), camera = false, wholeBus = true)),
+        )
+        // The metadata may talk to them, not own them.
+        val owned = SessionBus.proxyArgs("org.example.App", mapOf("org.freedesktop.ScreenSaver" to "own", "org.freedesktop.FileManager1" to "talk"), camera = false)
+        assertEquals(listOf("--talk=org.freedesktop.ScreenSaver", "--talk=org.freedesktop.FileManager1"), policy(owned))
+        assertTrue("--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Inhibit.Inhibit@/org/freedesktop/portal/desktop" in owned)
+    }
+
+    @Test
     fun theCameraPortalOnlyWithTheCamera() {
         val args = SessionBus.proxyArgs("org.gnome.Snapshot", emptyMap(), camera = true)
         val portal = args.filter { "portal" in it }
@@ -53,6 +96,15 @@ class SessionBusTest {
         assertTrue(portal.all { "@/org/freedesktop/portal/desktop" in it })
         assertFalse(portal.any { it.endsWith("=*") || "org.freedesktop.portal.*" in it })
         assertTrue("--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Camera.*@/org/freedesktop/portal/desktop" in portal)
+    }
+
+    @Test
+    fun theCameraPortalReachesFlatdroidOnlyWhenWatched() {
+        val camera = "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Camera.*@/org/freedesktop/portal/desktop"
+        assertFalse(camera in SessionBus.proxyArgs("org.example.App", emptyMap(), camera = false))
+        assertTrue(camera in SessionBus.proxyArgs("org.example.App", emptyMap(), camera = false, watchCamera = true))
+        // With the real portal, once.
+        assertEquals(1, SessionBus.proxyArgs("org.example.App", emptyMap(), camera = true, watchCamera = true).count { it == camera })
     }
 
     @Test
@@ -68,5 +120,13 @@ class SessionBusTest {
         assertTrue("<auth>ANONYMOUS</auth>" in config)
         assertTrue("<allow receive_sender=\"*\"/>" in config)
         assertFalse("eavesdrop" in config)
+    }
+
+    @Test
+    fun thePortalsNotificationsOnlyWithThePermission() {
+        val rule = "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Notification.*@/org/freedesktop/portal/desktop"
+        assertTrue(rule in SessionBus.proxyArgs("org.example.App", emptyMap(), camera = false, notifications = true))
+        assertTrue(rule in SessionBus.proxyArgs("org.example.App", emptyMap(), camera = true, notifications = true))
+        assertFalse(rule in SessionBus.proxyArgs("org.example.App", emptyMap(), camera = false))
     }
 }

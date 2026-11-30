@@ -124,7 +124,7 @@ class AppStreamReader(languages: List<String>) {
                 else -> skip(parser)
             }
         }
-        val appId = id?.removeSuffix(".desktop")?.takeIf(InstalledApps::isValidId) ?: return null
+        val appId = id?.removeSuffix(".desktop")?.takeIf(InstalledApps::isFlatpakId) ?: return null
         val app = CatalogApp(
             id = appId,
             name = name.value?.takeIf { it.isNotEmpty() } ?: appId,
@@ -134,6 +134,7 @@ class AppStreamReader(languages: List<String>) {
             keywords = (defaultKeywords + keywords.value.orEmpty()).filter { it.isNotEmpty() }.distinct(),
             icon = icon,
             runtime = runtime,
+            proprietary = CatalogApp.isProprietary(license),
         )
         return CatalogEntry(app, CatalogDetails(description.value.orEmpty(), license, urls, screenshots), branch)
     }

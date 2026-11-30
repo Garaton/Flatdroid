@@ -11,8 +11,6 @@
     <string name="setup_start">Start setup</string>
     <string name="setup_resume">Resume setup</string>
     <string name="setup_retry">Retry</string>
-    <string name="setup_show_log">Show full log</string>
-    <string name="setup_hide_log">Hide full log</string>
     <string name="setup_failed">Failed: %1$s</string>
 
     <string name="setup_step_rootfs">Download and extract Alpine</string>
@@ -26,6 +24,7 @@
     <string name="setup_progress_proot">Checking that proot runs</string>
     <string name="setup_progress_upgrade">Upgrading Alpine</string>
     <string name="setup_progress_packages">Installing packages</string>
+    <string name="setup_progress_user_packages">Adding back your Alpine packages</string>
     <string name="setup_progress_fix">Running failed package scripts again</string>
     <string name="setup_progress_flathub">Adding Flathub</string>
     <string name="setup_progress_flathub_retry">Adding Flathub (attempt %1$d of %2$d)</string>
@@ -80,6 +79,10 @@
     <string name="mobile_data_text">This connection is metered. Installing or updating can download hundreds of MB.</string>
     <string name="mobile_data_download">Download</string>
     <string name="mobile_data_blocked">Downloads on mobile data are off. Change this in Flatdroid\'s settings under Flatpak.</string>
+    <string name="metered_pause_title">Continue on mobile data?</string>
+    <string name="metered_pause_text">The connection is metered now, so the download is paused.</string>
+    <string name="metered_continue">Continue on mobile data</string>
+    <string name="metered_wait_wifi">Wait for Wi-Fi</string>
     <string name="settings_use_default">Use the default</string>
     <string name="settings_logline">Install, update, and launch Flatpaks on Android.</string>
     <string name="overview_time_used">Time in apps</string>
@@ -119,7 +122,16 @@
     <string name="storage_part_runtimes">Runtimes</string>
     <string name="storage_part_apps">Apps</string>
     <string name="storage_part_app_data">App data</string>
+    <string name="app_settings_xwayland">Xwayland</string>
+    <string name="app_settings_xwayland_hint">Offers X11 through Xwayland while the app runs on Wayland. Useful for apps which start X11 children. Runs worse than Force X11.</string>
+    <string name="app_settings_xwayland_x11_hint">Runs the app in a Wayland session through Xwayland instead of Xvnc. Uses more memory and the Interface size is not available.</string>
+    <string name="app_settings_terminal">Terminal</string>
+    <string name="app_settings_terminal_hint">Shell access to the app home under the same permissions as the app.</string>
+    <string name="app_settings_open_terminal">Open app shell</string>
+    <string name="app_settings_app_home_hint">Move files between the app home, and Android\'s storage.</string>
+    <string name="app_settings_app_data_hint">The data the app itself maintains between sessions. This could include it\'s own settings, information from previous sessions, etc.</string>
     <string name="storage_part_home">App home</string>
+    <string name="storage_home_files">Files in app home</string>
     <string name="storage_part_homes">App homes</string>
     <string name="storage_part_cache">Cache</string>
     <string name="storage_part_other">Flatdroid environment</string>
@@ -167,7 +179,7 @@
     <string name="settings_page_overview">Overview</string>
     <string name="settings_page_defaults">Per-app Defaults</string>
     <string name="settings_page_display">Display</string>
-    <string name="settings_page_devices">Audio &#38; Camera</string>
+    <string name="settings_page_devices">Audio &#38; Video</string>
     <string name="settings_page_security">Security &#38; Privacy</string>
     <string name="settings_page_flatpak">Flatpak</string>
     <string name="settings_page_storage">Storage</string>
@@ -192,7 +204,6 @@
     <string name="settings_open">Settings</string>
     <string name="settings_section_danger">Danger zone</string>
 
-    <string name="terminal_title">Alpine terminal</string>
     <string name="terminal_ctrl_c">(Ctrl-C sent; press X again to force-stop)</string>
     <string name="terminal_force_stopping">(force-stopping)</string>
     <string name="terminal_timed_out">(timed out)</string>
@@ -210,8 +221,8 @@
     <string name="reset_keep">Keep installed Flatpaks</string>
     <string name="reset_remove">Remove Flatpaks, keep app data</string>
     <string name="reset_wipe">Wipe everything</string>
-    <string name="reset_keep_hint">Flatpaks and their data (settings, homes, etc) stay downloaded within Flatdroid to be used again after the reset. Caches are cleared.</string>
-    <string name="reset_remove_hint">Flatpaks and all runtimes are removed, however their data stays (settings, home, etc). Caches are cleared.</string>
+    <string name="reset_keep_hint">Flatpaks and their data (settings, homes, etc) stay downloaded within Flatdroid to be used again after the reset. Alpine packages you added are downloaded and added again.</string>
+    <string name="reset_remove_hint">Flatpaks and all runtimes are removed, however their data stays (settings, home, etc).</string>
     <string name="reset_wipe_hint">Everything in Flatdroid is wiped (Alpine, Flatpak apps and data), and you start from a clean slate. The only thing that remains the same is Flatdroid\'s own global settings.</string>
     <string name="reset_confirm">Reset</string>
     <string name="cancel">Cancel</string>
@@ -237,6 +248,10 @@
     <string name="dismiss">Close</string>
 
     <string name="install_title">Install from Flathub</string>
+    <string name="alpine_install_title">Add Alpine packages</string>
+    <string name="alpine_install_text">Enter Alpine package names, separated by spaces. Programs among them show on Home with your apps.</string>
+    <string name="alpine_install_label">Package names</string>
+    <string name="alpine_install_not_names">Not a package name: %1$s</string>
     <string name="install_text">Enter the app\'s ID, as shown on its Flathub page. Separate several IDs with spaces to install them together.</string>
     <string name="install_id_label">App IDs</string>
     <string name="install_not_an_id">Not an app ID: %1$s. An ID looks like org.xfce.mousepad.</string>
@@ -273,6 +288,7 @@
     <string name="browse_screenshots_mobile_data">Screenshots aren\'t loaded on mobile data, as set under Flatpak in Flatdroid\'s settings.</string>
     <string name="browse_filter_verified">Verified</string>
     <string name="browse_filter_runtimes">Uses installed runtimes</string>
+    <string name="browse_filter_not_proprietary">Not proprietary</string>
     <string name="browse_sort_popular">Popular</string>
     <string name="browse_sort_name">Name</string>
     <string name="browse_sort_added">Recently added</string>
@@ -327,9 +343,13 @@
     <string name="task_check_progress">Checking %1$s: %2$d/%3$d</string>
     <string name="task_log_changed">changed in %1$s: %2$s</string>
     <string name="task_log_removed_file">removed in %1$s: %2$s</string>
-    <string name="task_update_files_changed">Not updating: files of %1$s changed since they were installed, and an update would keep them. Start an affected app to reinstall what changed.</string>
-    <string name="task_reinstall_not_restored">Reinstalling didn\'t restore the changed files of %1$s: Flatpak reused its own local copy, which holds the same changes. Don\'t start the affected apps.</string>
-    <string name="task_extra_data_changed_files">An extra-data script changed files of %1$s, which it may not. Reinstall the affected apps and don\'t start them before.</string>
+    <string name="task_update_files_changed">Not updating: files of %1$s changed since they were installed.</string>
+    <string name="task_reinstall_not_restored">Reinstalling didn\'t restore the changed files of %1$s.</string>
+    <string name="task_restoring">Reinstalling changed packages</string>
+    <string name="task_reinstall_offline">No network connection, so reinstalling %1$s did not finish.</string>
+    <string name="task_log_not_in_catalog">%1$s is not in Flathub\'s catalog, so it is not reinstalled.</string>
+    <string name="task_reinstalling_afresh">Uninstalling to install again</string>
+    <string name="task_extra_data_changed_files">An extra-data script changed files of %1$s, which it is not allowed to.</string>
     <string name="done_channel">Finished tasks</string>
     <plurals name="tasks_done">
         <item quantity="one">%1$d task done</item>
@@ -346,8 +366,12 @@
     <string name="task_queue_clear_all">Remove all</string>
     <string name="queued_install">Install %1$s</string>
     <string name="queued_uninstall">Uninstall %1$s</string>
+    <string name="queued_alpine_install">Add Alpine packages: %1$s</string>
+    <string name="queued_alpine_remove">Remove Alpine packages: %1$s</string>
     <string name="queued_install_group">Install</string>
     <string name="queued_uninstall_group">Uninstall</string>
+    <string name="queued_alpine_install_group">Add Alpine packages</string>
+    <string name="queued_alpine_remove_group">Remove Alpine packages</string>
     <string name="queued_reinstall">Reinstall %1$s</string>
     <string name="queued_remove_runtime">Uninstall the runtime %1$s</string>
     <string name="queued_update_all">Update all apps</string>
@@ -378,7 +402,14 @@
     <string name="task_extra_data_failed">%1$s couldn\'t unpack its extra data (exit %2$d). Reinstalling may help.</string>
     <string name="task_cleaning_up">Cleaning up Flatpak\'s storage</string>
     <string name="task_cancelling">Cancelling… (letting Flatpak stop cleanly)</string>
+    <string name="task_paused_metered">Paused on mobile data</string>
+    <string name="task_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="task_log_metered_paused">(paused: the connection is metered)</string>
+    <string name="task_log_metered_goes_on">(going on)</string>
     <string name="task_timed_out">Timed out</string>
+    <string name="task_alpine_installing">Adding Alpine packages: %1$s</string>
+    <string name="task_alpine_removing">Removing Alpine packages: %1$s</string>
+    <string name="task_alpine_own_package">%1$s is one of Flatdroid\'s own packages and cannot be removed</string>
     <string name="task_log_done">(done)</string>
     <string name="task_log_failed">(%1$s)</string>
     <string name="task_log_cleanup_failed">(clean-up failed: %1$s)</string>
@@ -397,6 +428,7 @@
     </plurals>
     <string name="task_log_baselines_at_launch">Baselines not recorded yet are recorded when each app next starts.</string>
     <string name="task_log_retrying">Trying again after the repair</string>
+    <string name="task_log_network_retry">The network changed: trying again</string>
     <plurals name="task_log_removed_broken">
         <item quantity="one">(removed %1$d file whose content was gone)</item>
         <item quantity="other">(removed %1$d files whose content was gone)</item>
@@ -404,7 +436,7 @@
     <string name="log_top">Top</string>
     <string name="log_bottom">Bottom</string>
     <string name="settings_viewer">Show apps in</string>
-    <string name="settings_viewer_hint">The chosen VNC viewer for interacting with Flatpaks. Flatdroid\'s viewer is recommended due to its better security, resource usage, and compatibility with Flatdroid\'s features. However, external VNC viewer apps are supported. An app with no window open is paused only in Flatdroid\'s viewer, and only on Wayland.</string>
+    <string name="settings_viewer_hint">The chosen VNC viewer for interacting with Flatpaks. Flatdroid\'s viewer is recommended due to its better security, resource usage, and compatibility with Flatdroid\'s features. However, external VNC viewer apps are supported.</string>
     <string name="settings_viewer_flatdroid">Flatdroid\'s viewer</string>
     <string name="settings_viewer_external_warning">WARNING: The display is reachable on localhost:%1$d of this phone, so any app can try to connect. While Flatdroid\'s viewer uses an unreachable private socket.</string>
     <string name="settings_viewer_none">None chosen</string>
@@ -430,19 +462,37 @@
     <string name="session_channel">Running app</string>
     <string name="session_checking_files">Checking: %1$s</string>
     <string name="session_listing_files">Listing: %1$s</string>
-    <string name="session_files_changed">Some files changed since this app was installed, so it was not started. Another app may have altered them. Reinstall restores the affected packages.</string>
-    <string name="session_files_changed_item" tools:ignore="PluralsCandidate">• %1$s: %2$d changed, %3$d removed</string>
+    <string name="session_files_changed">Some files changed since this app was installed, so it was not started. Another app may have altered them. Reinstall downloads the changed packages again.</string>
+    <string name="files_changed_package" tools:ignore="PluralsCandidate">%1$s (%2$s): %3$d changed, %4$d removed</string>
+    <string name="files_changed_kind_app">app</string>
+    <string name="files_changed_kind_runtime">runtime</string>
+    <string name="files_changed_removed_path">%1$s (removed)</string>
+    <string name="files_changed_keep">Keep changes</string>
+    <string name="files_changed_keep_title">Keep the changed files?</string>
+    <string name="files_changed_keep_text">The file check then takes them as the originals and stops reporting them. If another app made the changes, they stay in what runs. Keep only changes you made yourself.</string>
+    <string name="update_files_changed_title">Files changed before the update</string>
+    <string name="update_files_changed_text">These files changed since they were installed, so nothing was updated. Another app may have altered them. Reinstall downloads the changed packages again, then the update runs.</string>
+    <string name="update_files_changed_reinstall">Reinstall and update</string>
     <string name="session_reinstall">Reinstall</string>
+    <string name="reinstall_failed_title">Reinstalling did not finish</string>
+    <string name="reinstall_failed_text">These packages are still changed or missing. Reinstall tries again.</string>
+    <string name="files_changed_missing_package" tools:ignore="PluralsCandidate">%1$s (%2$s): not installed</string>
+    <string name="extra_data_restored_title">Changed files restored</string>
+    <string name="extra_data_restored_text">While %1$s unpacked extra data, files of %2$s changed. Flatdroid reinstalled them, so there is nothing you need to do.</string>
     <string name="session_skip_check">Skip check</string>
     <string name="files_changed_title">%1$s\'s files changed</string>
     
-    <string name="session_mic_channel">Permission requests</string>
+    <string name="session_ask_channel">Permission requests</string>
     <string name="mic_request_title">%1$s wants to use the microphone</string>
-    <string name="mic_request_notification">Your answer holds until the app is closed. Swiping this away denies it.</string>
+    <string name="screen_request_title">%1$s wants to share your screen</string>
+    <string name="camera_request_title">%1$s wants to use the camera</string>
+    <string name="ask_request_notification">Your answer holds until the app is closed. Swiping this away denies it.</string>
     <string name="mic_launch_title">Allow %1$s to use the microphone?</string>
     <string name="mic_launch_text">Notifications are off, so Flatdroid can\'t ask when the app records. Your answer holds until the app is closed.</string>
-    <string name="mic_allow">Allow</string>
-    <string name="mic_deny">Deny</string>
+    <string name="camera_launch_title">Allow %1$s to use the camera?</string>
+    <string name="camera_launch_text">Notifications are off, so Flatdroid can\'t ask when the app uses a camera. Your answer holds until the app is closed.</string>
+    <string name="ask_allow">Allow</string>
+    <string name="ask_deny">Deny</string>
     <string name="session_starting">Starting…</string>
     <string name="session_opening">Opening…</string>
     <string name="viewer_opening">Opening %1$s…</string>
@@ -470,7 +520,7 @@
     <string name="session_username">Username: %1$s</string>
     <string name="session_copy_password">Copy password</string>
     <string name="session_open_viewer">Open viewer</string>
-    <!-- Flatdroid's own viewer: the app itself is what opens. -->
+    <!-- Flatdroid\'s own viewer: the app itself is what opens. -->
     <string name="session_open_app">Open app</string>
     <string name="session_stop">Stop</string>
     <string name="session_ended">%1$s has closed.</string>
@@ -483,6 +533,7 @@
     <string name="session_log_title">App output</string>
     <string name="session_reading_metadata">Reading the app\'s metadata…</string>
     <string name="session_preparing_files">Preparing files…</string>
+    <string name="session_unpacking_extra_data">Unpacking extra data…</string>
     <string name="session_starting_display">Starting…</string>
     <string name="session_relaunching_newer_flags">Relaunching with newer Electron\'s flags</string>
     <string name="launch_not_installed">%1$s is not installed</string>
@@ -491,9 +542,9 @@
     <string name="launch_wrong_arch">%1$s is built for %2$s, not %3$s; this app can\'t run here</string>
     <string name="launch_bind_replaced">%1$s was replaced by a link or is missing; not launching. Reinstalling the app recreates it.</string>
     <string name="launch_display_failed">The display did not start</string>
-    <string name="launch_needs_terminal">This app runs in a terminal, which Flatdroid doesn\'t have</string>
     <string name="launch_app_changed">The app changed while it was running</string>
     <string name="session_relaunching_without_flatpak_info">Relaunching without /.flatpak-info</string>
+    <string name="session_relaunching_x11">Relaunching with X11</string>
     <string name="launch_newer_flags_failed">The app failed with and without newer Electron\'s flags (exit %1$d)</string>
 
     <string name="electron_title">Download Electron for this device?</string>
@@ -501,6 +552,34 @@
     <string name="electron_cannot">%1$s comes with Electron built for %2$s, which can\'t run on this device, and it can\'t be replaced: %3$s</string>
     <string name="electron_download">Download</string>
     <string name="electron_preparing">Preparing Electron</string>
+    <string name="launch_terminal_failed">The app\'s terminal didn\'t start</string>
+    <string name="terminal_exited">Exited with code %1$d. Press Enter to close</string>
+    <string name="terminal_ended">Ended by %1$s. Press Enter to close</string>
+    <string name="alpine_shell">Alpine shell</string>
+    <string name="alpine_package_label">Alpine package %1$s</string>
+    <string name="security_alpine_safe_launch">Alpine safe launch</string>
+    <string name="security_alpine_safe_launch_hint">Alpine programs can change Alpine\'s own files, which Flatdroid runs later with more access. Flatdroid records those files before each Alpine program starts and compares them when it ends. Off, a change goes unnoticed.</string>
+    <string name="alpine_changed_title">Alpine was changed</string>
+    <string name="alpine_changed_text">While %1$s ran, these of Alpine\'s files changed. Nothing will run until you make a decision. Reinstalling Alpine keeps your Flatpaks and Alpine apps (reinstalled after), it just takes some time.</string>
+    <string name="alpine_changed_more">and %1$d more</string>
+    <string name="alpine_changed_reinstall">Reinstall Alpine</string>
+    <string name="alpine_changed_refused">An Alpine program changed Alpine\'s files. Reinstall Alpine or keep it first.</string>
+    <string name="launch_alpine_program_missing">This Alpine program isn\'t installed any more.</string>
+    <string name="session_checking_alpine">Recording Alpine\'s files</string>
+    <string name="settings_open_alpine_shell">Open Alpine shell</string>
+    <string name="settings_alpine_shell_hint">A terminal in Alpine, the Linux system Flatdroid installs apps with. It can add and remove Alpine\'s packages.</string>
+    <string name="settings_alpine_shell_user">Alpine shell runs as</string>
+    <string name="settings_alpine_shell_user_hint">Root can add and remove Alpine\'s packages. The app user is the one Flatdroid\'s helpers run as. The shell sees all of Alpine and Flatpak\'s installation either way.</string>
+    <string name="settings_alpine_shell_root">Root</string>
+    <string name="settings_alpine_shell_app_user">App user</string>
+    <string name="packages_x11_title">Download X11?</string>
+    <string name="packages_x11_text">%1$s needs X11, which Flatdroid downloads the first time an app needs it (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_terminal_title">Download a terminal?</string>
+    <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_metered">You\'re on mobile data.</string>
+    <string name="packages_adding_x11">Downloading X11</string>
+    <string name="packages_adding_terminal">Downloading the terminal</string>
+    <string name="packages_failed">Couldn\'t download the packages: %1$s</string>
     <string name="electron_version_unknown">Its Electron version could not be read.</string>
     <string name="electron_native_modules">It has native modules built for %1$s, which another Electron can\'t load.</string>
     <string name="electron_step_checksums">Downloading Electron\'s checksums</string>
@@ -524,13 +603,36 @@
     <string name="app_settings_always_allow_microphone">Always allow microphone</string>
     <string name="app_settings_always_allow_microphone_hint">Uses Android\'s microphone whenever the app records, without asking.</string>
     <string name="app_settings_camera">Camera</string>
-    <string name="app_settings_camera_hint">The app can use the phone\'s cameras whenever it runs, without asking. Works with apps that use Flatpak\'s camera portal.</string>
+    <string name="app_settings_camera_hint">When the app first uses a camera, you are prompted to allow or deny it until the app is closed.</string>
+    <string name="app_settings_video">Video</string>
+    <string name="app_settings_video_hint">How the camera and the screen reach the app.</string>
+    <string name="app_settings_video_off">Turn on the camera or the screen first.</string>
+    <string name="app_settings_video_automatic">Automatic</string>
+    <string name="app_settings_video_device">Video device</string>
+    <string name="app_settings_video_portal">Camera portal</string>
+    <string name="app_settings_video_automatic_device">\nThis app gets a video device, which uses the least CPU.</string>
+    <string name="app_settings_video_automatic_portal">\nThis app gets the camera portal.</string>
+    <string name="app_settings_video_automatic_none">\nThis app gets video once it asks for it, from its next launch.</string>
+    <string name="app_settings_video_device_hint">\nFor apps that open cameras themselves. Uses the least CPU.</string>
+    <string name="app_settings_video_portal_hint">\nFor apps that use Flatpak\'s camera portal. Runs about 10 more processes.</string>
+    <string name="app_settings_screen">Screen</string>
+    <string name="app_settings_screen_hint">Shares Android\'s screen as a camera. Each time the app uses it, you are prompted, then Android asks too. Sharing stops a few seconds after the app stops using it.</string>
+    <string name="app_settings_screen_needs_hidden">Turn on Continue while hidden first. A share would stop while the app is paused.</string>
+    <string name="app_settings_screen_android_denied">Android didn\'t allow Flatdroid to share the screen.</string>
+    <string name="camera_portal_next_launch">This app asked for a camera. Open it again to use one.</string>
+    <string name="link_too_soon">The app opened links too quickly. Flatdroid opened only the first.</string>
+    <string name="app_settings_always_allow_camera">Always allow camera</string>
+    <string name="app_settings_always_allow_camera_hint">Uses Android\'s cameras whenever the app wants them, without asking.</string>
     <string name="app_settings_camera_none">This device has no camera Flatdroid can use.</string>
     <string name="app_settings_camera_android_denied">Android didn\'t allow Flatdroid to use the camera.</string>
     <string name="app_settings_camera_frame_rate">Camera frame rate</string>
     <string name="app_settings_camera_frame_rate_value" tools:ignore="PluralsCandidate">%1$d frames per second</string>
     <string name="app_settings_camera_frame_rate_high">\nSome apps don\'t recognize cameras above 30 frames per second. If a camera is missing, it is likely due to this.</string>
     <string name="app_settings_camera_resolution">Camera resolution</string>
+    <string name="app_settings_screen_resolution">Screen resolution</string>
+    <string name="app_settings_screen_scale_value">%1$d%% (%2$d×%3$d)</string>
+    <string name="app_settings_screen_resolution_hint">The size of the screen when an app uses it as a camera. Larger sizes use more CPU, and an app that records video in software may not keep up.</string>
+    <string name="app_overrides_screen_off">Turn on the app\'s screen under Permissions first.</string>
     <string name="app_settings_camera_resolution_value">%1$dp</string>
     <string name="app_settings_camera_resolution_full">Full camera resolution (%1$s)</string>
     <string name="app_settings_camera_resolution_hint">Larger sizes use more CPU. The sizes listed are the ones the phone\'s cameras give at the chosen frame rate. A camera that can\'t run at the chosen size uses the nearest one it can.</string>
@@ -538,6 +640,7 @@
     <string name="camera_back">Back camera</string>
     <string name="camera_front">Front camera</string>
     <string name="camera_external">External camera</string>
+    <string name="camera_screen">Screen</string>
     <string name="app_settings_microphone_android_denied">Android didn\'t allow Flatdroid to use the microphone.</string>
     <string name="app_settings_whole_dev">All of /dev</string>
     <string name="app_settings_whole_dev_hint">Gives the app every device node the phone has, including Android\'s Binder, through which it can call Android\'s system services as Flatdroid.</string>
@@ -551,7 +654,7 @@
     <string name="app_settings_rendering_automatic">Automatic</string>
     <string name="app_settings_rendering_software">Software</string>
     <string name="app_settings_rendering_gl">OpenGL</string>
-    <string name="app_settings_rendering_hint">How GTK 4 and Qt Quick apps draw. Software needs less memory and CPU, but sacrifices compatibility, and performs worse with cameras. Automatic turns on OpenGL when camera permissions are on.</string>
+    <string name="app_settings_rendering_hint">How GTK 4 and Qt Quick apps draw. Software needs less memory and CPU, but sacrifices compatibility, and performs worse with cameras. Automatic turns on OpenGL for apps that use a camera.</string>
     <string name="app_settings_interface_size_hint">Draws the app\'s text and controls larger or smaller. Older apps run better at 100% or 200%.</string>
     <string name="app_settings_force_x11">Force X11</string>
     <string name="app_settings_force_x11_hint">Runs the app on X11 instead of Wayland, using more CPU. Try X11 if the app misbehaves.</string>
@@ -562,6 +665,7 @@
     <string name="uninstall_button">Uninstall…</string>
     <string name="uninstall_title">Uninstall %1$s?</string>
     <string name="uninstall_text">The app is removed, along with runtimes no other app uses unless you keep them.</string>
+    <string name="uninstall_alpine_text">Its Alpine package is removed, along with the packages only it needed.</string>
     <string name="uninstall_delete_data">Also delete its settings, data and files</string>
     <string name="uninstall_keep_runtimes">Keep runtimes no other app uses (update removes them)</string>
     <string name="uninstall_confirm">Uninstall</string>
@@ -679,12 +783,9 @@
     <string name="clash_replace">Replace</string>
     <string name="clash_keep_both">Keep both</string>
     <string name="clash_skip">Skip</string>
-    <string name="storage_saving">Saving files in Download</string>
-    <string name="storage_saved_title">Files saved</string>
-    <plurals name="storage_saved">
-        <item quantity="one">Saved %1$d file in Download</item>
-        <item quantity="other">Saved %1$d files in Download</item>
-    </plurals>
+    <string name="storage_saving">Exporting files</string>
+    <string name="storage_saved_one_title">File saved</string>
+    <string name="storage_saved_open">Saved as %1$s. Tap to open it.</string>
     <plurals name="storage_adopted">
         <item quantity="one">%1$d file already in the shared home is now Flatdroid\'s, where it is.</item>
         <item quantity="other">%1$d files already in the shared home are now Flatdroid\'s, where they are.</item>
@@ -710,6 +811,7 @@
     <string name="storage_no_private_home">%1$s has no app home yet.</string>
     <string name="storage_home_zip">%1$s app home %2$s.zip</string>
     <string name="storage_settings_zip">%1$s settings %2$s.zip</string>
+    <string name="storage_home_files_zip">%1$s files %2$s.zip</string>
     <string name="storage_flatdroid_settings_zip">Flatdroid settings %1$s.zip</string>
     <string name="storage_exporting_home">Exporting %1$s\'s app home</string>
     <string name="storage_exporting_settings">Exporting %1$s\'s app data</string>
@@ -752,6 +854,13 @@
     <string name="security_level_hardened_hint">Narrows what apps can reach as far as Flatdroid can. Slower, and some apps may lose features.</string>
     <string name="security_level_custom_hint">Your own selected settings.</string>
     <string name="security_not_sandboxed">Flatpaks are not sandboxed at any level. Any Flatpak may read and change any other Flatpak.</string>
+    <string name="performance_level">Performance</string>
+    <string name="performance_level_battery">Battery</string>
+    <string name="performance_level_balanced">Balanced</string>
+    <string name="performance_level_quality">Quality</string>
+    <string name="performance_level_battery_hint">Smaller screens for apps, smaller and slower camera frames, and fewer animations. Uses less CPU and battery.</string>
+    <string name="performance_level_balanced_hint">Flatdroid\'s balance of quality and battery use.</string>
+    <string name="performance_level_quality_hint">Full-size screens for apps, 60 frames per second, low latency and higher quality sound, and larger camera frames. Uses more CPU and battery.</string>
     <string name="security_change_later">You may change each setting yourself later.</string>
     <string name="security_hide_helpers">Hide helper processes</string>
     <string name="security_hide_helpers_hint">Blocks apps from opening the memory of Flatdroid\'s helpers through /proc. Helper processes started after the app aren\'t covered.</string>
@@ -766,6 +875,7 @@
     <string name="security_hide_screen_hint">Flatdroid\'s screens can\'t be captured. Screenshots, screen recordings, and the recent apps list see nothing.</string>
     <string name="security_android_fonts">Share Android\'s fonts</string>
     <string name="security_share_clipboard">App default: share Android clipboard</string>
+    <string name="security_app_notifications">App default: notifications</string>
     <string name="security_check_files">Safe launch</string>
     <string name="security_check_files_hint">When an app starts, Flatdroid compares its files to a known baseline in order to check for tampering. Baselines are updated on install/update. This causes launches to take a few seconds longer. Turning this off drops all baselines.</string>
     <string name="baseline_choice_title">Record a baseline?</string>
@@ -774,20 +884,28 @@
     <string name="baseline_choice_reinstall">Reinstall all apps</string>
     <string name="baseline_choice_record_now">Record now</string>
     <string name="baseline_choice_first_launch">At first launch</string>
-    <string name="settings_terminal_filter">Filter the terminal\'s commands</string>
-    <string name="settings_terminal_during_session">Terminal while an app runs</string>
-    <string name="settings_terminal_during_session_hint">Lets the terminal run commands while an app runs, and apps start while a command runs. A running app can take over those commands and run its own code in Alpine\'s proot, with everything Alpine reaches.</string>
+    <string name="settings_shell_filter">Filter the Alpine shell</string>
     <string name="app_running_settings">Stop the app to change its settings.</string>
+    <!-- Home-screen shortcuts to apps. -->
+    <string name="shortcut_add">Add to home screen</string>
+    <string name="shortcut_failed">The home screen didn\'t take the shortcut.</string>
+    <string name="shortcut_not_installed">Not installed in Flatdroid</string>
+    <string name="shortcut_app_running">%1$s is running. Stop it first.</string>
+    <string name="shortcut_app_asking">Flatdroid is asking about %1$s. Answer it first.</string>
+    <string name="shortcut_busy">Flatdroid is busy. Try again once its task is done.</string>
     <string name="storage_app_running">This app is running. Stop it first.</string>
     <string name="settings_app_running">These settings change Alpine, which can\'t happen while an app runs. Stop the app, then save again.</string>
-    <string name="terminal_app_running">An app is running. Stop it first: a command run now could be taken over by the app (see the developer setting \"Terminal while an app runs\").</string>
-    <string name="settings_terminal_filter_hint">Commands run behind Flatdroid\'s system call filter, as everything else in Alpine does. Off, tools such as strace and gdb work, and so does anything you run there that tries to leave proot.</string>
+    <string name="settings_shell_filter_hint">The shell and setup\'s command field run behind Flatdroid\'s system call filter, as everything else in Alpine does. Off, tools such as strace and gdb work, and so does anything you run there that tries to leave proot.</string>
     <string name="launch_dumpable">Flatdroid couldn\'t make its own process non-dumpable, so an app could read Flatdroid\'s memory. Not starting.</string>
     <string name="launch_filter_refused">Flatdroid couldn\'t put its system call filter in place, so it started nothing.</string>
     <string name="app_settings_web_content">This app shows web content without Chromium\'s sandbox: a page it opens can reach everything the app can.</string>
     <string name="app_settings_audio_requested_off">The app asks for sound; your security level keeps it off until you turn it on.</string>
     <string name="app_settings_clipboard">Clipboard</string>
     <string name="app_settings_clipboard_hint">Copy and paste between the app and Android.</string>
+    <string name="app_settings_notifications">Notifications</string>
+    <string name="app_notifications_channel">App notifications</string>
+    <string name="app_notifications_quiet_channel">App notifications, low urgency</string>
+    <string name="app_settings_notifications_hint">The app\'s notifications show in Android while it runs.</string>
     <string name="app_settings_network">Network</string>
     <string name="app_settings_network_requested">The app asks for network access.</string>
     <string name="app_settings_network_requested_off">The app asks for network access; your security level keeps it off until you turn it on.</string>

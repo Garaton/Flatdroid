@@ -15,6 +15,12 @@ import com.garathon.flatdroid.ui.home.Unused
 object StorageConfirm {
     fun app(appId: String, action: StorageAction) = "app:$appId:${action.name}"
 
+    /** The app actions that ask first: they replace or delete files. */
+    val ASKS_FIRST = setOf(
+        StorageAction.IMPORT_HOME, StorageAction.RESET_HOME, StorageAction.IMPORT_SETTINGS,
+        StorageAction.RESET_SETTINGS, StorageAction.DELETE_HOME, StorageAction.DELETE_SETTINGS,
+    )
+
     const val CLEAR_APP_DATA = "clearAppData"
     const val CLEAR_HOMES = "clearHomes"
     const val IMPORT_ALL_HOMES = "importAllHomes"
@@ -56,7 +62,8 @@ fun StorageConfirmDialog(
             StorageAction.IMPORT_SETTINGS -> Triple(R.string.app_settings_import_settings_title, R.string.app_settings_import_settings_text, R.string.storage_import)
             StorageAction.DELETE_HOME -> Triple(R.string.storage_delete_home_title, R.string.storage_delete_home_text, R.string.storage_delete)
             StorageAction.DELETE_SETTINGS -> Triple(R.string.storage_delete_app_data_title, R.string.storage_delete_app_data_text, R.string.storage_delete)
-            else -> Triple(R.string.app_settings_reset_app_settings_title, R.string.app_settings_reset_app_settings_text, R.string.storage_reset)
+            StorageAction.RESET_SETTINGS -> Triple(R.string.app_settings_reset_app_settings_title, R.string.app_settings_reset_app_settings_text, R.string.storage_reset)
+            else -> return
         }
         ConfirmDialog(
             stringResource(title, nameOf(appId)), stringResource(text), stringResource(button),

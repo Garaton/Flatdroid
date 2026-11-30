@@ -10,7 +10,7 @@
 set -eu
 
 PROOT_REPO=https://github.com/termux/proot.git
-PROOT_COMMIT=4a27ca61ff7a800cdcac3bc616929bba7a484c74 # v5.1.107.97
+PROOT_COMMIT=0e4287546a7df1a7f4395c75f7eca8b62d5f2cc9 # master, 2026-11-23 (after v5.1.107.102)
 TALLOC_VERSION=2.5.0
 TALLOC_SHA256=912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007
 API=24
@@ -69,7 +69,7 @@ cd "$WORK"
 tar xzf "$TALLOC_TGZ"
 T=$WORK/talloc-$TALLOC_VERSION
 mkdir -p "$T/bin/default"
-cp "$HERE/talloc-config.h" "$T/bin/default/config.h"
+cp "$HERE/proot/talloc-config.h" "$T/bin/default/config.h"
 mkdir -p "$WORK/talloc/lib" "$WORK/talloc/include"
 for f in talloc.c lib/replace/replace.c; do
     $CC $HARDEN_CFLAGS -D__STDC_WANT_LIB_EXT1__=1 -I"$T/bin/default" -I"$T/lib/replace" -I"$T" -c "$T/$f" \
@@ -84,8 +84,8 @@ cd "$WORK/proot"
 git fetch -q --depth 1 --tags "$PROOT_REPO" "$PROOT_COMMIT"
 git checkout -q FETCH_HEAD
 [ "$(git rev-parse HEAD)" = "$PROOT_COMMIT" ] || { echo "proot commit mismatch" >&2; exit 1; }
-# Our patches to the pinned proot, in name order (see native/patches/README.md).
-for patch in "$HERE"/patches/proot-*.patch; do
+# Our patches to the pinned proot, in name order (see native/proot/README.md).
+for patch in "$HERE"/proot/patches/proot-*.patch; do
     [ -e "$patch" ] || continue
     git apply --whitespace=nowarn "$patch" || { echo "patch failed: $patch" >&2; exit 1; }
     echo "applied $(basename "$patch")"

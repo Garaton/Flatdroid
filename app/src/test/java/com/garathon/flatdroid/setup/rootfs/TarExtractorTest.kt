@@ -110,6 +110,17 @@ class TarExtractorTest {
         assertEquals("keep", precious.readText())
     }
 
+    @Test
+    fun deleteTreeRemovesReadOnlyDirectories() {
+        val tree = tmp.newFolder("tree")
+        val dir = File(tree, "payload").apply { mkdirs() }
+        File(dir, "base.apk").writeText("x")
+        JvmTarFs.chmod(File(dir, "base.apk"), 0x124)
+        JvmTarFs.chmod(dir, 0x16d)
+        JvmTarFs.deleteTree(tree)
+        assertFalse(tree.exists())
+    }
+
     @Test(expected = java.io.EOFException::class)
     fun truncatedArchiveFails() {
         val dest = tmp.newFolder("root")

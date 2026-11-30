@@ -45,9 +45,10 @@ class GuestFilesTest {
         assertTrue("<maximized>yes</maximized>" in rc)
         assertTrue("type=\"normal\"" in rc)
         assertTrue("<decor>" !in rc)
-        // No minimise button (I); the empty desktop lists windows.
+        // No minimise button (I); the empty desktop brings minimised windows back, with no window list.
         assertTrue("<titleLayout>NLMC</titleLayout>" in rc)
-        assertTrue("<context name=\"Root\"><mousebind button=\"Left\" action=\"Press\"><action name=\"ShowMenu\"><menu>client-list-combined-menu</menu>" in rc)
+        assertTrue("<context name=\"Root\"><mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><iconified>yes</iconified><then><action name=\"Focus\"/>" in rc)
+        assertFalse("ShowMenu" in rc)
         val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(rc.byteInputStream())
         assertEquals(8 + 6, doc.getElementsByTagName("context").length)
     }
@@ -74,6 +75,28 @@ class GuestFilesTest {
         assertTrue(proc.keys.all { it.startsWith("/proc/") })
         assertEquals("37\n", proc.getValue("/proc/sys/kernel/cap_last_cap"))
         assertTrue(proc.keys.containsAll(GuestFiles.REAL_PROC))
+        // No PCI devices: an empty list, which libpci reads as none.
+        assertEquals("", proc.getValue(GuestFiles.PCI_DEVICES))
+    }
+
+    @Test
+    fun bootIdLastsOneBoot() {
+        val id = "6f1c2a52-3b0e-4d6a-9f3e-0a1b2c3d4e5f"
+        val record = GuestFiles.bootIdRecord(1_700_000_000, id)
+        assertEquals(id, GuestFiles.storedBootId(record, 1_700_000_000))
+        assertEquals(id, GuestFiles.storedBootId(record, 1_700_000_002))
+        assertEquals(id, GuestFiles.storedBootId(record, 1_699_999_998))
+        // Another boot.
+        assertEquals(null, GuestFiles.storedBootId(record, 1_700_000_600))
+        assertEquals(null, GuestFiles.storedBootId(null, 1_700_000_000))
+        assertEquals(null, GuestFiles.storedBootId("1700000000 not-an-id\n", 1_700_000_000))
+        assertEquals(null, GuestFiles.storedBootId("garbage", 1_700_000_000))
+        // With Android's boot count, the clock moving doesn't matter, and the count alone tells a new boot.
+        val counted = GuestFiles.bootIdRecord(1_700_000_000, id, 12)
+        assertEquals(id, GuestFiles.storedBootId(counted, 1_700_003_600, 12))
+        assertEquals(null, GuestFiles.storedBootId(counted, 1_700_000_000, 13))
+        // A record from before the count was stored: the boot time decides.
+        assertEquals(id, GuestFiles.storedBootId(record, 1_700_000_001, 12))
     }
 
     @Test
@@ -90,6 +113,11 @@ class GuestFilesTest {
         assertFalse("<default/></keyboard>" in rc || "<keyboard><default" in rc)
         assertTrue("serverDecoration=\"no\"" in rc)
         assertFalse("serverDecoration" in GuestFiles.labwcRc(titleBars = true))
+        // The empty desktop only brings minimised windows back: no window list with its desktops, no default menu.
+        assertFalse("client-list-combined-menu" in rc)
+        assertTrue("<context name=\"Root\"><mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/><then><action name=\"Focus\"/>" in rc)
+        assertTrue("<mousebind button=\"Right\" action=\"Press\"><action name=\"None\"/>" in rc)
+        javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(rc.byteInputStream())
     }
 
     @Test
@@ -118,5 +146,19 @@ class GuestFilesTest {
         org.junit.Assert.assertEquals("2.00", com.garathon.flatdroid.session.helpers.SessionScript.scale(200))
         org.junit.Assert.assertEquals("0.75", com.garathon.flatdroid.session.helpers.SessionScript.scale(75))
         org.junit.Assert.assertEquals("0.50", com.garathon.flatdroid.session.helpers.SessionScript.scale(50))
+    }
+
+    @Test
+    fun theTerminalRunsNothingTheAppAsksFor() {
+        val ini = GuestFiles.footIni("Pokete\n[url]\nlaunch=/bin/sh", clipboard = false).lines()
+        // A title can't add lines (or sections) of its own.
+        assertTrue("title=Pokete[url]launch=/bin/sh" in ini)
+        assertEquals(1, ini.count { it == "[url]" })
+        for (line in listOf("utmp-helper=none", "osc52=disabled", "launch=/bin/true", "command=/bin/true", "spawn-terminal=none")) assertTrue(line, line in ini)
+        // With the clipboard shared, the app may copy to it, never read it.
+        assertTrue("osc52=copy-enabled" in GuestFiles.footIni("x", clipboard = true).lines())
+        val fonts = GuestFiles.terminalFonts("/run/flatdroid/android-fonts")
+        assertTrue("<dir>/run/flatdroid/android-fonts</dir>" in fonts)
+        assertTrue("<family>Droid Sans Mono</family>" in fonts)
     }
 }

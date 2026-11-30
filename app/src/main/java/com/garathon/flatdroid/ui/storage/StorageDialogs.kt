@@ -7,7 +7,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -17,11 +16,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.stringResource
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.storage.backup.HomeZip
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /** A message with only OK, which (like dismissing it) calls [onClose]. */
 @Composable
 fun MessageDialog(title: String, text: String, onClose: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = { Text(text) },
@@ -35,7 +35,7 @@ fun MessageDialog(title: String, text: String, onClose: () -> Unit) {
  */
 @Composable
 fun TempHomeDialog(appName: String, onExport: () -> Unit, onDelete: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.temp_home_prompt_title, appName)) },
         text = { Text(stringResource(R.string.temp_home_prompt_text)) },
@@ -53,7 +53,7 @@ fun TempHomeDialog(appName: String, onExport: () -> Unit, onDelete: () -> Unit) 
  */
 @Composable
 fun BaselineChoiceDialog(canStartTask: Boolean, onReinstall: () -> Unit, onRecordNow: () -> Unit, onAtFirstLaunch: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.baseline_choice_title)) },
         text = {
@@ -76,7 +76,7 @@ fun ConfirmDialog(
     /** More under the text, such as options that go with the confirmation. */
     extra: @Composable ColumnScope.() -> Unit = {},
 ) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(text); extra() } },
@@ -91,7 +91,7 @@ fun ConfirmDialog(
  */
 @Composable
 fun UnfinishedDialog(title: String, text: String, canContinue: Boolean, onContinue: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = {},
         title = { Text(title) },
         text = { Text(text) },
@@ -106,7 +106,7 @@ fun UnfinishedDialog(title: String, text: String, canContinue: Boolean, onContin
 /** Before extracting a zip into the shared home: what to do with files whose names are taken. */
 @Composable
 fun ClashDialog(onChoice: (HomeZip.Clash) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.clash_title)) },
         text = { Text(stringResource(R.string.clash_unknown)) },
@@ -127,7 +127,7 @@ fun ClashDialog(onChoice: (HomeZip.Clash) -> Unit, onDismiss: () -> Unit) {
  */
 @Composable
 fun HiddenFilesDialog(title: String, text: String, onShowAll: () -> Unit, onAddFiles: () -> Unit, onContinue: () -> Unit) {
-    AlertDialog(
+    FlatdroidAlertDialog(
         onDismissRequest = onContinue,
         title = { Text(title) },
         text = {

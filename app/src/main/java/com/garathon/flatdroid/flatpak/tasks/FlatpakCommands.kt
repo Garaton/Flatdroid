@@ -1,5 +1,7 @@
 package com.garathon.flatdroid.flatpak.tasks
 
+import com.garathon.flatdroid.flatpak.FlatpakInstallation
+import com.garathon.flatdroid.flatpak.FlatpakRef
 import com.garathon.flatdroid.flatpak.InstalledApps
 
 /** Flatpak commands run in Alpine, all on the user installation (/root/.local/share/flatpak). */
@@ -54,18 +56,57 @@ object FlatpakCommands {
         "sh",
     ) + patterns
 
-    // Each ID must pass InstalledApps.isValidId, so it can't be read as an option.
+    // Each ID must pass InstalledApps.isFlatpakId, so it can't be read as an option.
     fun install(ids: List<String>) = listOf(FLATPAK, "--user", "install", "-y", "flathub") + ids.map(::checked)
     fun uninstall(id: String) = uninstall(listOf(id))
     /** Several apps in one transaction. */
     fun uninstall(ids: List<String>) = listOf(FLATPAK, "--user", "uninstall", "-y") + ids.map(::checked)
+
+    /**
+     * Apps and [runtimes] (branches of this architecture) in one transaction, without the refs
+     * Flatpak would add as related: those of a runtime include extensions other runtimes still use
+     * (a runtime's `autodelete` codecs went with it), so [runtimes] lists every one to remove,
+     * the apps' own extensions too.
+     */
+    fun uninstall(ids: List<String>, runtimes: List<FlatpakRef>) =
+        listOf(FLATPAK, "--user", "uninstall", "-y", "--no-related") + ids.map(::checked) +
+            runtimes.map { "runtime/${checked(it.name)}/${it.arch}/${it.branch}" }
     /** Every installed branch of the runtime [id] (its ID is matched exactly: IDs have no glob characters). */
     fun uninstallRuntime(id: String) = uninstallMatching(listOf(checked(id)))
     val update = listOf(FLATPAK, "--user", "update", "-y")
     /** Only Flathub's catalog (AppStream data), nothing installed changes. */
     val updateCatalog = listOf(FLATPAK, "--user", "update", "--appstream", "flathub")
-    /** Re-deploys [refs] (IDs or full refs) from Flathub, replacing their files. */
-    fun reinstall(refs: List<String>) = listOf(FLATPAK, "--user", "install", "--reinstall", "-y", "flathub") + refs
+    /** Flathub's remote, which installs by ID and the catalog use. */
+    const val FLATHUB = "flathub"
+    /** Re-deploys [refs] (IDs or full refs) from [remote], the one they were installed from, replacing their files. */
+    fun reinstall(remote: String, refs: List<String>): List<String> {
+        require(FlatpakInstallation.REMOTE.matches(remote)) { "Not a remote's name: $remote" }
+        return listOf(FLATPAK, "--user", "install", "--reinstall", "-y", remote) + refs
+    }
+    /**
+     * Uninstalls exactly [refs] (full refs) to install them again at once: runtimes apps use too
+     * (`--force-remove`), nothing related to them, and no app's data.
+     */
+    fun uninstallForReinstall(refs: List<String>) =
+        listOf(FLATPAK, "--user", "uninstall", "-y", "--noninteractive", "--force-remove", "--no-related") +
+            refs.map { require(it.startsWith("app/") || it.startsWith("runtime/")) { "Not a Flatpak ref: $it" }; it }
+    /**
+     * Removes [paths] (unfinished deploys, [com.garathon.flatdroid.flatpak.FlatpakInstallation.unfinishedDeploys],
+     * as Alpine sees them) inside Alpine, so link2symlink counts their links down, then their
+     * branch, architecture and ID folders where those are left empty.
+     */
+    fun removeUnfinishedDeploys(paths: List<String>) = listOf(
+        "/bin/sh", "-c",
+        """
+        for d do
+            rm -rf -- "${'$'}d" || exit 1
+            rmdir -- "${'$'}{d%/*}" "${'$'}{d%/*/*}" "${'$'}{d%/*/*/*}" 2>/dev/null
+        done
+        exit 0
+        """.trimIndent(),
+        "sh",
+    ) + paths.map { require(it.startsWith("${FlatpakInstallation.ALPINE_PATH}/") && "/../" !in "$it/") { "Not in the installation: $it" }; it }
+
     /** Removes runtimes and extensions no installed app uses any more. */
     val uninstallUnused = listOf(FLATPAK, "--user", "uninstall", "-y", "--unused")
 
@@ -92,7 +133,7 @@ object FlatpakCommands {
     )
 
     private fun checked(id: String): String {
-        require(InstalledApps.isValidId(id)) { "Not a Flatpak app ID: $id" }
+        require(InstalledApps.isFlatpakId(id)) { "Not a Flatpak app ID: $id" }
         return id
     }
 }

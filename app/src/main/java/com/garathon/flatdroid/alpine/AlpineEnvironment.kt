@@ -3,14 +3,18 @@ package com.garathon.flatdroid.alpine
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import android.system.ErrnoException
 import android.system.Os
 import com.garathon.flatdroid.alpine.dns.NetworkDns
 import com.garathon.flatdroid.alpine.dns.ResolvConfRefresher
+import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.proot.AlpineBinds
 import com.garathon.flatdroid.proot.DevNodes
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.Fdshm
+import com.garathon.flatdroid.proot.Fdstatx
+import com.garathon.flatdroid.proot.Fdv4l2
 import com.garathon.flatdroid.proot.GuestPaths
 import com.garathon.flatdroid.proot.ProcessResult
 import com.garathon.flatdroid.proot.processes.ProcessStopper
@@ -80,7 +84,8 @@ class AlpineEnvironment private constructor(private val context: Context) {
      * Runs [command] in Alpine as fake root. Generated files are refreshed first, since the
      * network (and so its DNS servers) may have changed since the last run. Cancelled or timed
      * out, it gets [interruptGraceMillis] to end on SIGINT; the default is long, since most
-     * commands change Alpine or Flatpak's files (see ProcessStopper).
+     * commands change Alpine or Flatpak's files (see ProcessStopper). [pausedMillis] and
+     * [onStarted] are [ProotRunner.run]'s.
      */
     fun run(
         command: List<String>,
@@ -88,17 +93,24 @@ class AlpineEnvironment private constructor(private val context: Context) {
         stdin: ByteArray? = null,
         extraBinds: List<Pair<String, String>> = emptyList(),
         interruptGraceMillis: Long = ProcessStopper.LENIENT_GRACE_MS,
+        pausedMillis: () -> Long = { 0L },
+        onStarted: (ProotProcess) -> Unit = {},
         onLine: (String) -> Unit = {},
     ): ProcessResult {
         check(isInstalled()) { "The Alpine rootfs is not installed" }
+        AlpineChanges.requireUnchanged(context)
         val invocation = ProotCommand.alpine(paths(), prepareBinds(extraBinds), command)
-        return ProotRunner.run(invocation, alpineDir, timeoutSeconds, stdin, interruptGraceMillis = interruptGraceMillis, onLine = onLine)
+        return ProotRunner.run(
+            invocation, alpineDir, timeoutSeconds, stdin, interruptGraceMillis = interruptGraceMillis,
+            pausedMillis = pausedMillis, onStarted = onStarted, onLine = onLine,
+        )
     }
 
     /**
      * Starts [command] in Alpine as fake root and returns at once; the caller stops it. Used for
-     * the terminal and the long-running display and audio helpers. [filter] is [Fdsec]'s; only
-     * the terminal may pass null (its developer setting), every other start keeps a filter.
+     * the Alpine shell, setup's command field and the long-running display and audio helpers.
+     * [filter] is [Fdsec]'s; only the shell and the command field may pass null (the shell's
+     * developer setting), every other start keeps a filter.
      */
     fun start(
         command: List<String>,
@@ -106,9 +118,13 @@ class AlpineEnvironment private constructor(private val context: Context) {
         /** As the app's own user IDs instead of root ([ProotCommand.alpine]'s ids). */
         asAppUser: Boolean = false,
         filter: Fdsec.Filter? = Fdsec.Filter(),
+        /** A terminal for the command ([ProotCommand.alpine]). */
+        tty: String? = null,
+        environment: Map<String, String> = emptyMap(),
         onLine: (String) -> Unit = {},
     ): ProotProcess {
         check(isInstalled()) { "The Alpine rootfs is not installed" }
+        AlpineChanges.requireUnchanged(context)
         val uid = Os.getuid()
         val gid = Os.getgid()
         val ids = if (asAppUser) "$uid:$gid" else "0:0"
@@ -116,7 +132,7 @@ class AlpineEnvironment private constructor(private val context: Context) {
             write("passwd", GuestFiles.passwdWith(rootfsFile("etc/passwd"), uid, gid)).path to "/etc/passwd",
             write("group", GuestFiles.groupWith(rootfsFile("etc/group"), gid)).path to "/etc/group",
         )
-        val invocation = ProotCommand.alpine(paths(), prepareBinds(binds), command, ids = ids, filter = filter)
+        val invocation = ProotCommand.alpine(paths(), prepareBinds(binds), command, ids = ids, filter = filter, tty = tty, environment = environment)
         return ProotRunner.start(invocation, alpineDir, onLine = onLine)
     }
 
@@ -129,6 +145,9 @@ class AlpineEnvironment private constructor(private val context: Context) {
     /** resolv.conf for the current network (its Private DNS provider's servers when it names one that answers). */
     fun resolvConf(): String = GuestFiles.resolvConf(NetworkDns.servers(context), NetworkDns.privateDnsServers(context))
 
+    /** Whether this kernel's statx lacks the mount ID ([Fdstatx]); the kernel doesn't change while Flatdroid runs. */
+    private val statxLibraryNeeded by lazy { Fdstatx.needed(Os.uname().release) }
+
     fun paths(): ProotPaths = ProotPaths(
         proot = File(libDir, "libproot.so").path,
         loader = File(libDir, "libproot-loader.so").path,
@@ -136,10 +155,26 @@ class AlpineEnvironment private constructor(private val context: Context) {
         rootfs = installer.rootfs.path,
         fdsec = File(libDir, Fdsec.LIBRARY).path,
         fdshm = File(libDir, Fdshm.LIBRARY).path,
+        fdv4l2 = File(libDir, Fdv4l2.LIBRARY).path,
+        fdstatx = File(libDir, Fdstatx.LIBRARY).path.takeIf { statxLibraryNeeded },
     )
+
+    /**
+     * Empty files in Alpine's own `/etc` where its proot binds Flatdroid's: without one, proot keeps
+     * a stand-in there for the run and removes it after, which changes Alpine's `/etc` (Alpine safe
+     * launch would report it), and an Alpine program's root then binds none (no DNS). A minirootfs
+     * has no resolv.conf. Called before Alpine safe launch records the files, too.
+     */
+    fun ensureBindTargets() {
+        for (name in BIND_TARGETS) {
+            val file = File(installer.rootfs, "etc/$name")
+            if (!file.exists() && !AndroidTarFs.isSymlink(file)) runCatching { file.createNewFile() }
+        }
+    }
 
     private fun prepareBinds(extra: List<Pair<String, String>>): AlpineBinds {
         dir(generatedDir)
+        ensureBindTargets()
         val resolv = write("resolv.conf", resolvConf())
         val hosts = write("hosts", GuestFiles.hosts())
         val fakeProc = writeFakeProc()
@@ -168,22 +203,41 @@ class AlpineEnvironment private constructor(private val context: Context) {
     private fun writeFakeProc(): Map<String, String> {
         val uname = Os.uname()
         val uptime = SystemClock.elapsedRealtime() / 1000
+        val bootEpoch = System.currentTimeMillis() / 1000 - uptime
         val proc = GuestFiles.fakeProc(
             cpuCount = Runtime.getRuntime().availableProcessors(),
             kernelRelease = uname.release,
             kernelVersion = uname.version,
             uptimeSeconds = uptime,
-            bootEpochSeconds = System.currentTimeMillis() / 1000 - uptime,
+            bootEpochSeconds = bootEpoch,
             capLastCap = capLastCap,
         )
         val fakeProc = linkedMapOf<String, String>()
         dir(File(generatedDir, "proc"))
         for ((guest, content) in proc) {
             if (hostCanRead(guest)) continue
-            val name = guest.removePrefix("/proc/").replace('/', '_')
-            fakeProc[guest] = write("proc/$name", content).path
+            fakeProc[guest] = write(procFileName(guest), content).path
+        }
+        if (!hostCanRead(GuestFiles.BOOT_ID)) {
+            fakeProc[GuestFiles.BOOT_ID] = write(procFileName(GuestFiles.BOOT_ID), bootId(bootEpoch) + "\n").path
         }
         return fakeProc
+    }
+
+    private fun procFileName(guest: String) = "proc/" + guest.removePrefix("/proc/").replace('/', '_')
+
+    /**
+     * A stand-in boot ID that stays the same until Android restarts. OSTree names its staging
+     * directories after it and deletes other boots' ones, so it mustn't change within a boot.
+     */
+    private fun bootId(bootEpochSeconds: Long): String {
+        val record = File(generatedDir, "boot-id")
+        // Android's count of boots, where it keeps one: a clock change doesn't move it.
+        val bootCount = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
+        GuestFiles.storedBootId(record.takeIf { it.isFile }?.readText(), bootEpochSeconds, bootCount)?.let { return it }
+        val id = java.util.UUID.randomUUID().toString()
+        record.writeTextAtomically(GuestFiles.bootIdRecord(bootEpochSeconds, id, bootCount), durable = false)
+        return id
     }
 
     /** The stand-ins that hold real values ([GuestFiles.REAL_PROC]), for a Flatpak's root: guest path to host file. */
@@ -226,6 +280,9 @@ class AlpineEnvironment private constructor(private val context: Context) {
     }
 
     companion object {
+        /** The `/etc` files every Alpine proot binds Flatdroid's over ([ensureBindTargets]); passwd and group come with Alpine. */
+        private val BIND_TARGETS = listOf("resolv.conf", "hosts")
+
         /** prctl's option to read the capability bounding set (linux/prctl.h). */
         private const val PR_CAPBSET_READ = 23
         private val ARCH_BY_LIB_DIR = mapOf("arm64" to "aarch64", "x86_64" to "x86_64")

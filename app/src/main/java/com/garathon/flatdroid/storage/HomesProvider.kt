@@ -2,6 +2,7 @@ package com.garathon.flatdroid.storage
 
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -13,11 +14,13 @@ import android.provider.DocumentsProvider
 import android.system.ErrnoException
 import android.system.Os
 import android.webkit.MimeTypeMap
+import androidx.annotation.RequiresApi
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.flatpak.InstalledApps
 import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import com.garathon.flatdroid.setup.rootfs.deleteTree
 import com.garathon.flatdroid.storage.sizes.SavedSizes
+import com.garathon.flatdroid.util.io.Confined
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -38,6 +41,18 @@ object HomeDocuments {
     }
 
     fun child(parentId: String, name: String) = "$parentId/$name"
+
+    /**
+     * The documents from [parentId] (or [ROOT] when null) down to [id], both included: what the
+     * Files app walks to open a folder deep in a home. Null when [id] isn't below [parentId].
+     */
+    fun chain(parentId: String?, id: String): List<String>? {
+        val (appId, path) = parse(id) ?: return null
+        val all = mutableListOf(ROOT, appId)
+        for (part in path.split('/').filter { it.isNotEmpty() }) all += child(all.last(), part)
+        val start = all.indexOf(parentId ?: ROOT)
+        return if (start < 0) null else all.drop(start)
+    }
 }
 
 /**
@@ -169,6 +184,12 @@ class HomesProvider : DocumentsProvider() {
         parentDocumentId == HomeDocuments.ROOT && HomeDocuments.parse(documentId) != null ||
             documentId.startsWith("$parentDocumentId/") && HomeDocuments.parse(documentId) != null
 
+    @RequiresApi(Build.VERSION_CODES.O)
+    override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
+        val chain = HomeDocuments.chain(parentDocumentId, childDocumentId) ?: throw FileNotFoundException(childDocumentId)
+        return DocumentsContract.Path(if (parentDocumentId == null) HomeDocuments.ROOT else null, chain)
+    }
+
     override fun getDocumentType(documentId: String): String =
         if (documentId == HomeDocuments.ROOT) Document.MIME_TYPE_DIR else mimeOf(fileOf(documentId))
 
@@ -224,10 +245,7 @@ class HomesProvider : DocumentsProvider() {
     }
 
     /** [file] is the home at [homePath] (resolved) or inside it once links are resolved. */
-    private fun inside(file: File, homePath: String): Boolean {
-        val path = file.canonicalPath
-        return path == homePath || path.startsWith("$homePath/")
-    }
+    private fun inside(file: File, homePath: String): Boolean = Confined.within(file, homePath)
 
     /** The private home [documentId] is in is changing, or has [changed] and is measured again ([SavedSizes]). */
     private fun forgetSize(documentId: String, changed: Boolean = false) {

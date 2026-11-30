@@ -10,6 +10,8 @@ import com.garathon.flatdroid.util.ENV_NAME
  */
 object LaunchEnvironment {
     const val DISPLAY = ":1"
+    /** Xwayland's display in a Wayland session ([build]'s xwayland): the first, the helpers' X socket folder starts empty. */
+    const val XWAYLAND_DISPLAY = ":0"
 
     /**
      * [triplet] is e.g. `aarch64-linux-gnu`. [glDefault] is where GL.default is bound, under /usr
@@ -23,8 +25,6 @@ object LaunchEnvironment {
         glDefault: String?,
         extensionLdPaths: List<String> = emptyList(),
         overrides: Map<String, String> = emptyMap(),
-        /** Android is in dark mode. */
-        darkTheme: Boolean = false,
         /** The runtime has KDE's Qt platform theme, which applies Flatdroid's kdeglobals. */
         kdePlatformTheme: Boolean = false,
         /** The app's session bus is bound at [GuestPaths.SESSION_BUS_DIR]. */
@@ -37,8 +37,19 @@ object LaunchEnvironment {
         flatpakContainer: Boolean = false,
         /** The session is Wayland: the toolkits are pointed at it instead of X11. */
         wayland: Boolean = false,
+        /**
+         * The session is Wayland's and offers X11 through Xwayland: DISPLAY for programs that take
+         * only X11. With [wayland] the toolkits stay on Wayland; without, the app itself uses it.
+         */
+        xwayland: Boolean = false,
         /** GTK 4 and Qt Quick draw on the CPU instead of through GL ([Rendering]). */
         softwareRendering: Boolean = true,
+        /** Whether the runtime has a folder at a `/usr` path ([multiarchPaths]). */
+        usrHas: (String) -> Boolean = { false },
+        /** A terminal app's TERM; null for an app that isn't one. Without Wayland it has no display at all. */
+        terminal: String? = null,
+        /** An Alpine program ([alpineAdjusted]). */
+        alpine: Boolean = false,
     ): LinkedHashMap<String, String> {
         val varApp = "${GuestPaths.HOME}/.var/app/$appId"
         val env = linkedMapOf(
@@ -81,6 +92,9 @@ object LaunchEnvironment {
             // none): without this its window stays black. Only Flutter reads it.
             "FLUTTER_LINUX_RENDERER" to "software",
             "ALSOFT_DRIVERS" to "pulse",
+            // Python writes byte code beside a module it imports, and /app, /usr and Alpine's /usr
+            // are writable here (read-only under Flatpak): safe launch would report the new files.
+            "PYTHONDONTWRITEBYTECODE" to "1",
         )
         if (wayland) {
             env.remove("DISPLAY")
@@ -91,19 +105,35 @@ object LaunchEnvironment {
             env["QT_QPA_PLATFORM"] = "wayland"
             env["SDL_VIDEODRIVER"] = "wayland"
         }
+        if (xwayland) {
+            env["DISPLAY"] = XWAYLAND_DISPLAY
+            // Xwayland lets in only clients with the session's cookie.
+            env["XAUTHORITY"] = GuestPaths.X_AUTHORITY
+            // Xwayland runs among the helpers, in another proot: no MIT-SHM, as with Xvnc.
+            env["QT_X11_NO_MITSHM"] = "1"
+            // The compositor's X window manager doesn't reparent windows. Java's AWT assumes one that does
+            // when it doesn't know the manager by name, and then never resizes its content to the window's size.
+            env["_JAVA_AWT_WM_NONREPARENTING"] = "1"
+        }
+        if (terminal != null) {
+            env["TERM"] = terminal
+            env["COLORTERM"] = "truecolor"
+            if (!wayland && !xwayland) {
+                env.remove("DISPLAY")
+                for (key in X11_ONLY) env.remove(key)
+            }
+        }
         // Qt Quick has the same choice: its software backend leaves out shader effects, Qt Quick 3D
         // and GL items, and costs a fraction of the processor time of Mesa's.
         if (softwareRendering) {
             env["GSK_RENDERER"] = "cairo"
             env["QT_QUICK_BACKEND"] = "software"
         }
-        // libadwaita follows only the settings portal, or this (portals are off).
         if (flatpakContainer) env["container"] = "flatpak"
-        if (darkTheme) env["ADW_DEBUG_COLOR_SCHEME"] = "prefer-dark"
         if (kdePlatformTheme) env["QT_QPA_PLATFORMTHEME"] = "kde"
         if (sessionBus) env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=${GuestPaths.SESSION_BUS_DIR}/${GuestPaths.SESSION_BUS_SOCKET}"
         for ((key, value) in metadataEnvironment) {
-            if (key != "LD_LIBRARY_PATH" && isName(key)) env[key] = value
+            if (key != "LD_LIBRARY_PATH" && isName(key)) env[key] = if (key in PLUGIN_PATHS) multiarchPaths(value, triplet, usrHas) else value
         }
         val gl = glDefault?.let { "/usr/${it.trim('/')}" }
         val ldPath = listOfNotNull(metadataEnvironment["LD_LIBRARY_PATH"]?.takeIf { it.isNotEmpty() }) +
@@ -114,9 +144,38 @@ object LaunchEnvironment {
             env["LIBGL_DRIVERS_PATH"] = "$gl/lib/dri"
             env["__EGL_VENDOR_LIBRARY_DIRS"] = "$gl/share/glvnd/egl_vendor.d"
         }
+        if (alpine) alpineAdjusted(env)
         for ((key, value) in overrides) if (isName(key)) env[key] = value
         return env
     }
+
+    /**
+     * An Alpine program's differences: Alpine's PATH (busybox is in /bin), no FLATPAK_ID (it isn't
+     * one), Mesa in software as a Flatpak's GL.default runs, and settings in a file.
+     */
+    private fun alpineAdjusted(env: LinkedHashMap<String, String>) {
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        env.remove("FLATPAK_ID")
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        // GLib's keyfile backend in XDG_CONFIG_HOME: there is no dconf service on the session bus.
+        env["GSETTINGS_BACKEND"] = "keyfile"
+    }
+
+    /**
+     * [value] (a colon-separated list of folders) with each `/usr/lib/<name>` the runtime lacks
+     * replaced by `/usr/lib/<triplet>/<name>` where the runtime has that instead ([usrHas]): runtimes
+     * keep their libraries' plugins in the multiarch folder, and an app naming the other finds none.
+     */
+    fun multiarchPaths(value: String, triplet: String, usrHas: (String) -> Boolean): String = value.split(':').joinToString(":") { entry ->
+        val folder = entry.trimEnd('/')
+        val name = folder.removePrefix("/usr/lib/")
+        val multiarch = "/usr/lib/$triplet/$name"
+        val candidate = name != folder && name.isNotEmpty() && !name.startsWith("$triplet/") && ".." !in name.split('/')
+        if (candidate && !usrHas(folder) && usrHas(multiarch)) multiarch else entry
+    }
+
+    /** GStreamer's plugin folders, which [multiarchPaths] corrects. */
+    private val PLUGIN_PATHS = setOf("GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0")
 
     /** Variables only X11 sessions use, left out of Wayland ones. */
     private val X11_ONLY = listOf("QT_X11_NO_MITSHM", "QT_XCB_GL_INTEGRATION", "SDL_VIDEO_X11_FORCE_EGL")

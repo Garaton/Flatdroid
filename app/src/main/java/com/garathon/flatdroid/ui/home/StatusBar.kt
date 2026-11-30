@@ -1,9 +1,6 @@
 package com.garathon.flatdroid.ui.home
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +39,8 @@ import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskUi
 import com.garathon.flatdroid.session.SessionState
 import com.garathon.flatdroid.session.SessionUi
 import com.garathon.flatdroid.ui.common.IconAction
+import com.garathon.flatdroid.ui.common.BusyLine
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /**
  * What the bottom bar says now: a Flatpak task under way or finished, or how the last session
@@ -105,22 +104,41 @@ fun StatusBar(
             }
         }
         if (manage && task.queue.isNotEmpty()) {
-            AlertDialog(
+            FlatdroidAlertDialog(
                 onDismissRequest = { manage = false },
                 title = { Text(stringResource(R.string.task_queue_title)) },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column {
                         task.queue.forEachIndexed { i, waiting ->
-                            // An install or uninstall of several apps: its apps below it, each removable on its own.
-                            val apps = (waiting as? FlatpakTask.Install)?.appIds ?: (waiting as? FlatpakTask.Uninstall)?.appIds
+                            // An install, uninstall or Alpine add of several: its apps (packages) below it, each removable on its own.
+                            val apps = when (waiting) {
+                                is FlatpakTask.Install -> waiting.appIds
+                                is FlatpakTask.Uninstall -> waiting.appIds
+                                is FlatpakTask.AlpineInstall -> waiting.packages
+                                is FlatpakTask.AlpineRemove -> waiting.appIds
+                                else -> null
+                            }
                             if (apps != null && apps.size > 1) {
+                                val group = when (waiting) {
+                                    is FlatpakTask.Install -> R.string.queued_install_group
+                                    is FlatpakTask.AlpineInstall -> R.string.queued_alpine_install_group
+                                    is FlatpakTask.AlpineRemove -> R.string.queued_alpine_remove_group
+                                    else -> R.string.queued_uninstall_group
+                                }
                                 Text(
-                                    "${i + 1}. ${stringResource(if (waiting is FlatpakTask.Install) R.string.queued_install_group else R.string.queued_uninstall_group)}",
+                                    "${i + 1}. ${stringResource(group)}",
                                     modifier = Modifier.heightIn(min = 36.dp).wrapContentHeight(Alignment.CenterVertically),
                                 )
                                 for (id in apps) {
                                     Row(Modifier.padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(queuedName(id), modifier = Modifier.weight(1f))
+                                        Text(
+                                            when (waiting) {
+                                                is FlatpakTask.AlpineInstall -> id
+                                                is FlatpakTask.AlpineRemove -> waiting.programs.first { it.appId == id }.packageName
+                                                else -> queuedName(id)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
                                         IconAction(Icons.Filled.Close, R.string.task_queue_remove, { onUnqueueApp(waiting, id) }, size = 36.dp)
                                     }
                                 }
@@ -153,6 +171,9 @@ private fun queuedLabel(task: FlatpakTask, name: (String) -> String): String = w
     FlatpakTask.ReinstallAll -> stringResource(R.string.queued_reinstall_all)
     FlatpakTask.BaselineAll -> stringResource(R.string.queued_baseline_all)
     FlatpakTask.Repair -> stringResource(R.string.queued_repair)
+    is FlatpakTask.Restore -> stringResource(R.string.task_restoring)
+    is FlatpakTask.AlpineInstall -> stringResource(R.string.queued_alpine_install, task.packages.joinToString(", "))
+    is FlatpakTask.AlpineRemove -> stringResource(R.string.queued_alpine_remove, task.packages.joinToString(", "))
 }
 
 @Composable
@@ -194,7 +215,7 @@ private fun TaskAndSessionBar(
                 if (bar.running) {
                     val progress = bar.progress
                     if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(0.dp))
-                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    else BusyLine(Modifier.fillMaxWidth(), background = if (bar.failed) colors.errorContainer else colors.secondaryContainer)
                 }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp),

@@ -14,7 +14,6 @@ class LaunchEnvironmentTest {
         assertEquals("/home/user/.var/app/org.xfce.mousepad/.local/state", env["XDG_STATE_HOME"])
         assertEquals("/app/share:/usr/share:/usr/share/runtime/share", env["XDG_DATA_DIRS"])
         assertEquals("/app/etc/xdg:/etc/xdg:/run/flatdroid/xdg", env["XDG_CONFIG_DIRS"])
-        assertFalse("ADW_DEBUG_COLOR_SCHEME" in env)
         assertFalse("QT_QPA_PLATFORMTHEME" in env)
         assertEquals("unix:/run/pulse/native", env["PULSE_SERVER"])
         assertEquals("/app/lib:/usr/lib/aarch64-linux-gnu", env["LD_LIBRARY_PATH"])
@@ -24,7 +23,9 @@ class LaunchEnvironmentTest {
         // Software rendering is the default: Qt Quick gets its backend, GTK 4 cairo.
         assertEquals("software", env["QT_QUICK_BACKEND"])
         assertEquals("cairo", env["GSK_RENDERER"])
-        assertEquals(31, env.size)
+        // Python writes no byte code into the deployment, which safe launch would report.
+        assertEquals("1", env["PYTHONDONTWRITEBYTECODE"])
+        assertEquals(32, env.size)
     }
 
     @Test
@@ -97,5 +98,37 @@ class LaunchEnvironmentTest {
         assertEquals("en_US.UTF-8", LaunchEnvironment.locale(listOf("ja-JP", "en-GB"), available))
         assertEquals(LaunchEnvironment.GENERIC_LOCALE, LaunchEnvironment.locale(listOf("ja-JP"), available))
         assertEquals(LaunchEnvironment.GENERIC_LOCALE, LaunchEnvironment.locale(emptyList(), available))
+    }
+
+    @Test
+    fun pluginFoldersTheRuntimeLacksMoveToTheMultiarchOne() {
+        val runtime = setOf("/usr/lib/aarch64-linux-gnu/gstreamer-1.0", "/usr/lib/girepository-1.0", "/usr/lib/aarch64-linux-gnu/girepository-1.0")
+        val env = LaunchEnvironment.build(
+            "org.kde.kamoso", "aarch64-linux-gnu",
+            mapOf(
+                "GST_PLUGIN_SYSTEM_PATH" to "/app/lib/gstreamer-1.0/:/usr/lib/gstreamer-1.0/",
+                "GST_PLUGIN_PATH" to "/usr/lib/girepository-1.0:/usr/lib/../lib/gstreamer-1.0:/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
+                "OTHER_PATH" to "/usr/lib/gstreamer-1.0",
+            ),
+            glDefault = null, usrHas = { it in runtime },
+        )
+        assertEquals("/app/lib/gstreamer-1.0/:/usr/lib/aarch64-linux-gnu/gstreamer-1.0", env["GST_PLUGIN_SYSTEM_PATH"])
+        // Folders the runtime has, or that leave /usr/lib, stay as they are; other variables aren't touched.
+        assertEquals("/usr/lib/girepository-1.0:/usr/lib/../lib/gstreamer-1.0:/usr/lib/aarch64-linux-gnu/gstreamer-1.0", env["GST_PLUGIN_PATH"])
+        assertEquals("/usr/lib/gstreamer-1.0", env["OTHER_PATH"])
+    }
+
+    @Test
+    fun xwaylandAddsADisplayToAWaylandSession() {
+        val plain = LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", emptyMap(), glDefault = null, wayland = true)
+        assertEquals(null, plain["DISPLAY"])
+        val withX = LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", emptyMap(), glDefault = null, wayland = true, xwayland = true)
+        assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, withX["DISPLAY"])
+        assertEquals("wayland", withX["GDK_BACKEND"])
+        assertEquals("1", withX["QT_X11_NO_MITSHM"])
+        assertEquals("1", withX["_JAVA_AWT_WM_NONREPARENTING"])
+        assertEquals(null, plain["_JAVA_AWT_WM_NONREPARENTING"])
+        assertEquals("/tmp/.X11-unix/Xauthority", withX["XAUTHORITY"])
+        assertEquals(null, plain["XAUTHORITY"])
     }
 }

@@ -1,11 +1,8 @@
 package com.garathon.flatdroid.session
 
 import android.os.SystemClock
-import android.system.ErrnoException
-import android.system.Os
-import android.system.OsConstants
 import com.garathon.flatdroid.audio.AudioPlayer
-import com.garathon.flatdroid.proot.processes.ProcTable
+import com.garathon.flatdroid.proot.processes.ProotFreeze
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.appScope
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +13,9 @@ import kotlinx.coroutines.launch
 /**
  * What a running app does while Flatdroid's viewer isn't on screen, unless the app's "Continue while
  * hidden" is on ([attach]'s pauseWhenHidden): its sound is muted at once, and after [GRACE_MS] it is
- * paused until the viewer is back, so it uses no CPU meanwhile. Nothing new runs for it: the wait is a
+ * paused until the viewer is back, so it uses no CPU meanwhile. With the screen off there is no grace
+ * ([screenOff]): nobody switches back to it in a moment then, and some devices freeze Flatdroid's own
+ * process soon after the screen goes off (its children run on), before the grace would end. Nothing new runs for it: the wait is a
  * coroutine on the shared threads. With an external viewer Flatdroid can't tell what is on screen, so
  * nothing happens.
  *
@@ -27,16 +26,19 @@ import kotlinx.coroutines.launch
  * that hasn't opened its first window yet keeps running until the question comes (two minutes). Where
  * nobody counts the windows (the viewer never connected), that time passes before the hidden pause.
  *
- * The pause is two signals: SIGSTOP to the app's proot first, then to every process it traces. A
- * traced process that gets a signal waits for its tracer, which, stopped, can't let it go (SIGSTOP
- * to the processes alone does nothing: proot gets the signal first and lets them run on). SIGCONT to
- * proot lets every one of them go on; they get one too, in case.
+ * The pause is [ProotFreeze]'s. The sound player stops reading meanwhile ([AudioPlayer.paused]).
  */
 object HiddenPause {
     /** How long the viewer stays hidden before the app is paused: switching to another app and back for a moment doesn't pause it. */
     const val GRACE_MS = 30_000L
 
-    private class Session(val prootPid: Int, val player: AudioPlayer?, val pauseWhenHidden: Boolean, val wait: NoWindowWait)
+    private class Session(
+        val prootPid: Int,
+        val player: AudioPlayer?,
+        val pauseWhenHidden: Boolean,
+        val wait: NoWindowWait,
+        val onPaused: ((Boolean) -> Unit)?,
+    )
 
     private var session: Session? = null
     private var shown = false
@@ -50,14 +52,20 @@ object HiddenPause {
     private var noWindowStop = false
     private var waiting: Job? = null
     private var windowWait: Job? = null
+    /** Held while the app is being stopped ([freeze]), outside this object's own lock. */
+    private val freezing = Any()
+    /** Android's screen is off ([screenOff]). */
+    @Volatile private var screenIsOff = false
 
     /**
      * A session started with Flatdroid's own viewer. With [pauseWhenHidden] (the app's "Continue
-     * while hidden" off) it also goes quiet and pauses while hidden. Not on the main thread.
+     * while hidden" off) it also goes quiet and pauses while hidden. [onPaused] hears each pause (true)
+     * and each time the app goes on (false), so what feeds the app (its cameras, its microphone) can stop meanwhile.
+     * Not on the main thread.
      */
     @Synchronized
-    fun attach(prootPid: Int, player: AudioPlayer?, pauseWhenHidden: Boolean) {
-        session = Session(prootPid, player, pauseWhenHidden, NoWindowWait(SystemClock.elapsedRealtime()))
+    fun attach(prootPid: Int, player: AudioPlayer?, pauseWhenHidden: Boolean, onPaused: ((Boolean) -> Unit)? = null) {
+        session = Session(prootPid, player, pauseWhenHidden, NoWindowWait(SystemClock.elapsedRealtime()), onPaused)
         stopped = false
         hiddenStop = false
         noWindowStop = false
@@ -83,6 +91,17 @@ object HiddenPause {
             settle(it)
         }
         session = null
+    }
+
+    /**
+     * The screen went off ([off]) or on. Off, a hidden app pauses now instead of after [GRACE_MS] (and
+     * one shown is paused as soon as the viewer hides). On changes nothing: the viewer's return does. Main thread.
+     */
+    @Synchronized
+    fun screenOff(off: Boolean) {
+        if (off == screenIsOff) return
+        screenIsOff = off
+        if (off && !shown) hidden()
     }
 
     /** Flatdroid's viewer became visible or hidden. Main thread. */
@@ -115,7 +134,7 @@ object HiddenPause {
         val now = session ?: return
         val wasEmpty = now.wait.empty
         val deadline = now.wait.windows(count, SystemClock.elapsedRealtime())
-        SessionController.opening(now.wait.empty && !now.wait.opened && !noWindowStop)
+        SessionController.opening(now.wait.empty && !now.wait.opened)
         if (count > 0 && noWindowStop) {
             // Something opened a window anyway (an app that went on by itself): nothing to ask any more.
             noWindowStop = false
@@ -153,13 +172,11 @@ object HiddenPause {
         if (deadline == null) return
         windowWait = appScope.launch(Dispatchers.Default) {
             delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
-            synchronized(this@HiddenPause) {
-                // Stopped for being hidden: the wait goes on when the viewer is back ([viewerShown]).
-                if (session !== now || noWindowStop || hiddenStop || !now.wait.empty) return@synchronized
-                if (!stop(now)) return@synchronized
+            // Stopped for being hidden: the wait goes on when the viewer is back ([viewerShown]).
+            freeze(now, wanted = { !noWindowStop && !hiddenStop && now.wait.empty }) {
                 noWindowStop = true
                 settle(now)
-                DebugLog.i("No window: the app is paused after ${now.wait.waitMs} ms")
+                DebugLog.i { "No window: the app is paused after ${now.wait.waitMs} ms" }
                 SessionController.noWindow(true, neverOpened = !now.wait.opened)
             }
         }
@@ -171,55 +188,65 @@ object HiddenPause {
         settle(now)
         waiting?.cancel()
         waiting = appScope.launch(Dispatchers.Default) {
-            delay(GRACE_MS)
+            if (!screenIsOff) delay(GRACE_MS)
             // An app nobody counts the windows of (the viewer never connected) keeps running until its
             // first-window time is over: a slow start has no window for long, and stopping it stalls it.
             now.wait.firstWindowLeft(SystemClock.elapsedRealtime()).takeIf { it > 0 }?.let { delay(it) }
-            synchronized(this@HiddenPause) {
-                if (session !== now || shown || hiddenStop) return@synchronized
-                // Windows counted and none open: the wait for a window decides (it asks the user, who can let the app
-                // go on). Stopping it here as well would hide that question, and Resume would change nothing.
-                if (now.wait.known && now.wait.empty) return@synchronized
-                if (stop(now)) {
-                    hiddenStop = true
-                    hiddenStopAt = SystemClock.elapsedRealtime()
-                }
+            // Windows counted and none open: the wait for a window decides (it asks the user, who can let the app
+            // go on). Stopping it here as well would hide that question, and Resume would change nothing.
+            freeze(now, wanted = { !shown && !hiddenStop && !(now.wait.known && now.wait.empty) }) {
+                hiddenStop = true
+                hiddenStopAt = SystemClock.elapsedRealtime()
             }
         }
     }
 
-    /** The sound and the signals follow the reasons that hold. */
+    /**
+     * The sound and the signals follow the reasons that hold. A reason is only set once the app is
+     * stopped ([freeze]), so here it can only go on.
+     */
     private fun settle(now: Session) {
         now.player?.muted = (!shown && now.pauseWhenHidden) || noWindowStop
-        if (hiddenStop || noWindowStop) stop(now) else go(now)
+        if (!hiddenStop && !noWindowStop) go(now)
     }
 
-    private fun stop(now: Session): Boolean {
-        if (stopped) return true
-        if (!signal(now.prootPid, OsConstants.SIGSTOP)) return false
-        val traced = tracedBy(now.prootPid)
-        traced.forEach { signal(it, OsConstants.SIGSTOP) }
-        stopped = true
-        DebugLog.i("Paused: the app is stopped (${traced.size} processes)")
-        return true
+    /**
+     * Stops the app when [wanted] holds, then runs [then] (both under the lock). The stopping itself
+     * takes a few hundred ms for a browser ([ProotFreeze.stop]) and runs outside the lock, so the main
+     * thread's calls ([viewerShown], [screenOff]) don't wait for it; [wanted] is checked again
+     * afterwards, and an app no longer to be stopped (shown meanwhile) goes on at once. One at a
+     * time ([freezing]). Not on the main thread.
+     */
+    private fun freeze(now: Session, wanted: () -> Boolean, then: () -> Unit): Unit = synchronized(freezing) {
+        synchronized(this) {
+            if (session !== now || !wanted()) return
+            if (stopped) {
+                then()
+                return
+            }
+        }
+        val traced = ProotFreeze.stop(now.prootPid) ?: return
+        synchronized(this) {
+            if (session !== now) {
+                // Ended meanwhile (or another app started): this one's processes aren't kept stopped.
+                ProotFreeze.go(now.prootPid)
+                return
+            }
+            stopped = true
+            now.player?.paused = true
+            now.onPaused?.invoke(true)
+            DebugLog.i { "Paused: the app is stopped ($traced processes)" }
+            if (wanted()) then()
+            settle(now)
+        }
     }
 
     private fun go(now: Session) {
         if (!stopped) return
         stopped = false
-        signal(now.prootPid, OsConstants.SIGCONT)
-        tracedBy(now.prootPid).forEach { signal(it, OsConstants.SIGCONT) }
+        now.player?.paused = false
+        ProotFreeze.go(now.prootPid)
+        now.onPaused?.invoke(false)
         DebugLog.i("Shown: the app goes on")
     }
-
-    private fun signal(pid: Int, signal: Int): Boolean = try {
-        Os.kill(pid, signal)
-        true
-    } catch (e: ErrnoException) {
-        DebugLog.w("Signal $signal to $pid: $e")
-        false
-    }
-
-    /** The processes [tracer] traces (`TracerPid:` in `/proc/<pid>/status`): the app's, however they were started. */
-    private fun tracedBy(tracer: Int): List<Int> = ProcTable.read().filterValues { it.tracer == tracer }.keys.toList()
 }

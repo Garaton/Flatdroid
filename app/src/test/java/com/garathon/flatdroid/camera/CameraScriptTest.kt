@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.camera
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -41,7 +42,22 @@ class CameraScriptTest {
             "--flatdroid-frame\r\nContent-Type: image/jpeg\r\nContent-Length: 1234\r\n\r\n",
             String(CameraScript.frameHeader(1234)),
         )
+        assertEquals(
+            "--flatdroid-frame\r\nContent-Type: video/nv12\r\nContent-Length: 9\r\n\r\n",
+            String(CameraScript.frameHeader(9, "video/nv12")),
+        )
         assertEquals("\r\n", String(CameraScript.FRAME_END))
+    }
+
+    @Test
+    fun pipeWireMemoryThroughFdshmOnlyWithoutMemfd() {
+        val nodes = listOf(CameraScript.Node("flatdroid-camera-0", "Back camera", 640, 480, 30))
+        assertFalse("LD_PRELOAD" in CameraScript.text(nodes))
+        val lines = CameraScript.text(nodes, memfd = false).lines()
+        val preload = lines.indexOf("export LD_PRELOAD=/run/flatdroid/fdshm.so")
+        assertTrue(preload > 0 && preload < lines.indexOfFirst { it.startsWith("wireplumber") })
+        // Everything else stays: the permission store still starts first.
+        assertEquals(CameraScript.text(nodes).lines(), lines - lines[preload])
     }
 
     @Test
@@ -52,10 +68,16 @@ class CameraScriptTest {
     }
 
     @Test
-    fun noHardwareMonitorsAndOnlyTheStandInAccessBackend() {
+    fun noHardwareMonitorsAndFlatdroidsBackends() {
         val wireplumber = CameraScript.CONFIG_FILES.getValue("wireplumber/wireplumber.conf.d/flatdroid.conf")
         for (monitor in listOf("alsa", "bluez", "v4l2", "libcamera")) assertTrue("monitor.$monitor = disabled" in wireplumber)
-        assertTrue("Interfaces=org.freedesktop.impl.portal.Access;" in CameraScript.CONFIG_FILES.getValue("portals/flatdroid.portal"))
+        val backend = CameraScript.CONFIG_FILES.getValue("portals/flatdroid.portal")
+        assertTrue("DBusName=org.freedesktop.impl.portal.desktop.flatdroid\n" in backend)
+        assertTrue("Interfaces=org.freedesktop.impl.portal.Access;org.freedesktop.impl.portal.Settings;org.freedesktop.impl.portal.AppChooser;org.freedesktop.impl.portal.Inhibit;org.freedesktop.impl.portal.Notification;\n" in backend)
+        val handler = CameraScript.CONFIG_FILES.getValue("applications/flatdroid-links.desktop")
+        assertTrue("Exec=gdbus call --session --dest org.freedesktop.impl.portal.desktop.flatdroid --object-path /org/freedesktop/portal/desktop --method com.garathon.flatdroid.Links.Open %u\n" in handler)
+        assertTrue("MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/mailto;\n" in handler)
+        assertTrue("x-scheme-handler/https=flatdroid-links.desktop;\n" in CameraScript.CONFIG_FILES.getValue("applications/mimeinfo.cache"))
         // With XDG_DESKTOP_PORTAL_DIR, the portal reads its configuration only beside its backends.
         assertTrue("default=flatdroid" in CameraScript.CONFIG_FILES.getValue("portals/flatdroid-portals.conf"))
     }
@@ -65,8 +87,21 @@ class CameraScriptTest {
         val lines = CameraScript.text(listOf(CameraScript.Node("flatdroid-camera-0", "Back camera", 640, 480, 30))).lines()
         val monitor = lines.indexOfFirst { it.startsWith("pw-link -m -l") }
         assertTrue(monitor >= 0 && "awk -v nodes=\"flatdroid-camera-0\" -v prefix=\"flatdroid: camera users \"" in lines[monitor])
-        assertTrue(monitor < lines.indexOf("echo \"${CameraScript.READY}\""))
+        assertTrue(monitor < lines.indexOf("echo \"${CameraScript.READY}\" >&4"))
         // Nothing runs per change: no shell function that starts pw-link again.
         assertTrue(lines.none { it.startsWith("report") })
+    }
+
+    @Test
+    fun usersAndReadyGoToTheEventsPipeNotTheOutput() {
+        val lines = CameraScript.text(listOf(CameraScript.Node("flatdroid-camera-0", "Back camera", 640, 480, 30))).lines()
+        val open = lines.indexOf("exec 4>${CameraScript.GUEST_PIPE_DIR}/${CameraScript.EVENTS}")
+        // Opened after every helper started, so none of them holds it; pw-link doesn't get it either.
+        assertTrue(open > lines.indexOfLast { it.endsWith(") &") || it.endsWith("portal &") || it == "wireplumber &" })
+        val monitor = lines.indexOfFirst { it.startsWith("pw-link -m -l") }
+        assertTrue(open < monitor && "2>/dev/null 4>&- | awk" in lines[monitor])
+        assertTrue(lines.any { it == "' >&4 &" })
+        assertTrue(lines.indexOf("exec 4>&-") > lines.indexOf("echo \"${CameraScript.READY}\" >&4"))
+        assertTrue(lines.none { it == "echo \"${CameraScript.READY}\"" })
     }
 }

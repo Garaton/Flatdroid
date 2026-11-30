@@ -30,6 +30,9 @@ object SessionScript {
     /** In front of a helper's command: fdsec again, adding no Internet sockets to the filter it already has. */
     private val NO_INTERNET = (listOf(Fdsec.ALPINE_PATH) + Fdsec.flags(Fdsec.Filter(noInternet = true)) + "--").joinToString(" ")
 
+    /** foot's command: [Fdsec.holdTerminal] writing to [GUEST_TTY] (a failure to `GUEST_TTY.error`), again without Internet sockets. */
+    private val HOLD_TERMINAL = Fdsec.holdTerminal(Fdsec.Filter(noInternet = true), GUEST_TTY).joinToString(" ")
+
     /**
      * In front of a display server that external viewers reach on [VNC_PORT]: no outgoing
      * connections, so an app can't have it connect out (TigerVNC's reverse connections, which any
@@ -43,18 +46,21 @@ object SessionScript {
      * sets up). With [sessionBus], the app's
      * bus and its proxy ([SessionBus]) start too, and with [camera] PipeWire, for the camera's
      * own helpers ([CameraScript]). Without [clipboard], Xvnc neither takes the viewer's clipboard
-     * nor sends its own.
+     * nor sends its own. With [glx] (X11 only), Xvnc offers GLX. With [xwayland] (Wayland only),
+     * labwc offers X11 through Xwayland ([XWAYLAND_WRAPPER]); without it the helpers' X socket
+     * folder is a file ([com.garathon.flatdroid.session.SessionHelpers.start]) and there is none.
      */
     fun command(
         geometry: String, frameRate: Int, sound: Boolean, resampler: Resampler, sessionBus: Boolean,
         camera: Boolean = false, clipboard: Boolean = true, wayland: Boolean = false, externalViewer: Boolean = false,
-        interfaceSize: Int = 100, memfd: Boolean = true,
+        interfaceSize: Int = 100, memfd: Boolean = true, terminal: Boolean = false, glx: Boolean = false,
+        xwayland: Boolean = false,
     ): List<String> =
         listOf(
             "/bin/sh", GUEST_SCRIPT, geometry, VNC_PORT.toString(), frameRate.toString(),
             onOff(sound), resampler.pulseName, onOff(sessionBus), onOff(sessionBus && camera),
             onOff(clipboard), onOff(wayland), onOff(externalViewer), scale(interfaceSize),
-            onOff(memfd),
+            onOff(memfd), onOff(wayland && terminal), onOff(!wayland && glx), onOff(wayland && xwayland),
         )
 
     /**
@@ -76,6 +82,23 @@ object SessionScript {
     const val GUEST_WAYVNC_CONFIG = "$GUEST_VNC_DIR/wayvnc.conf"
     /** labwc's configuration directory ([com.garathon.flatdroid.alpine.GuestFiles.labwcRc]). */
     const val GUEST_LABWC_DIR = "$GUEST_VNC_DIR/labwc"
+    /** Xwayland's wrapper ([XWAYLAND_WRAPPER]), which wlroots starts instead of Xwayland itself (`WLR_XWAYLAND`). */
+    const val GUEST_XWAYLAND = "$GUEST_VNC_DIR/xwayland"
+
+    /**
+     * Xwayland as labwc starts it, without MIT-SHM: the app and the helpers run in separate proots,
+     * whose emulated SysV shared memory they can't share (Xvnc runs without it for the same reason).
+     * Only clients with the session's cookie ([GuestPaths.X_AUTHORITY]) get in: wlroots also
+     * listens on an abstract socket, which `-nolisten local` can't drop, as it isn't Xwayland's own.
+     */
+    const val XWAYLAND_WRAPPER = "#!/bin/sh\nexec /usr/bin/Xwayland \"$@\" -extension MIT-SHM -auth ${GuestPaths.X_AUTHORITY}\n"
+    /** A terminal app's terminal: foot's configuration, its fonts, and where its command writes the terminal's name ([Fdsec.holdTerminal]). */
+    const val GUEST_FOOT_CONFIG = "$GUEST_VNC_DIR/foot.ini"
+    const val GUEST_TERMINAL_FONTS = "$GUEST_VNC_DIR/fonts.conf"
+    const val GUEST_TTY = "$GUEST_VNC_DIR/tty"
+    /** Android's fonts, read by the terminal ([com.garathon.flatdroid.alpine.GuestFiles.terminalFonts]). */
+    const val GUEST_ANDROID_FONTS = "/run/flatdroid/android-fonts"
+
     /** Above this frame rate (uncapped) the output keeps the headless backend's refresh. */
     const val MAX_OUTPUT_REFRESH = 240
 
@@ -86,8 +109,10 @@ object SessionScript {
      * starts only then), PulseAudio's resample method, "on" for the session bus, "on" for PipeWire, "on" when the clipboard is shared ([command]
      * builds them; off adds `-AcceptCutText=0 -SendCutText=0` to Xvnc), "on" for a Wayland session (labwc and wayvnc instead of
      * Xvnc and Openbox), "on" for an external viewer (the TCP port and login; else the viewer's Unix
-     * socket), the Wayland output's scale ([scale]), and "on" when PulseAudio may share memory through memfd ([kernelHasMemfd]); title bars come from Openbox's and labwc's configurations. Exits when the display does; Flatdroid ends the session by stopping this proot.
-     * `-extension GLX` turns GLX off in Alpine's Xvnc, which has it (apps use EGL). `-nolisten local` drops the abstract socket
+     * socket), the Wayland output's scale ([scale]), "on" when PulseAudio may share memory through memfd ([kernelHasMemfd]), and "on"
+     * for a terminal app's terminal (foot, in a Wayland session only), "on" for GLX in Xvnc; title bars come from Openbox's and labwc's configurations. Exits when the display does; Flatdroid ends the session by stopping this proot.
+     * `-extension GLX` turns GLX off in Alpine's Xvnc, which has it (apps use EGL), unless the session draws through GL and
+     * asks for it: its software driver (`mesa-dri-gallium`) comes with [com.garathon.flatdroid.setup.PackageGroup.X11]. `-nolisten local` drops the abstract socket
      * `@/tmp/.X11-unix/X1`: proot doesn't translate abstract names, so it would be open to other
      * users of the device, with no authentication; clients use the socket file in private storage
      * instead. `-NeverShared -DisconnectClients=1`: one viewer at a time, and a new one that logs in
@@ -120,9 +145,17 @@ object SessionScript {
         |external=${'$'}{10}
         |scale=${'$'}{11}
         |memfd=${'$'}{12}
+        |terminal=${'$'}{13}
+        |glx_args="-extension GLX"
+        |[ "${'$'}{14}" = on ] && glx_args=
+        |# wlroots starts Xwayland when the first X client connects, through the wrapper ($GUEST_XWAYLAND).
+        |if [ "${'$'}{15}" = on ]; then
+        |  rm -f /tmp/.X0-lock
+        |  export WLR_XWAYLAND=$GUEST_XWAYLAND
+        |fi
         |clipboard_args=
         |[ "${'$'}clipboard" = on ] || clipboard_args="-AcceptCutText=0 -SendCutText=0"
-        |rm -f /tmp/.X1-lock ${GuestPaths.X11_DIR}/$X_SOCKET ${GuestPaths.PULSE_DIR}/* $GUEST_VNC_DIR/$VNC_SOCKET
+        |rm -f /tmp/.X1-lock ${GuestPaths.X11_DIR}/$X_SOCKET ${GuestPaths.PULSE_DIR}/* $GUEST_VNC_DIR/$VNC_SOCKET 2>/dev/null
         |
         |# Waits for the socket $1 of $2, which the display's process stands or falls with.
         |wait_socket() {
@@ -181,6 +214,14 @@ object SessionScript {
         |    wait_socket ${GuestPaths.WAYLAND_DIR}/${GuestPaths.WAYLAND_SOCKET} "the Wayland compositor"
         |  fi
         |  wait_socket $GUEST_VNC_DIR/wayvncctl wayvnc
+        |  # A terminal app's terminal: foot, whose command gives the terminal up and names it for the
+        |  # app's root, which takes it over; --hold, since that command's first process exits to give it
+        |  # up. foot parses what the app writes, so it runs behind the second filter.
+        |  if [ "${'$'}terminal" = on ]; then
+        |    rm -f $GUEST_TTY $GUEST_TTY.new
+        |    LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WAYLAND_DISPLAY=${GuestPaths.WAYLAND_SOCKET} \
+        |      FONTCONFIG_FILE=$GUEST_TERMINAL_FONTS $NO_INTERNET /usr/bin/foot --hold -c $GUEST_FOOT_CONFIG -- $HOLD_TERMINAL &
+        |  fi
         |else
         |  if [ "${'$'}external" = on ]; then
         |    guard="$NO_CONNECT"
@@ -192,7 +233,7 @@ object SessionScript {
         |  # No parameters changeable through the VNC extension: any X client could otherwise turn the clipboard back on.
         |  # Only copies reach the viewer, not every selection (PRIMARY).
         |  ${'$'}guard /usr/bin/Xvnc :1 -geometry "${'$'}geometry" -depth 24 ${'$'}listen -NeverShared -DisconnectClients=1 -FrameRate "${'$'}frame_rate" \
-        |    -AllowOverride= -nolisten local -extension MIT-SHM -extension GLX -SendPrimary=0 ${'$'}clipboard_args &
+        |    -AllowOverride= -nolisten local -extension MIT-SHM ${'$'}glx_args -SendPrimary=0 ${'$'}clipboard_args &
         |  display=${'$'}!
         |  wait_socket ${GuestPaths.X11_DIR}/$X_SOCKET Xvnc
         |
@@ -208,7 +249,10 @@ object SessionScript {
         |    $NO_INTERNET /usr/bin/xdg-dbus-proxy --args=3 3< ${SessionBus.GUEST_PROXY_ARGS} &
         |    if [ "${'$'}camera" = on ]; then
         |      rm -f ${CameraScript.GUEST_PIPEWIRE_DIR}/*
-        |      XDG_RUNTIME_DIR=${CameraScript.GUEST_PIPEWIRE_DIR} \
+        |      # PipeWire's memory pools are memfd: fdshm's fallback where the kernel has none.
+        |      pw_preload=
+        |      [ "${'$'}memfd" = on ] || pw_preload=${Fdshm.ALPINE_PATH}
+        |      XDG_RUNTIME_DIR=${CameraScript.GUEST_PIPEWIRE_DIR} LD_PRELOAD=${'$'}pw_preload \
         |        DBUS_SESSION_BUS_ADDRESS=unix:path=${SessionBus.GUEST_DAEMON_DIR}/${SessionBus.SOCKET} $NO_INTERNET /usr/bin/pipewire &
         |    fi
         |  else

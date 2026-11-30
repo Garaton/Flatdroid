@@ -15,7 +15,7 @@ enum class BrowseOrder(val key: String) { POPULAR("popular"), ADDED("added"), UP
 
 /**
  * How the browser's list is searched (name, ID, summary, developer, keywords), filtered (verified,
- * runtime already installed: [installedRuntimes] as `<ID>/<branch>`) and ordered ([BrowseOrder]).
+ * runtime already installed: [installedRuntimes] as `<ID>/<branch>`, not proprietary) and ordered ([BrowseOrder]).
  * The ordering itself is [BrowseItems]'s; the comparators here only serve the shared search bar's
  * menu and direction.
  */
@@ -24,6 +24,7 @@ fun browseListSpec(lists: FlathubLists, installedRuntimes: Set<String> = emptySe
     filters = listOf(
         ListFilter("verified", R.string.browse_filter_verified) { it.id in lists.verified },
         ListFilter("runtimes", R.string.browse_filter_runtimes) { it.runtime != null && it.runtime in installedRuntimes },
+        ListFilter("notProprietary", R.string.browse_filter_not_proprietary) { !it.proprietary },
     ),
     sorts = listOf(
         ListSort(BrowseOrder.POPULAR.key, R.string.browse_sort_popular, comparator = byRank(lists.popular)),
@@ -65,7 +66,7 @@ enum class BrowseCategory(val appStream: String, val label: Int) {
  * The browser's list, prepared once per index and set of Flathub's lists so a keystroke only
  * filters: each app's search text lowercased into one string, and the list sorted in every
  * [BrowseOrder], both ways. [ListSpec.apply] would lowercase and sort the thousands of apps again at
- * every keystroke (110 to 290 ms on a Cortex-A53, against 8 to 25 ms).
+ * every keystroke, too slow for typing on a slow phone.
  */
 class BrowseItems(apps: List<CatalogApp>, lists: FlathubLists, descriptions: List<String>? = null) {
     /** [description]: the app's description, lowercase, searched as [text] is ([select]). */
@@ -137,7 +138,7 @@ class BrowseItems(apps: List<CatalogApp>, lists: FlathubLists, descriptions: Lis
             val started = System.currentTimeMillis()
             BrowseItems(index.apps, lists, index.descriptions()).also {
                 last = Triple(index, lists, it)
-                DebugLog.i("Browser: ${index.apps.size} apps prepared in ${System.currentTimeMillis() - started} ms")
+                DebugLog.i { "Browser: ${index.apps.size} apps prepared in ${System.currentTimeMillis() - started} ms" }
             }
         }
     }

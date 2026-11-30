@@ -3,14 +3,15 @@ package com.garathon.flatdroid.flatpak.flathub
 import com.garathon.flatdroid.flatpak.FlatpakRef
 import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.flatpak.InstalledApps
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
+import com.garathon.flatdroid.util.io.readBytesUpTo
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.HttpURLConnection
-import kotlin.concurrent.thread
 import java.net.URL
+import kotlin.concurrent.thread
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 /** What an app's install confirmation shows. Sizes are bytes, null when Flathub doesn't say. */
 data class FlathubApp(
@@ -73,7 +74,7 @@ object FlathubClient {
 
     /** [id] must be a valid app ID (it goes into the address). */
     fun fetch(id: String): FlathubApp {
-        require(InstalledApps.isValidId(id)) { "Not an app ID: $id" }
+        require(InstalledApps.isFlatpakId(id)) { "Not an app ID: $id" }
         // Asked side by side: on a slow connection the two waits would add up. The name, summary and
         // verification are nice to have; the summary's facts are what matter, and its failure is the failure.
         var appstream: String? = null
@@ -118,7 +119,7 @@ object FlathubClient {
         val hits = answer.optJSONArray("hits") ?: return CollectionPage(emptyList(), 0)
         val apps = (0 until hits.length()).mapNotNull { i ->
             val hit = hits.optJSONObject(i) ?: return@mapNotNull null
-            val id = hit.optString("app_id").takeIf(InstalledApps::isValidId) ?: return@mapNotNull null
+            val id = hit.optString("app_id").takeIf(InstalledApps::isFlatpakId) ?: return@mapNotNull null
             CollectionApp(id, hit.longOrNull("installs_last_month"), hit.longOrNull("added_at"), hit.longOrNull("updated_at"), hit.optBoolean("verification_verified"))
         }.distinctBy { it.id }
         return CollectionPage(apps, answer.optInt("totalPages", 1))
@@ -126,7 +127,7 @@ object FlathubClient {
 
     /** [id]'s installs from Flathub's statistics. Network work. */
     fun stats(id: String): FlathubStats {
-        require(InstalledApps.isValidId(id)) { "Not an app ID: $id" }
+        require(InstalledApps.isFlatpakId(id)) { "Not an app ID: $id" }
         val answer = get("$API/stats/$id", id)
         return try {
             parseStats(answer)
@@ -182,7 +183,7 @@ object FlathubClient {
                 else -> throw FlathubHttpException(code)
             }
             return connection.inputStream.use { stream ->
-                val bytes = stream.readNBytesLimited(MAX_BYTES)
+                val bytes = stream.readBytesUpTo(MAX_BYTES.toLong()) ?: throw IOException("Answer too large")
                 String(bytes, Charsets.UTF_8)
             }
         } catch (_: FileNotFoundException) {
@@ -190,18 +191,6 @@ object FlathubClient {
         } finally {
             connection.disconnect()
         }
-    }
-
-    private fun java.io.InputStream.readNBytesLimited(limit: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val read = read(buffer)
-            if (read < 0) break
-            if (out.size() + read > limit) throw IOException("Answer too large")
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
     }
 
     private fun JSONObject?.longOrNull(key: String): Long? = this?.takeIf { has(key) && !isNull(key) }?.optLong(key)?.takeIf { it >= 0 }

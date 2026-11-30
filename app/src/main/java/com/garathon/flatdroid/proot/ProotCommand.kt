@@ -1,6 +1,8 @@
 package com.garathon.flatdroid.proot
 
 import com.garathon.flatdroid.util.ENV_NAME
+import com.garathon.flatdroid.util.io.Confined
+import java.io.File
 /** Host paths proot needs. All must be absolute. */
 data class ProotPaths(
     /** nativeLibraryDir/libproot.so */
@@ -15,12 +17,21 @@ data class ProotPaths(
     val fdsec: String,
     /** nativeLibraryDir/libfdshm.so ([Fdshm]). */
     val fdshm: String,
+    /** nativeLibraryDir/libfdv4l2.so ([Fdv4l2]). */
+    val fdv4l2: String,
+    /** nativeLibraryDir/libfdstatx.so ([Fdstatx]), preloaded into Alpine's commands; null where the kernel doesn't need it. */
+    val fdstatx: String? = null,
+    /** link2symlink's backing files, where Flatpak's hard links end up; null for the rootfs's `.l2s`. An Alpine program has its own. */
+    private val ownL2sDir: String? = null,
 ) {
-    /** link2symlink's backing files; Flatpak's hard links end up here. */
-    val l2sDir: String get() = "$rootfs/.l2s"
+    /** link2symlink's backing files. */
+    val l2sDir: String get() = ownL2sDir ?: "$rootfs/.l2s"
+
+    /** The same with [dir] as link2symlink's store. */
+    fun withL2sDir(dir: String) = copy(ownL2sDir = dir)
 
     init {
-        for (path in listOf(proot, loader, tmpDir, rootfs, fdsec, fdshm)) {
+        for (path in listOfNotNull(proot, loader, tmpDir, rootfs, fdsec, fdshm, fdv4l2, fdstatx, ownL2sDir)) {
             require(path.startsWith("/") && ':' !in path) { "Unusable path: $path" }
         }
     }
@@ -76,10 +87,12 @@ data class AlpineBinds(
 data class FlatpakBinds(
     /** The app's root directory (its layout and /.flatpak-info). */
     val root: String,
-    /** Runtime `files`, bound to /usr; its `etc` is bound to /etc. */
+    /** Runtime `files`, bound to /usr; its `etc` is bound to /etc unless [etcFiles] says otherwise. */
     val runtimeFiles: String,
     /** App `files`, bound to /app. */
     val appFiles: String,
+    /** The folder bound to /etc instead of the runtime's `etc` (an Alpine program's: Alpine's own); null for the runtime's. */
+    val etcFiles: String? = null,
     /** Generated files over the runtime's: name in /etc to host file. */
     val etc: Map<String, String>,
     /** Installed extensions: host directory to guest path (under /usr or /app). */
@@ -111,10 +124,19 @@ data class FlatpakBinds(
     val fakeProc: Map<String, String> = emptyMap(),
     /** Further binds, last: host to guest path (e.g. a swapped-in Electron over its app directory). */
     val extra: List<Pair<String, String>> = emptyList(),
+    /**
+     * Cameras in device mode ([Fdv4l2]): each camera's video and media device and control pipe,
+     * the cameras list, and their `/sys` and udev entries, host to guest path; with any, the
+     * library is bound beside fdsec. Empty for none.
+     */
+    val cameraBinds: List<Pair<String, String>> = emptyList(),
+    /** The library bound beside fdsec without cameras too: an Alpine program's ([Fdv4l2], its device event socket). */
+    val fdv4l2: Boolean = false,
 ) {
     init {
-        val hosts = listOfNotNull(root, runtimeFiles, appFiles, tmp, shm, x11Sockets, pulseSockets, waylandSockets, home, emptyDir) +
-            etc.values + extensions.map { it.first } + appDirs.map { it.first } + privateFiles.map { it.first } + extra.map { it.first } + fakeProc.values
+        val hosts = listOfNotNull(root, runtimeFiles, appFiles, etcFiles, tmp, shm, x11Sockets, pulseSockets, waylandSockets, home, emptyDir) +
+            etc.values + extensions.map { it.first } + appDirs.map { it.first } + privateFiles.map { it.first } + extra.map { it.first } + fakeProc.values +
+            cameraBinds.map { it.first }
         for (path in hosts) require(path.startsWith("/") && ':' !in path) { "Unusable host path: $path" }
         val guests = extensions.map { it.second } + appDirs.map { it.second } + privateFiles.map { it.second } + extra.map { it.second }
         for (path in guests) require(path.startsWith("/") && ':' !in path) { "Unusable guest path: $path" }
@@ -124,10 +146,42 @@ data class FlatpakBinds(
         require(hiddenProc.all { HIDDEN_PROC.matches(it) }) { "Unusable /proc path: $hiddenProc" }
         require(hiddenProc.isEmpty() || emptyDir != null) { "Hidden /proc entries need an empty directory" }
         require(fakeProc.keys.all { it.startsWith("/proc/") && ':' !in it && ".." !in it.split('/') }) { "Unusable /proc path: ${fakeProc.keys}" }
+        require(cameraBinds.all { CAMERA_GUEST.matches(it.second) }) { "Unusable camera path: $cameraBinds" }
+        require(cameraBinds.isEmpty() || cameraBinds.any { it.second == Fdv4l2.CAMERAS_PATH }) { "Camera devices need their list" }
     }
+
+    /** The host folder bound to /etc. */
+    fun etc(): String = etcFiles ?: "$runtimeFiles/etc"
 }
 
 private val HIDDEN_PROC = Regex("/proc/[0-9]+")
+/** Where device mode may bind: its devices, its list and control pipes, its `/sys` and udev entries. */
+private val CAMERA_GUEST = Regex(
+    "/dev/(video|media)[0-9]+|/\\.flatdroid/(cameras|video[0-9]+\\.format)|/sys/devices/flatdroid|/sys/class|/sys/class-android|" +
+        "/sys/bus/media|/sys/dev/char/[0-9]+:[0-9]+|/run/udev",
+)
+
+/**
+ * The host path behind [guest] in the app's root, among the home and the binds over and beside it
+ * ([FlatpakBinds.home], [FlatpakBinds.appDirs], [FlatpakBinds.privateFiles], [FlatpakBinds.extra]):
+ * the last bind at the longest matching path wins, as in proot. Resolved, and null unless it stays
+ * inside that bind: the app's links are host links here, and could lead to any file Flatdroid can
+ * read. Null elsewhere too (the runtime, the app, /tmp) and for paths that aren't absolute or have
+ * `.` or `..` in them. Open the result with [Confined.openRegular] to keep a link swapped in later out.
+ */
+fun FlatpakBinds.hostOf(guest: String): String? {
+    if (!guest.startsWith("/") || guest.split('/').any { it == "." || it == ".." }) return null
+    val path = guest.trimEnd('/').ifEmpty { "/" }
+    val mounts = listOf(home to GuestPaths.HOME) + appDirs + privateFiles + extra
+    var best: Pair<String, String>? = null
+    for ((host, at) in mounts) {
+        val mount = at.trimEnd('/')
+        if (path != mount && !path.startsWith("$mount/")) continue
+        if (best == null || mount.length >= best.second.trimEnd('/').length) best = host to mount
+    }
+    val (host, mount) = best ?: return null
+    return Confined.resolve(File(host.trimEnd('/') + path.removePrefix(mount)), File(host))?.path
+}
 
 /** A complete process description: argv and the whole environment (nothing is inherited). */
 data class ProotInvocation(val argv: List<String>, val env: Map<String, String>)
@@ -153,7 +207,9 @@ object ProotCommand {
      *
      * [command] runs behind [filter] ([Fdsec], bound at [Fdsec.ALPINE_PATH] either way, so a
      * helper script can put a stricter one in front of its own commands). Null runs it without:
-     * only for the terminal, when its developer setting says so.
+     * only for the Alpine shell and setup's command field, when the shell's developer setting
+     * says so. With [tty], fdsec gives the command that terminal ([Fdsec.wrap], or
+     * [Fdsec.terminalOnly] without a filter). [environment] is added to the guest's own.
      */
     fun alpine(
         paths: ProotPaths,
@@ -162,7 +218,10 @@ object ProotCommand {
         cwd: String = "/root",
         ids: String = "0:0",
         filter: Fdsec.Filter? = Fdsec.Filter(),
+        tty: String? = null,
+        environment: Map<String, String> = emptyMap(),
     ): ProotInvocation {
+        require(environment.keys.all { ENV_NAME.matches(it) }) { "Bad variable name in $environment" }
         require(command.isNotEmpty() && command[0].startsWith("/")) {
             "Guest command must start with an absolute path: $command"
         }
@@ -192,8 +251,15 @@ object ProotCommand {
         for ((guest, host) in binds.fakeProc) argv += "--bind=$host:$guest"
         for ((host, guest) in binds.extra) argv += "--bind=$host:$guest"
         argv += "--bind=${paths.fdshm}:${Fdshm.ALPINE_PATH}"
+        paths.fdstatx?.let { argv += "--bind=$it:${Fdstatx.ALPINE_PATH}" }
         argv += "--bind=${paths.fdsec}:${Fdsec.ALPINE_PATH}"
-        argv += if (filter != null) Fdsec.wrap(Fdsec.ALPINE_PATH, filter, command) else command
+        // Set inside the root: in proot's own environment Android's loader would look for it too.
+        val guestCommand = if (paths.fdstatx != null) Fdstatx.preloaded(command) else command
+        argv += when {
+            filter != null -> Fdsec.wrap(Fdsec.ALPINE_PATH, filter, guestCommand, tty)
+            tty != null -> Fdsec.terminalOnly(Fdsec.ALPINE_PATH, guestCommand, tty)
+            else -> guestCommand
+        }
 
         val env = linkedMapOf(
             "PROOT_LOADER" to paths.loader,
@@ -204,6 +270,7 @@ object ProotCommand {
             "LANG" to "C.UTF-8",
             "FLATPAK_BWRAP" to GuestPaths.BWRAP_STAND_IN,
         )
+        env.putAll(environment)
         return ProotInvocation(argv, env)
     }
 
@@ -237,6 +304,8 @@ object ProotCommand {
             "PATH" to "/app/bin:/usr/bin",
             "HOME" to "/tmp",
             "LANG" to "C.UTF-8",
+            // The runtime on /usr is writable here: a script's Python would write byte code into it.
+            "PYTHONDONTWRITEBYTECODE" to "1",
         )
         return ProotInvocation(argv, env)
     }
@@ -258,6 +327,10 @@ object ProotCommand {
         environment: Map<String, String>,
         command: List<String>,
         filter: Fdsec.Filter,
+        /** A terminal app's terminal ([Fdsec.wrap]). */
+        tty: String? = null,
+        /** Where the command starts: the home, as Flatpak starts apps (file dialogs then open there). */
+        cwd: String = GuestPaths.HOME,
     ): ProotInvocation {
         require(command.isNotEmpty() && command[0].startsWith("/")) {
             "Guest command must start with an absolute path: $command"
@@ -270,13 +343,12 @@ object ProotCommand {
             "--link2symlink",
             "-L",
             "--rootfs=${binds.root}",
-            // As Flatpak: apps start in the home, where file dialogs then open.
-            "--cwd=${GuestPaths.HOME}",
+            "--cwd=$cwd",
             // Flatpak's hard links are symlinks into .l2s, at its host path.
             "--bind=${paths.l2sDir}",
             "--bind=${binds.runtimeFiles}:/usr",
             "--bind=${binds.appFiles}:/app",
-            "--bind=${binds.runtimeFiles}/etc:/etc",
+            "--bind=${binds.etc()}:/etc",
         )
         for ((name, host) in binds.etc) argv += "--bind=$host:/etc/$name"
         for ((host, guest) in binds.extensions) argv += "--bind=$host:$guest"
@@ -296,8 +368,10 @@ object ProotCommand {
         for ((host, guest) in binds.appDirs) argv += "--bind=$host:$guest"
         for ((host, guest) in binds.privateFiles) argv += "--bind=$host:$guest"
         for ((host, guest) in binds.extra) argv += "--bind=$host:$guest"
+        for ((host, guest) in binds.cameraBinds) argv += "--bind=$host:$guest"
+        if (binds.cameraBinds.isNotEmpty() || binds.fdv4l2) argv += "--bind=${paths.fdv4l2}:${Fdv4l2.APP_PATH}"
         argv += "--bind=${paths.fdsec}:${Fdsec.APP_PATH}"
-        argv += Fdsec.wrap(Fdsec.APP_PATH, filter, listOf("/usr/bin/env") + environment.map { (key, value) -> "$key=$value" } + command)
+        argv += Fdsec.wrap(Fdsec.APP_PATH, filter, listOf("/usr/bin/env") + environment.map { (key, value) -> "$key=$value" } + command, tty)
 
         val env = linkedMapOf(
             "PROOT_LOADER" to paths.loader,

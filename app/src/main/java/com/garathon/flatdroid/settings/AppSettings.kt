@@ -1,8 +1,10 @@
 package com.garathon.flatdroid.settings
 
 import com.garathon.flatdroid.camera.AndroidCameras
+import com.garathon.flatdroid.camera.ScreenStreamer
 import com.garathon.flatdroid.flatpak.FlatpakContext
 import com.garathon.flatdroid.launcher.LaunchEnvironment
+import com.garathon.flatdroid.proot.DevNodes
 import com.garathon.flatdroid.util.WHITESPACE
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import java.io.ByteArrayOutputStream
@@ -37,6 +39,16 @@ enum class Resolution(val percent: Int?) {
  */
 enum class Rendering(val key: String) { AUTOMATIC("automatic"), SOFTWARE("software"), GL("gl") }
 
+/** How an app's video (its cameras and the screen) reaches it ([AppSettings.videoFor]). */
+enum class VideoMode(val key: String) {
+    /** Flatdroid picks [DEVICE], [PORTAL] or none from the metadata and what the app was seen to use. */
+    AUTOMATIC("automatic"),
+    /** A `/dev/video*` per camera and for the screen, answered by a preloaded library; no helper processes. */
+    DEVICE("device"),
+    /** Flatpak's camera portal, with PipeWire and the portal among the helpers. */
+    PORTAL("portal"),
+}
+
 /** What an app gets as its home. None of them isolates the app; they change what it can reach. */
 enum class HomeMode {
     /** The shared home (`Documents/Flatdroid` unless the user chose another folder). */
@@ -58,10 +70,13 @@ data class AppDefaults(
     /** Network and sound are on when the app's metadata asks for them; otherwise off until the user turns them on. */
     val permissionsFromMetadata: Boolean = true,
     val clipboard: Boolean = true,
+    /** The app's notifications show as Android's. */
+    val notifications: Boolean = true,
     /** The filter also refuses the system calls apps rarely need (the security level's choice). */
     val blockExtraSyscalls: Boolean = true,
     val cameraResolution: Int = AndroidCameras.DEFAULT_RESOLUTION,
     val cameraFrameRate: Int = AndroidCameras.DEFAULT_FRAME_RATE,
+    val screenScale: Int = ScreenStreamer.DEFAULT_SCALE,
     /** The screen's size for apps that don't choose their own (a share; never custom). */
     val resolution: Resolution = DEFAULT_RESOLUTION,
     /** How large Wayland apps draw everything, for apps that don't choose their own ([AppSettings.INTERFACE_SIZES]). */
@@ -71,7 +86,7 @@ data class AppDefaults(
 ) {
     companion object {
         val DEFAULT_RESOLUTION = Resolution.THREE_QUARTERS
-        const val DEFAULT_INTERFACE_SIZE = 150
+        const val DEFAULT_INTERFACE_SIZE = 125
         /** The resolutions a default can be: the shares (a custom size is the app's own). */
         val DEFAULT_RESOLUTIONS = Resolution.entries.filter { it.percent != null }
     }
@@ -86,6 +101,10 @@ data class AppSettings(
     val customHeight: Int = CUSTOM_HEIGHT,
     /** Electron needed the flags for newer versions ("GPU process isn't usable" without them). Managed by the launcher. */
     val newerElectronFlags: Boolean = false,
+    /** The app asked for the camera portal in a session without it ([VideoMode.AUTOMATIC]). Managed by the launcher. */
+    val cameraPortalSeen: Boolean = false,
+    /** The app read a camera's or the screen's `/dev/video*`. Managed by the launcher. */
+    val cameraDeviceUsed: Boolean = false,
     /**
      * The app's root has no /.flatpak-info: KDE's frameworks reported that they would run
      * processes on the host. Managed by the launcher.
@@ -116,6 +135,11 @@ data class AppSettings(
      * Null follows [defaults] ([sharesClipboard]).
      */
     val clipboard: Boolean? = null,
+    /**
+     * The app's notifications (`org.freedesktop.Notifications` and the Notification portal) show
+     * as Android's while it runs. Off, neither is served. Null follows [defaults] ([sendsNotifications]).
+     */
+    val notifications: Boolean? = null,
     /** Developer setting: the filter refuses the rarely used system calls for this app or not; null follows [defaults] ([blocksExtraSyscalls]). */
     val blockExtraSyscalls: Boolean? = null,
     /**
@@ -129,19 +153,28 @@ data class AppSettings(
      * app that asks for sound (its metadata can't say more; Grant asked permissions), off
      * otherwise; null follows [defaults] ([microphoneAllowed]). On, the user is asked in a
      * notification the first time the app records in a session, and the answer holds for that
-     * session. It also needs Android's microphone permission.
+     * session. Android's microphone permission is asked at the first Allow.
      */
     val microphone: Boolean? = null,
-    /** With [microphone] on, record whenever the app does, without asking. */
+    /** With [microphone] on, record whenever the app does, without asking (needs Android's permission, asked when turned on). */
     val alwaysAllowMicrophone: Boolean = false,
+    /** How the app's cameras and screen reach it; null is [VideoMode.AUTOMATIC] ([videoMode], [videoFor]). */
+    val videoModeChoice: VideoMode? = null,
     /**
-     * Android's cameras through Flatpak's camera portal. By default on for an app with a hint that
-     * it uses a camera ([FlatpakContext.mayUseCamera]; Grant asked permissions), off otherwise;
-     * null follows [defaults] ([cameraAllowed]). On, the app may use them whenever it runs
-     * (Flatdroid can't ask at the moment of use), and Android's camera runs only while the app
-     * takes its picture. It also needs Android's camera permission.
+     * Android's cameras. By default on with Grant asked permissions, off otherwise; null follows
+     * [defaults] ([cameraOn]). On, the user is asked in a notification the first time the app uses
+     * a camera in a session, as for the [microphone], and Android's camera runs only while the app
+     * takes its picture. Android's camera permission is asked at the first Allow.
      */
     val camera: Boolean? = null,
+    /** With [camera] on, use it whenever the app does, without asking (needs Android's permission, asked when turned on). */
+    val alwaysAllowCamera: Boolean = false,
+    /**
+     * Android's screen as one more camera, off by default at every level, and only with
+     * [continueWhileHidden] ([screenOn]): a share stops while the app is paused. Each use is asked
+     * in a notification, then by Android, and a share ends a few seconds after the app stops using it.
+     */
+    val screen: Boolean = false,
     /**
      * Developer setting: with [camera] on, the frames' short side, one of [AndroidCameras.RESOLUTIONS]
      * or [AndroidCameras.FULL_RESOLUTION] (each camera's largest size; a camera without it takes
@@ -150,6 +183,11 @@ data class AppSettings(
     val cameraResolutionOverride: Int? = null,
     /** Developer setting: with [camera] on, frames per second as the device's cameras offer them, instead of Flatdroid's; null follows [defaults] ([cameraFrameRate]). */
     val cameraFrameRateOverride: Int? = null,
+    /**
+     * Developer setting: with [screen] on, the screen's frames' size in percent of its own
+     * ([ScreenStreamer.SCALES]) instead of Flatdroid's; null follows [defaults] ([screenScale]).
+     */
+    val screenScaleOverride: Int? = null,
     /** Developer setting: variables added to the app's environment, over Flatdroid's own. */
     val environment: Map<String, String> = emptyMap(),
     /** Developer setting: arguments added after the app's command (one argument each; no quoting). */
@@ -162,6 +200,11 @@ data class AppSettings(
     val continueWhileHidden: Boolean = false,
     /** X11 for an app that takes both (by default such an app gets Wayland). */
     val forceX11: Boolean = false,
+    /**
+     * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
+     * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting.
+     */
+    val xwayland: Boolean = false,
     /** On Wayland, how large the app draws everything, in percent ([INTERFACE_SIZES]); X11 apps keep their size. Null follows [defaults] ([interfaceSize]). */
     val interfaceSizeChoice: Int? = null,
     /** How GTK 4 and Qt Quick apps draw; null follows [defaults] ([rendering]). */
@@ -181,17 +224,22 @@ data class AppSettings(
     val interfaceSize: Int get() = interfaceSizeChoice ?: defaults.interfaceSize
     val rendering: Rendering get() = renderingChoice ?: defaults.rendering
     val sharesClipboard: Boolean get() = clipboard ?: defaults.clipboard
+    val sendsNotifications: Boolean get() = notifications ?: defaults.notifications
     val blocksExtraSyscalls: Boolean get() = blockExtraSyscalls ?: defaults.blockExtraSyscalls
     val cameraResolution: Int get() = cameraResolutionOverride ?: defaults.cameraResolution
     val cameraFrameRate: Int get() = cameraFrameRateOverride ?: defaults.cameraFrameRate
+    val screenScale: Int get() = screenScaleOverride ?: defaults.screenScale
+    val videoMode: VideoMode get() = videoModeChoice ?: VideoMode.AUTOMATIC
+    val cameraOn: Boolean get() = camera ?: defaults.permissionsFromMetadata
+    val screenOn: Boolean get() = screen && continueWhileHidden
 
     /** Whether the app gets sound: its own setting, else [defaults] and whether its metadata asks for PulseAudio. */
     fun audioAllowed(sockets: List<String>): Boolean = audioOn(PULSEAUDIO_SOCKET in sockets)
 
     /**
-     * The four below take what the app's metadata asks for as a flag ([audioOn] and [microphoneOn]:
-     * PulseAudio's socket; [cameraOn]: [FlatpakContext.mayUseCamera]), so the launcher, the
-     * overview and the Permissions page can't work out a permission differently.
+     * The three below take what the app's metadata asks for as a flag ([audioOn] and [microphoneOn]:
+     * PulseAudio's socket), as [videoFor] does, so the launcher, the overview and the Permissions
+     * page can't work out a permission differently.
      */
     fun networkOn(requested: Boolean): Boolean = network ?: defaultOn(requested)
 
@@ -199,7 +247,32 @@ data class AppSettings(
 
     fun microphoneOn(audioRequested: Boolean): Boolean = audioOn(audioRequested) && (microphone ?: defaultOn(audioRequested))
 
-    fun cameraOn(mayUse: Boolean): Boolean = camera ?: defaultOn(mayUse)
+    /**
+     * How the app gets its cameras and screen at its next launch: [VideoMode.DEVICE],
+     * [VideoMode.PORTAL], or null for none (also when both are off). [allDevices]: its metadata
+     * asks for all devices, which Flatpak itself requires for `/dev/video*`. [hint]:
+     * [FlatpakContext.mayUseCamera]. [VideoMode.AUTOMATIC] picks the device for an app known to
+     * read one, or that asks for all devices and wasn't seen asking for the portal instead; the
+     * portal for an app seen asking for it, or with the hint; none otherwise (Flatdroid then
+     * watches for the portal, [watchesCameraPortal]).
+     */
+    fun videoFor(allDevices: Boolean, hint: Boolean): VideoMode? = if (!cameraOn && !screenOn) null else when (videoMode) {
+        VideoMode.DEVICE -> VideoMode.DEVICE
+        VideoMode.PORTAL -> VideoMode.PORTAL
+        VideoMode.AUTOMATIC -> when {
+            cameraDeviceUsed || (allDevices && !cameraPortalSeen) -> VideoMode.DEVICE
+            cameraPortalSeen || hint -> VideoMode.PORTAL
+            else -> null
+        }
+    }
+
+    /**
+     * Flatdroid answers the camera portal itself, to learn that the app asks for it: in
+     * [VideoMode.AUTOMATIC] with the camera or the screen on, when the app doesn't get the portal
+     * and isn't known to read a device.
+     */
+    fun watchesCameraPortal(allDevices: Boolean, hint: Boolean): Boolean =
+        (cameraOn || screenOn) && videoMode == VideoMode.AUTOMATIC && !cameraDeviceUsed && videoFor(allDevices, hint) != VideoMode.PORTAL
 
     /** What a permission the user hasn't set follows: [defaults] and whether the metadata asks for it. */
     fun defaultOn(requested: Boolean): Boolean = defaults.permissionsFromMetadata && requested
@@ -207,8 +280,21 @@ data class AppSettings(
     /** Whether the app's microphone is on, whatever Android's permission: its own setting, else [defaults] and whether it asks for sound. */
     fun microphoneAllowed(sockets: List<String>): Boolean = microphoneOn(PULSEAUDIO_SOCKET in sockets)
 
-    /** Whether the app's camera is on, whatever Android's permission: its own setting, else [defaults] and the hint that it uses one. */
-    fun cameraAllowed(context: FlatpakContext): Boolean = cameraOn(context.mayUseCamera)
+    /** [videoFor] from the app's metadata (a program that reads `/dev/video*` itself counts as asking for all devices). */
+    fun videoFor(context: FlatpakContext): VideoMode? = videoFor(DevNodes.ALL in context.devices || context.readsVideoDevices, context.mayUseCamera)
+
+    /** [watchesCameraPortal] from the app's metadata. */
+    fun watchesCameraPortal(context: FlatpakContext): Boolean = watchesCameraPortal(DevNodes.ALL in context.devices || context.readsVideoDevices, context.mayUseCamera)
+
+    /**
+     * Whether the app gets a camera at its next launch, whatever Android's permission ([videoFor]).
+     * Also when [Rendering.AUTOMATIC] picks GL: a camera preview in GTK 4 or Qt Quick needs it, and
+     * some (Qt's video sink) fail without it, so the app never reads a camera.
+     */
+    fun cameraAllowed(context: FlatpakContext): Boolean = cameraOn && videoFor(context) != null
+
+    /** Whether the app gets the screen as a camera at its next launch ([videoFor]). */
+    fun screenAllowed(context: FlatpakContext): Boolean = screenOn && videoFor(context) != null
 
     /** Whether the app gets the Internet: its own setting, else [defaults] and whether its metadata asks for the network. */
     fun networkAllowed(shared: List<String>): Boolean = networkOn(NETWORK in shared)
@@ -274,6 +360,8 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
             customWidth = size(KEY_WIDTH, defaults.customWidth),
             customHeight = size(KEY_HEIGHT, defaults.customHeight),
             newerElectronFlags = props.getProperty(KEY_ELECTRON_NEWER) == "true",
+            cameraPortalSeen = props.getProperty(KEY_CAMERA_PORTAL_SEEN) == "true",
+            cameraDeviceUsed = props.getProperty(KEY_CAMERA_DEVICE_USED) == "true",
             withoutFlatpakInfo = props.getProperty(KEY_NO_FLATPAK_INFO) == "true",
             lastOpened = props.getProperty(KEY_LAST_OPENED)?.toLongOrNull(),
             launches = props.getProperty(KEY_LAUNCHES)?.toIntOrNull()?.takeIf { it > 0 } ?: 0,
@@ -282,16 +370,22 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
             audio = props.getProperty(KEY_AUDIO)?.toBooleanStrictOrNull(),
             network = props.getProperty(KEY_NETWORK)?.toBooleanStrictOrNull(),
             clipboard = props.getProperty(KEY_CLIPBOARD)?.toBooleanStrictOrNull(),
+            notifications = props.getProperty(KEY_NOTIFICATIONS)?.toBooleanStrictOrNull(),
             blockExtraSyscalls = props.getProperty(KEY_EXTRA_SYSCALLS)?.toBooleanStrictOrNull(),
             shareHiddenFiles = props.getProperty(KEY_SHARE_HIDDEN_FILES) == "true",
             microphone = props.getProperty(KEY_MICROPHONE)?.toBooleanStrictOrNull(),
+            videoModeChoice = VideoMode.entries.firstOrNull { it.key == props.getProperty(KEY_VIDEO) },
             camera = props.getProperty(KEY_CAMERA)?.toBooleanStrictOrNull(),
+            screen = props.getProperty(KEY_SCREEN) == "true",
             // A saved value equal to the default is no override (older files saved these always).
             cameraResolutionOverride = props.getProperty(KEY_CAMERA_RESOLUTION)?.toIntOrNull()
                 ?.takeIf { (it in AndroidCameras.RESOLUTIONS || it == AndroidCameras.FULL_RESOLUTION) && it != appDefaults.cameraResolution },
             cameraFrameRateOverride = props.getProperty(KEY_CAMERA_FRAME_RATE)?.toIntOrNull()
                 ?.takeIf { it in 1..AndroidCameras.MAX_FRAME_RATE && it != appDefaults.cameraFrameRate },
+            screenScaleOverride = props.getProperty(KEY_SCREEN_SCALE)?.toIntOrNull()
+                ?.takeIf { it in ScreenStreamer.SCALES && it != appDefaults.screenScale },
             alwaysAllowMicrophone = props.getProperty(KEY_MICROPHONE_ALWAYS) == "true",
+            alwaysAllowCamera = props.getProperty(KEY_CAMERA_ALWAYS) == "true",
             environment = props.stringPropertyNames()
                 .filter { it.startsWith(KEY_ENV_PREFIX) }
                 .map { it.removePrefix(KEY_ENV_PREFIX) }
@@ -300,6 +394,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
                 .associateWith { props.getProperty(KEY_ENV_PREFIX + it) },
             launchArgs = LaunchArgs.parse(props.getProperty(KEY_LAUNCH_ARGS).orEmpty()),
             forceX11 = props.getProperty(KEY_FORCE_X11) == "true",
+            xwayland = props.getProperty(KEY_XWAYLAND) == "true",
             continueWhileHidden = props.getProperty(KEY_CONTINUE_HIDDEN) == "true",
             interfaceSizeChoice = props.getProperty(KEY_INTERFACE_SIZE)?.toIntOrNull()?.takeIf { it in AppSettings.INTERFACE_SIZES && it != appDefaults.interfaceSize },
             renderingChoice = Rendering.entries.firstOrNull { it.key == props.getProperty(KEY_RENDERING) }?.takeIf { it != appDefaults.rendering },
@@ -324,16 +419,24 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         settings.audio?.let { props.setProperty(KEY_AUDIO, it.toString()) }
         settings.network?.let { props.setProperty(KEY_NETWORK, it.toString()) }
         settings.clipboard?.let { props.setProperty(KEY_CLIPBOARD, it.toString()) }
+        settings.notifications?.let { props.setProperty(KEY_NOTIFICATIONS, it.toString()) }
         settings.blockExtraSyscalls?.let { props.setProperty(KEY_EXTRA_SYSCALLS, it.toString()) }
         if (settings.shareHiddenFiles) props.setProperty(KEY_SHARE_HIDDEN_FILES, "true")
         settings.microphone?.let { props.setProperty(KEY_MICROPHONE, it.toString()) }
         if (settings.alwaysAllowMicrophone) props.setProperty(KEY_MICROPHONE_ALWAYS, "true")
+        settings.videoModeChoice?.let { props.setProperty(KEY_VIDEO, it.key) }
         settings.camera?.let { props.setProperty(KEY_CAMERA, it.toString()) }
+        if (settings.screen) props.setProperty(KEY_SCREEN, "true")
+        if (settings.cameraPortalSeen) props.setProperty(KEY_CAMERA_PORTAL_SEEN, "true")
+        if (settings.cameraDeviceUsed) props.setProperty(KEY_CAMERA_DEVICE_USED, "true")
+        if (settings.alwaysAllowCamera) props.setProperty(KEY_CAMERA_ALWAYS, "true")
         settings.cameraResolutionOverride?.let { props.setProperty(KEY_CAMERA_RESOLUTION, it.toString()) }
         settings.cameraFrameRateOverride?.let { props.setProperty(KEY_CAMERA_FRAME_RATE, it.toString()) }
+        settings.screenScaleOverride?.let { props.setProperty(KEY_SCREEN_SCALE, it.toString()) }
         for ((name, value) in settings.environment) props.setProperty(KEY_ENV_PREFIX + name, value)
         if (settings.launchArgs.isNotEmpty()) props.setProperty(KEY_LAUNCH_ARGS, LaunchArgs.format(settings.launchArgs))
         if (settings.forceX11) props.setProperty(KEY_FORCE_X11, "true")
+        if (settings.xwayland) props.setProperty(KEY_XWAYLAND, "true")
         settings.interfaceSizeChoice?.let { props.setProperty(KEY_INTERFACE_SIZE, it.toString()) }
         settings.renderingChoice?.let { props.setProperty(KEY_RENDERING, it.key) }
         if (settings.continueWhileHidden) props.setProperty(KEY_CONTINUE_HIDDEN, "true")
@@ -352,8 +455,8 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         /**
          * An app's settings file from an import, [imported], with the settings that widen what the
          * app can reach left as they are on this device ([local], its current file, or null for
-         * none): whole /dev (with Binder), all of shared storage, the microphone without asking,
-         * the camera, the network, the clipboard, the system call filter, its home, its environment and its launch arguments. A shared
+         * none): whole /dev (with Binder), all of shared storage, the microphone and camera without
+         * asking, the network, the clipboard, the system call filter, its home, its environment and its launch arguments. A shared
          * settings file can't turn them on. The usage statistics stay as they are too.
          */
         fun imported(imported: ByteArray, local: ByteArray?): ByteArray {
@@ -380,12 +483,19 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private const val KEY_AUDIO = "permission.audio"
         private const val KEY_MICROPHONE = "permission.microphone"
         private const val KEY_MICROPHONE_ALWAYS = "permission.microphone.always"
+        private const val KEY_VIDEO = "permission.video"
         private const val KEY_CAMERA = "permission.camera"
+        private const val KEY_SCREEN = "permission.screen"
+        private const val KEY_CAMERA_PORTAL_SEEN = "camera.portalSeen"
+        private const val KEY_CAMERA_DEVICE_USED = "camera.deviceUsed"
+        private const val KEY_CAMERA_ALWAYS = "permission.camera.always"
         private const val KEY_CAMERA_RESOLUTION = "camera.resolution"
         private const val KEY_CAMERA_FRAME_RATE = "camera.frameRate"
+        private const val KEY_SCREEN_SCALE = "screen.scale"
         private const val KEY_ENV_PREFIX = "env."
         private const val KEY_LAUNCH_ARGS = "launch.args"
         private const val KEY_FORCE_X11 = "display.x11"
+        private const val KEY_XWAYLAND = "display.xwayland"
         private const val KEY_INTERFACE_SIZE = "display.interfaceSize"
         private const val KEY_RENDERING = "display.rendering"
         private const val KEY_CONTINUE_HIDDEN = "session.continueWhileHidden"
@@ -393,12 +503,13 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private const val KEY_SDCARD = "storage.sdcard"
         private const val KEY_NETWORK = "permission.network"
         private const val KEY_CLIPBOARD = "permission.clipboard"
+        private const val KEY_NOTIFICATIONS = "permission.notifications"
         private const val KEY_EXTRA_SYSCALLS = "filter.blockExtraSyscalls"
         private const val KEY_SHARE_HIDDEN_FILES = "home.shareHiddenFiles"
         /** Statistics of this device: an import doesn't bring or replace them. */
         private val USAGE_KEYS = setOf(KEY_LAUNCHES, KEY_USED)
         private val WIDENING_KEYS = setOf(
-            KEY_WHOLE_DEV, KEY_SDCARD, KEY_MICROPHONE_ALWAYS, KEY_CAMERA, KEY_NETWORK, KEY_EXTRA_SYSCALLS, KEY_HOME_MODE,
+            KEY_WHOLE_DEV, KEY_SDCARD, KEY_MICROPHONE_ALWAYS, KEY_CAMERA_ALWAYS, KEY_NETWORK, KEY_EXTRA_SYSCALLS, KEY_HOME_MODE,
             KEY_SHARE_HIDDEN_FILES, KEY_CLIPBOARD, KEY_LAUNCH_ARGS,
         )
     }

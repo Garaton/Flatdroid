@@ -29,6 +29,11 @@ data class ExtensionPoint(
     val subdirectories: Boolean,
     /** Added to LD_LIBRARY_PATH, relative to the mounted extension. */
     val addLdPath: String?,
+    /**
+     * `merge-dirs`: folders of each mounted extension whose entries are also linked into one
+     * folder of that name beside the extensions (plugins found in one place), relative paths.
+     */
+    val mergeDirs: List<String> = emptyList(),
 )
 
 /** The `[Context]` permissions an app asks for: the defaults of its per-app permissions, where the user lets them be. */
@@ -36,8 +41,15 @@ data class FlatpakContext(
     val shared: List<String> = emptyList(),
     val sockets: List<String> = emptyList(),
     val devices: List<String> = emptyList(),
+    val features: List<String> = emptyList(),
     val filesystems: List<String> = emptyList(),
     val persistent: List<String> = emptyList(),
+    /**
+     * A program made for an ordinary Linux system (an Alpine program), which opens `/dev/video*`
+     * itself: Automatic video gives it the device ([com.garathon.flatdroid.settings.AppSettings.videoFor]).
+     * Set by Flatdroid only, never read from a metadata file.
+     */
+    val readsVideoDevices: Boolean = false,
 ) {
     /** Asks for Wayland: such an app gets a Wayland session, unless it also takes X11 and is set to Force X11. */
     val wayland: Boolean
@@ -51,16 +63,24 @@ data class FlatpakContext(
      */
     val mayUseCamera: Boolean
         get() = filesystems.any { it.substringBefore(':').trimEnd('/') in CAMERA_PATHS }
-    /** Asks for both Wayland and X11 (`x11` or `fallback-x11`), so X11 can be forced. */
+    /** Asks for X11 (`x11` or `fallback-x11`). */
+    val x11: Boolean
+        get() = "x11" in sockets || "fallback-x11" in sockets
+
+    /** Asks for both Wayland and X11, so X11 can be forced. */
     val waylandAndX11: Boolean
-        get() = wayland && ("x11" in sockets || "fallback-x11" in sockets)
+        get() = wayland && x11
 }
 
 /** The `filesystems=` names that hint at a camera: the folders camera apps save to. */
 private val CAMERA_PATHS = setOf("xdg-pictures/Camera", "xdg-videos/Camera")
 
 /** The metadata file of an installed app or runtime. */
-class FlatpakMetadata(private val keyfile: Keyfile) {
+class FlatpakMetadata(
+    private val keyfile: Keyfile,
+    /** [FlatpakContext.readsVideoDevices]: Flatdroid's own knowledge of the program, not the file's. */
+    private val readsVideoDevices: Boolean = false,
+) {
     /** The app or runtime ID. */
     val name: String? get() = keyfile.string(APPLICATION, "name") ?: keyfile.string(RUNTIME, "name")
 
@@ -88,8 +108,10 @@ class FlatpakMetadata(private val keyfile: Keyfile) {
             shared = keyfile.list(CONTEXT, "shared"),
             sockets = keyfile.list(CONTEXT, "sockets"),
             devices = keyfile.list(CONTEXT, "devices"),
+            features = keyfile.list(CONTEXT, "features"),
             filesystems = keyfile.list(CONTEXT, "filesystems"),
             persistent = keyfile.list(CONTEXT, "persistent"),
+            readsVideoDevices = readsVideoDevices,
         )
 
     /** `[Session Bus Policy]`: bus names (a `.*` suffix for the name and those below it) to `see`, `talk`, `own` or `none`. */
@@ -106,6 +128,8 @@ class FlatpakMetadata(private val keyfile: Keyfile) {
                 versions = keyfile.list(group, "versions").ifEmpty { listOfNotNull(keyfile.string(group, "version")) },
                 subdirectories = keyfile.boolean(group, "subdirectories") ?: false,
                 addLdPath = keyfile.string(group, "add-ld-path")?.trim('/')?.takeIf { it.isNotEmpty() },
+                mergeDirs = keyfile.list(group, "merge-dirs").map { it.trim('/') }
+                    .filter { dir -> dir.isNotEmpty() && dir.split('/').none { it.isEmpty() || it == "." || it == ".." } }.distinct(),
             )
         }
 

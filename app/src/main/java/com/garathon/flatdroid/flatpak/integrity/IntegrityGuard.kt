@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.flatpak.integrity
 
 import android.content.Context
+import android.system.Os
 import com.garathon.flatdroid.alpine.AlpineEnvironment
 import com.garathon.flatdroid.flatpak.Deployment
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
@@ -8,8 +9,6 @@ import com.garathon.flatdroid.flatpak.FlatpakRef
 import com.garathon.flatdroid.launcher.LaunchPlanner
 import com.garathon.flatdroid.storage.AppData
 import java.io.File
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 
 /**
  * Orchestrates the file-integrity check over all the deployments one app uses (the app, its
@@ -42,14 +41,20 @@ class IntegrityGuard(context: Context) {
          */
         val OVERRIDDEN_PATHS: Set<String> = LaunchPlanner.ETC_OVERRIDES.map { "etc/$it" }.toSet()
 
+        /** [OVERRIDDEN_PATHS], and `/etc/ld.so.cache` where the launcher binds its own over it ([LaunchPlanner.buildsLdCache]). */
+        fun overriddenPaths(files: File): Set<String> =
+            if (LaunchPlanner.buildsLdCache(files)) OVERRIDDEN_PATHS + "etc/${LaunchPlanner.LD_CACHE}" else OVERRIDDEN_PATHS
+
+        /** Where extra-data scripts unpack, relative to a deployment's `files/` (`/app/extra`). */
+        const val EXTRA_DIR = "extra"
+
         /** How a changed `metadata` (beside `files/`) is reported among the changed paths. */
         const val METADATA = "../metadata"
 
-        /** Deployments listed ahead at once ([verify]); listing is mostly waiting on storage. */
-        private const val LISTING_THREADS = 3
+        /** The paths [adoptRedownloaded] records again: every [tampered] one, and the [removed] ones that didn't come back. */
+        fun adoptedPaths(tampered: List<String>, removed: List<String>, exists: (String) -> Boolean): List<String> =
+            tampered + removed.filterNot(exists)
     }
-
-    private val ignore: (String) -> Boolean = { it in OVERRIDDEN_PATHS }
 
     /**
      * Records the baseline of each deployment [appId] uses that doesn't have one yet (manifests are
@@ -78,13 +83,24 @@ class IntegrityGuard(context: Context) {
      */
     fun recordDeployment(dir: File, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) = record(dir.name, dir) { onProgress }
 
+    /**
+     * After [dir]'s extra-data script ran: its `extra` folder, the only place the script may write,
+     * is recorded again as the script left it; the rest of a baseline taken before (at a first
+     * launch of an app installed from the terminal) stays, and must still match. Without a
+     * baseline, the whole deployment is recorded.
+     */
+    fun recordAfterExtraData(dir: File) {
+        if (!check.refreshUnder(dir.name, File(dir, "files"), EXTRA_DIR)) recordDeployment(dir)
+    }
+
     /** [commit]'s metadata hash and file baseline from [dir], each unless recorded; [starting] is called before hashing the files. */
     private fun record(commit: String, dir: File, starting: () -> (Int, Int) -> Unit) {
         val metadata = File(dir, "metadata")
         if (check.metadataMatches(commit, metadata) == null) check.baselineMetadata(commit, metadata)
         if (check.hasBaseline(commit)) return
         val progress = starting()
-        check.baseline(commit, File(dir, "files"), ignore, progress)
+        val files = File(dir, "files")
+        check.baseline(commit, files, overriddenPaths(files), progress)
     }
 
     /**
@@ -99,19 +115,28 @@ class IntegrityGuard(context: Context) {
     ): List<Problem> = verify(installation.deploymentsFor(appId), onProgress, cancelled, recordMissing = true)
 
     /**
-     * [verify] over every deployment [appIds] use, each commit once (before an update reuses their
-     * data, or to find what a reinstall must restore). A deployment without a baseline is skipped:
-     * there is nothing to compare it with, and hashing it all here would hold up the task (it is
-     * recorded at its app's next launch, or by Record baselines).
+     * [verify] over the deployments of [refs] (as Flatpak installs them) and every deployment
+     * [appIds] use, each commit once (before an update reuses their data, or to find what a
+     * reinstall must restore). A deployment without a baseline is skipped: there is nothing to
+     * compare it with, and hashing it all here would hold up the task (it is recorded at its app's
+     * next launch, or by Record baselines).
      */
-    fun verifyAll(appIds: List<String>, onProgress: (ref: FlatpakRef, done: Int, total: Int) -> Unit = { _, _, _ -> }): List<Problem> =
-        verify(appIds.flatMap { installation.deploymentsFor(it) }.distinctBy { it.dir.name }, onProgress, { false }, recordMissing = false)
+    fun verifyAll(
+        appIds: List<String>,
+        refs: Collection<String> = emptyList(),
+        onProgress: (ref: FlatpakRef, done: Int, total: Int) -> Unit = { _, _, _ -> },
+    ): List<Problem> {
+        val deployments = refs.mapNotNull(installation::byInstallRef) + appIds.flatMap(installation::deploymentsFor)
+        return verify(deployments.distinctBy { it.dir.name }, onProgress, { false }, recordMissing = false)
+    }
+
+    /** [packages] that are still deployed, as the problems they were noted with (for [keep]). */
+    fun problems(packages: List<PendingPackage>): List<Problem> =
+        packages.mapNotNull { p -> installation.byInstallRef(p.ref)?.let { Problem(it, p.changed, p.removed) } }
 
     /**
-     * Checks [deployments] in order. Listing a deployment's files is one thread's work and reports
-     * no progress, so the next deployments are listed meanwhile ([LISTING_THREADS] at a time),
-     * while the current one is stat'ed and hashed; [onProgress] gets `0` of `0` when a
-     * deployment's turn comes and its list isn't ready yet.
+     * Checks [deployments] in order; [onProgress] gets `0` of `0` while a deployment's files are
+     * still being listed.
      */
     private fun verify(
         deployments: List<Deployment>,
@@ -120,32 +145,24 @@ class IntegrityGuard(context: Context) {
         recordMissing: Boolean,
     ): List<Problem> {
         val problems = mutableListOf<Problem>()
-        val checked = deployments.filter { recordMissing || check.hasBaseline(it.dir.name) }
-        if (checked.isEmpty()) return problems
-        val listing = Executors.newFixedThreadPool(LISTING_THREADS.coerceAtMost(checked.size))
-        try {
-            val lists = checked.map { d -> listing.submit(Callable { check.leaves(d.files, ignore, cancelled) }) }
-            for ((i, d) in checked.withIndex()) {
-                if (cancelled()) break
-                if (!lists[i].isDone) onProgress(d.ref, 0, 0)
-                val listed = lists[i].get()
-                val metadata = File(d.dir, "metadata")
-                val metadataChanged = when (check.metadataMatches(d.dir.name, metadata)) {
-                    null -> { if (recordMissing) check.baselineMetadata(d.dir.name, metadata); false }
-                    true -> false
-                    false -> true
-                }
-                val diff = check.verify(d.dir.name, d.files, ignore, { done, total -> onProgress(d.ref, done, total) }, cancelled, listed)
-                if (diff == null) {
-                    // First time (or install predating the check): trust the current files as the baseline.
-                    check.baseline(d.dir.name, d.files, ignore, { done, total -> onProgress(d.ref, done, total) }, cancelled, listed)
-                }
-                val tampered = (if (metadataChanged) listOf(METADATA) else emptyList()) + diff?.tampered.orEmpty()
-                val removed = diff?.removed.orEmpty()
-                if (tampered.isNotEmpty() || removed.isNotEmpty()) problems += Problem(d, tampered, removed)
+        for (d in deployments.filter { recordMissing || check.hasBaseline(it.dir.name) }) {
+            if (cancelled()) break
+            val metadata = File(d.dir, "metadata")
+            val metadataChanged = when (check.metadataMatches(d.dir.name, metadata)) {
+                null -> { if (recordMissing) check.baselineMetadata(d.dir.name, metadata); false }
+                true -> false
+                false -> true
             }
-        } finally {
-            listing.shutdownNow()
+            val progress = { done: Int, total: Int -> onProgress(d.ref, done, total) }
+            val ignore = overriddenPaths(d.files)
+            val diff = check.verify(d.dir.name, d.files, ignore, progress, cancelled)
+            if (diff == null) {
+                // First time (or install predating the check): trust the current files as the baseline.
+                check.baseline(d.dir.name, d.files, ignore, progress, cancelled)
+            }
+            val tampered = (if (metadataChanged) listOf(METADATA) else emptyList()) + diff?.tampered.orEmpty()
+            val removed = diff?.removed.orEmpty()
+            if (tampered.isNotEmpty() || removed.isNotEmpty()) problems += Problem(d, tampered, removed)
         }
         return problems
     }
@@ -158,19 +175,54 @@ class IntegrityGuard(context: Context) {
      * those files had to be downloaded again, and OSTree checks every object it fetches against its
      * commit (a repository file no Flatpak can reach), so their new content replaces their baseline
      * entries, which may have been recorded from the changed files ("trust" after a change). A
-     * changed or removed path the fresh deployment doesn't have isn't part of the commit (written
-     * into it after the baseline was taken, by a tool or an older Flatdroid) and leaves the
-     * baseline. Only those paths, and only where the same commit is still deployed; every other
-     * file must match.
+     * removed file was not downloaded again for sure (its repository object may have been reused),
+     * so one that is back must match its entry. A changed or removed path the fresh deployment
+     * doesn't have isn't part of the commit (written into it after the baseline was taken, by a
+     * tool or an older Flatdroid) and leaves the baseline. Only those paths, and only where the
+     * same commit is still deployed; every other file must match.
      */
-    fun adoptRedownloaded(problems: List<Problem>) {
+    fun adoptRedownloaded(problems: List<Problem>) =
+        rerecord(problems) { p -> adoptedPaths(p.tampered, p.removed) { path -> exists(File(p.deployment.files, path)) } }
+
+    /**
+     * The user keeps [problems]' changes: their paths (and metadata) are recorded again as they
+     * are now, so the check takes them as the originals. Every other file must still match.
+     */
+    fun keep(problems: List<Problem>) = rerecord(problems) { it.tampered + it.removed }
+
+    /**
+     * Installed apps whose reinstalls ([com.garathon.flatdroid.flatpak.tasks.FlatpakTask.Reinstall])
+     * together restore every deployment of [problems], as few as this finds: each changed app
+     * itself, then an app for each runtime or extension no chosen app uses yet.
+     */
+    fun appsToReinstall(problems: List<Problem>): List<String> {
+        val left = problems.map { it.deployment.dir.name }.toMutableSet()
+        val chosen = mutableListOf<String>()
+        val uses = installation.appIds().associateWith { id -> installation.deploymentsFor(id).map { it.dir.name }.toSet() }
+        fun choose(id: String) {
+            chosen += id
+            left -= uses[id].orEmpty()
+        }
+        problems.filter { it.deployment.kind == "app" && it.ref.name in uses }.forEach { choose(it.ref.name) }
+        for (p in problems) {
+            if (p.deployment.dir.name !in left) continue
+            uses.entries.firstOrNull { p.deployment.dir.name in it.value }?.let { choose(it.key) }
+        }
+        return chosen.distinct()
+    }
+
+    /** Records [paths] of each problem's baseline again from what is deployed now. */
+    private fun rerecord(problems: List<Problem>, paths: (Problem) -> List<String>) {
         for (p in problems) {
             val d = p.deployment
             if (!d.dir.isDirectory) continue
             if (METADATA in p.tampered) check.baselineMetadata(d.dir.name, File(d.dir, "metadata"))
-            check.refresh(d.dir.name, d.files, p.tampered + p.removed - METADATA)
+            check.refresh(d.dir.name, d.files, paths(p) - METADATA)
         }
     }
+
+    /** Whether [file] is there, a dangling link too. */
+    private fun exists(file: File): Boolean = runCatching { Os.lstat(file.path) }.isSuccess
 
     /** Removes manifests for commits no longer deployed (after an update, uninstall or reset). */
     fun cleanOrphans() = check.cleanExcept(deployedCommits())

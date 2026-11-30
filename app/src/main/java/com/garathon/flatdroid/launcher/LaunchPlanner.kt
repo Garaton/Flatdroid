@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.launcher
 
+import com.garathon.flatdroid.alpine.programs.AlpineRoot
 import com.garathon.flatdroid.flatpak.Deployment
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.FlatpakRef
@@ -10,6 +11,7 @@ import com.garathon.flatdroid.proot.DevNodes
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.FlatpakBinds
 import com.garathon.flatdroid.proot.GuestPaths
+import com.garathon.flatdroid.session.helpers.SessionBus
 import java.io.File
 import java.security.MessageDigest
 import com.garathon.flatdroid.util.io.readTextUpTo
@@ -57,11 +59,30 @@ data class HostDirs(
     val runtimeDir: File? = null,
     val userId: Int = 0,
     /**
+     * Holds the "run on the host" stand-ins ([HostCommands]), bound over the runtime's
+     * `flatpak-spawn` and the app's `host-spawn` where those exist; null binds neither.
+     */
+    val hostCommands: File? = null,
+    /**
+     * Where Flatdroid's zypak goes ([Electron.zypakStandIn], written from [LaunchPlan.zypakStandIn]);
+     * null starts Electron apps by their binary, as before the stand-in.
+     */
+    val zypakStandIn: File? = null,
+    /**
      * Writable per-app base for the app's `/etc/ld.so.cache` ([LdCache]), one directory per set of
      * deployments; null for none.
      */
     val ldCache: File? = null,
+    /** Per-launch folder for the extensions' merged folders ([MergedDir]), one subfolder each; null merges none. */
+    val mergedDirs: File? = null,
 )
+
+/**
+ * A folder that collects the entries of several extensions' folders, as Flatpak's `merge-dirs`
+ * does: [dir] (bound at [guest]) holds a relative link per entry, to the extension that has it.
+ * The first extension (in mount order) with an entry wins.
+ */
+data class MergedDir(val dir: File, val guest: String, val links: Map<String, String>)
 
 /**
  * The app's `/etc/ld.so.cache`, as Flatpak builds one: the runtime's `ldconfig` run in the app's
@@ -84,6 +105,11 @@ data class LaunchOptions(
     val extraArgs: List<String> = emptyList(),
     /** An X11 session for an app that asks for both Wayland and X11 (its Force X11 setting); ignored for others. */
     val forceX11: Boolean = false,
+    /**
+     * X11 through Xwayland (the app's developer setting): a Wayland session offers it too, and an
+     * app that takes only X11 runs in a Wayland session on it. Ignored with Force X11.
+     */
+    val xwayland: Boolean = false,
     val environment: Map<String, String> = emptyMap(),
     /** The host's whole /dev, Binder included, whatever the app asks for (the app's own setting). */
     val wholeDev: Boolean = false,
@@ -95,16 +121,25 @@ data class LaunchOptions(
     val extraSyscalls: Boolean = true,
     /** Only CPU and memory information from /sys, and `devices=all` gives no device group ([DevNodes.forApp]). */
     val limitDevices: Boolean = false,
-    /** The root gets /.flatpak-info ([LaunchPlanner.flatpakInfo]). */
+    /** The root gets /.flatpak-info ([FlatpakInfo]). */
     val flatpakInfo: Boolean = true,
-    /** Android is in dark mode; apps are asked to follow it. */
-    val darkTheme: Boolean = false,
+    /** Alpine's Flatpak version for /.flatpak-info ([FlatpakInfo.Instance.flatpakVersion]); null leaves it out. */
+    val flatpakVersion: String? = null,
     /** The device's languages (BCP 47) for the app's locale; empty gives the generic C.UTF-8. */
     val languageTags: List<String> = emptyList(),
     /** GTK 4 and Qt Quick draw on the CPU instead of through GL ([com.garathon.flatdroid.settings.Rendering]). */
     val softwareRendering: Boolean = true,
     /** Electron and Chromium apps are told to reduce motion ([Electron.REDUCED_MOTION]). */
     val reduceMotion: Boolean = false,
+    /** The app's desktop file says `Terminal=true`: it runs in a terminal ([LaunchPlan.terminal]). */
+    val terminal: Boolean = false,
+    /**
+     * A shell in the app's root instead of the app (the per-app terminal, a developer option): `sh -l`
+     * in a terminal, with the app's binds, environment and filter.
+     */
+    val shell: Boolean = false,
+    /** An Alpine program's root instead of the installation's deployments: no extensions, ld cache, run-on-the-host stand-ins or /.flatpak-info. */
+    val alpine: AlpineRoot? = null,
 )
 
 /** Everything needed to start an app: its proot binds, environment and command, and its root's layout. */
@@ -115,18 +150,36 @@ data class LaunchPlan(
     val binds: FlatpakBinds,
     val environment: Map<String, String>,
     val command: List<String>,
-    /** Content of the root's /.flatpak-info; null for none ([flatpakInfo]). */
+    /** Content of the root's /.flatpak-info; null for none ([FlatpakInfo]). */
     val flatpakInfo: String?,
     /** Top-level names that are links into /usr (bin, lib, …), as Flatpak makes them. */
     val usrLinks: List<String>,
     /** Electron or a Chromium browser, started without zypak or cobalt ([Electron]). */
     val isElectron: Boolean,
-    /** The app takes Wayland, so its session is Wayland (labwc and wayvnc) instead of Xvnc. */
+    /** Flatdroid's zypak for [HostDirs.zypakStandIn] ([Electron.zypakStandIn]); null when the app starts by its binary. */
+    val zypakStandIn: String? = null,
+    /** The session is Wayland (labwc and wayvnc) instead of Xvnc: the app takes Wayland, or runs in a terminal. */
     val wayland: Boolean = false,
+    /** The Wayland session also offers X11 through Xwayland ([LaunchOptions.xwayland]). */
+    val xwayland: Boolean = false,
+    /** The session takes the Interface size: false for an app whose only window system is Xwayland. */
+    val scales: Boolean = true,
+    /**
+     * Xvnc offers GLX: an X11 session drawn through GL ([LaunchOptions.softwareRendering] off). Apps
+     * that make their GL context only through GLX (LWJGL 2, GLFW by default) need it; the rest use EGL.
+     */
+    val glx: Boolean = false,
+    /**
+     * The app runs in a terminal, a Wayland window of the session's: it gets the Wayland socket only
+     * if it takes Wayland itself, and never X11.
+     */
+    val terminal: Boolean = false,
     /** What fdsec refuses for this app. */
     val filter: Fdsec.Filter,
     /** The app's ld.so.cache; null when there is none (no [HostDirs.ldCache], or no `ldconfig` in the runtime). */
     val ldCache: LdCache? = null,
+    /** The extensions' merged folders, written before the launch. */
+    val mergedDirs: List<MergedDir> = emptyList(),
 )
 
 sealed interface PlanResult {
@@ -164,14 +217,15 @@ class LaunchPlanner(
     private val devExists: (String) -> Boolean = { File(it).exists() },
 ) {
     fun plan(appId: String, dirs: HostDirs, options: LaunchOptions = LaunchOptions()): PlanResult {
-        val app = installation.app(appId) ?: return PlanResult.NotInstalled(appId)
+        val alpine = options.alpine
+        val app = alpine?.app ?: installation.app(appId) ?: return PlanResult.NotInstalled(appId)
         val runtimeRef = app.metadata.runtime ?: return PlanResult.RuntimeMissing("(none in metadata)")
-        val runtime = installation.runtime(runtimeRef) ?: return PlanResult.RuntimeMissing(runtimeRef.toString())
+        val runtime = alpine?.runtime ?: installation.runtime(runtimeRef) ?: return PlanResult.RuntimeMissing(runtimeRef.toString())
         val commandName = app.metadata.command?.takeIf { it.isNotBlank() } ?: return PlanResult.NoCommand(appId)
         val commandPath = if (commandName.startsWith("/")) commandName else "/app/bin/$commandName"
 
         // Runtime extension points mount under /usr, the app's under /app.
-        val extensions = installation.extensions(runtime.metadata.extensionPoints, runtimeRef.branch).map { "/usr" to it } +
+        val extensions = if (alpine != null) emptyList() else installation.extensions(runtime.metadata.extensionPoints, runtimeRef.branch).map { "/usr" to it } +
             installation.extensions(app.metadata.extensionPoints, app.ref.branch).map { "/app" to it }
         val glDefault = extensions.firstOrNull { (base, ext) ->
             base == "/usr" && ext.deployment.ref.name == GL_DEFAULT
@@ -180,10 +234,16 @@ class LaunchPlanner(
 
         // Electron apps start through zypak, and some Chromium browsers through cobalt: both skipped.
         // Wayland for every app that takes it, unless one that also takes X11 is set to Force X11.
+        // A terminal app's session is Wayland whatever it takes: the terminal is a Wayland window.
         val context = app.metadata.context
-        val wayland = context.wayland && !(options.forceX11 && context.waylandAndX11)
+        val terminal = options.terminal || options.shell
+        val wayland = context.wayland && !(options.forceX11 && context.waylandAndX11 && !terminal)
+        // An app that takes only X11 gets the Wayland session too with Xwayland on, instead of Xvnc.
+        val waylandSession = wayland || terminal || options.xwayland && !context.wayland && context.x11
+        val xwayland = waylandSession && options.xwayland
         var command = listOf(commandPath)
         var isElectron = false
+        var zypakStandIn: String? = null
         val varApp = "${GuestPaths.HOME}/.var/app/$appId"
         val extraBinds = mutableListOf(
             dirs.fontDirs.path to GuestPaths.FONT_DIRS,
@@ -194,10 +254,24 @@ class LaunchPlanner(
         )
         // A writable scratch over each runtime cache a tool rewrites at launch, so the deployment
         // (what the file check baselines) isn't changed by the app's own normal operation.
-        for (guest in RUNTIME_CACHE_DIRS) extraBinds += runtimeCacheScratch(dirs.runtimeCache, guest).path to guest
+        // Alpine's fontconfig keeps its cache in /var, which isn't in an Alpine program's root.
+        if (alpine == null) for (guest in RUNTIME_CACHE_DIRS) extraBinds += runtimeCacheScratch(dirs.runtimeCache, guest).path to guest
+        if (alpine != null) {
+            extraBinds += alpine.binds
+            extraBinds += alpine.l2sBinds
+            alpine.bwrap?.let { extraBinds += it to AlpineRoot.BWRAP }
+        }
         dirs.hostFonts?.let { extraBinds += it.path to GuestPaths.HOST_FONTS }
         dirs.sdcard?.let { extraBinds += it.path to GuestPaths.SDCARD }
         dirs.sessionBus?.let { extraBinds += it.path to GuestPaths.SESSION_BUS_DIR }
+        dirs.hostCommands?.takeIf { alpine == null }?.let { dir ->
+            if (File(runtime.files, "bin/${HostCommands.FLATPAK_SPAWN}").isFile) {
+                extraBinds += File(dir, HostCommands.FLATPAK_SPAWN).path to HostCommands.FLATPAK_SPAWN_GUEST
+            }
+            if (File(app.files, "bin/${HostCommands.HOST_SPAWN}").isFile) {
+                extraBinds += File(dir, HostCommands.HOST_SPAWN).path to HostCommands.HOST_SPAWN_GUEST
+            }
+        }
         val runtimeDir = dirs.runtimeDir?.let { host -> GuestPaths.runtimeDir(dirs.userId).also { extraBinds += host.path to it } }
         val scripts = launchScripts(app, commandPath)
         val electronBinary = scripts.firstNotNullOfOrNull(Electron::zypakTarget)
@@ -207,7 +281,10 @@ class LaunchPlanner(
                     hostPath(app, path)?.isFile == true
                 }
             }
-        if (electronBinary != null) {
+        if (options.shell) {
+            // Alpine's root has its shell at /bin; a runtime's is /usr/bin/sh (what the ld cache's command runs too).
+            command = listOf(if (alpine != null) ALPINE_SHELL else RUNTIME_SHELL, "-l")
+        } else if (electronBinary != null) {
             isElectron = true
             val host = hostPath(app, electronBinary) ?: return PlanResult.NoCommand(appId)
             val binaryArch = (Executable.of(host) as? Executable.Elf)?.arch
@@ -229,7 +306,16 @@ class LaunchPlanner(
                 }
                 extraBinds += swap.path to appDir
             }
-            command = listOf(electronBinary) + Electron.flags(options.newerElectronFlags, wayland, options.reduceMotion)
+            val flags = Electron.flags(options.newerElectronFlags, wayland, options.reduceMotion)
+            // The app's own command, its zypak replaced by Flatdroid's: its launch script still runs.
+            val standIn = dirs.zypakStandIn
+            val zypak = if (standIn == null) emptyList() else Electron.ZYPAK_FILES.filter { zypakFileHere(app, it) }
+            if (standIn != null && zypak.isNotEmpty()) {
+                for (name in zypak) extraBinds += standIn.path to "/app/bin/$name"
+                zypakStandIn = Electron.zypakStandIn(flags, nodeFlags = Electron.flags(newer = true, wayland, options.reduceMotion))
+            } else {
+                command = listOf(electronBinary) + flags
+            }
         } else if (cobaltBrowser != null) {
             isElectron = true
             val binaryArch = (hostPath(app, cobaltBrowser)?.let(Executable::of) as? Executable.Elf)?.arch
@@ -239,9 +325,11 @@ class LaunchPlanner(
             val binaryArch = (hostPath(app, commandPath)?.let(Executable::of) as? Executable.Elf)?.arch
             if (binaryArch != null && binaryArch != arch) return PlanResult.WrongArchitecture(commandPath, binaryArch)
         }
-        command = command + options.extraArgs
+        if (!options.shell) command = command + alpine?.args.orEmpty() + options.extraArgs
 
-        val ldCache = ldCache(dirs.ldCache, runtime, listOf(app, runtime) + extensions.map { it.second.deployment }, extensions)
+        val mergedDirs = mergedDirs(dirs.mergedDirs, extensions)
+        for (merged in mergedDirs) extraBinds += merged.dir.path to merged.guest
+        val ldCache = ldCache(dirs.ldCache.takeIf { alpine == null }, runtime, listOf(app, runtime) + extensions.map { it.second.deployment }, extensions)
         if (ldCache != null) {
             extraBinds += ldCache.cache.path to "/etc/$LD_CACHE"
             if (ldCache.generate) {
@@ -258,7 +346,6 @@ class LaunchPlanner(
             glDefault = glDefault,
             extensionLdPaths = ldPaths,
             overrides = options.environment,
-            darkTheme = options.darkTheme,
             kdePlatformTheme = DesktopConfig.KDE_PLATFORM_THEMES.any { File(runtime.files, it).exists() },
             sessionBus = dirs.sessionBus != null,
             lang = if (options.languageTags.isEmpty()) LaunchEnvironment.GENERIC_LOCALE
@@ -266,19 +353,34 @@ class LaunchPlanner(
             runtimeDir = runtimeDir ?: "/tmp",
             flatpakContainer = options.flatpakInfo,
             wayland = wayland,
+            xwayland = xwayland,
             softwareRendering = options.softwareRendering,
+            terminal = if (!terminal) null else if (File(runtime.files, FOOT_TERMINFO).isFile) FOOT_TERM else FALLBACK_TERM,
+            usrHas = { path -> path.startsWith("/usr/") && File(runtime.files, path.removePrefix("/usr/")).isDirectory },
+            alpine = alpine != null,
         )
+        // Nothing is bound where Alpine has nothing: proot would make a stand-in in Alpine's own folder.
+        // The time zone goes beside the root's other files instead, named by TZ.
+        val etc = dirs.etc.filterKeys { options.network || it != RESOLV_CONF }.filterKeys { alpine == null || !alpine.bindWouldChangeAlpine("/etc/$it") }
+        if (alpine != null) {
+            dirs.etc[LOCALTIME]?.takeIf { LOCALTIME !in etc }?.let { file ->
+                extraBinds += file.path to GuestPaths.ALPINE_LOCALTIME
+                environment["TZ"] = GuestPaths.ALPINE_LOCALTIME
+            }
+            extraBinds.removeAll { (_, guest) -> alpine.bindWouldChangeAlpine(guest) }
+        }
         val devices = app.metadata.context.devices
         val binds = FlatpakBinds(
             root = dirs.root.path,
             runtimeFiles = runtime.files.path,
             appFiles = app.files.path,
+            etcFiles = alpine?.etc,
             // Without the network, no DNS: the runtime's resolv.conf is a link that leads nowhere here.
-            etc = dirs.etc.filterKeys { options.network || it != RESOLV_CONF }.mapValues { it.value.path },
+            etc = etc.mapValues { it.value.path },
             extensions = extensions.map { (base, ext) -> ext.deployment.files.path to "$base/${ext.guestPath}" },
             tmp = dirs.tmp.path,
             shm = dirs.shm.path,
-            x11Sockets = dirs.x11Sockets.path.takeIf { !wayland },
+            x11Sockets = dirs.x11Sockets.path.takeIf { !waylandSession || xwayland },
             waylandSockets = dirs.waylandSockets?.path?.takeIf { wayland },
             pulseSockets = dirs.pulseSockets?.takeIf { options.audio }?.path,
             home = dirs.home.path,
@@ -297,12 +399,21 @@ class LaunchPlanner(
                 binds = binds,
                 environment = environment,
                 command = command,
-                flatpakInfo = if (options.flatpakInfo) flatpakInfo(appId, runtimeRef) else null,
-                usrLinks = USR_LINKS.filter { File(runtime.files, it).exists() },
+                flatpakInfo = if (!options.flatpakInfo || alpine != null) null
+                    else flatpakInfo(appId, runtimeRef, app, runtime, extensions, binds, options, dirs, wayland).text(),
+                // Alpine's /bin, /lib and /sbin are folders of their own, bound beside /usr.
+                usrLinks = if (alpine != null) emptyList() else USR_LINKS.filter { File(runtime.files, it).exists() },
                 isElectron = isElectron,
-                wayland = wayland,
+                zypakStandIn = zypakStandIn,
+                wayland = waylandSession,
+                xwayland = xwayland,
+                // Xwayland can't scale: an app that has only it is drawn at 100%, not stretched.
+                scales = !(xwayland && !context.wayland && !terminal),
+                glx = !waylandSession && !options.softwareRendering,
+                terminal = terminal,
                 filter = Fdsec.Filter(extraSyscalls = options.extraSyscalls, noInternet = !options.network),
                 ldCache = ldCache,
+                mergedDirs = mergedDirs,
             )
         )
     }
@@ -315,7 +426,7 @@ class LaunchPlanner(
      */
     private fun ldCache(base: File?, runtime: Deployment, deployments: List<Deployment>, extensions: List<Pair<String, MountedExtension>>): LdCache? {
         if (base == null) return null
-        if (!File(runtime.files, "bin/ldconfig").exists() || !File(runtime.files, "bin/sh").exists()) return null
+        if (!buildsLdCache(runtime.files)) return null
         fun paths(under: String) = extensions.filter { it.first == under }.mapNotNull { (b, ext) -> ext.addLdPath?.let { "$b/${ext.guestPath}/$it" } }
         val conf = (paths("/app") + listOf("include /app/etc/ld.so.conf", "/app/lib") + paths("/usr")).joinToString("\n", postfix = "\n")
         val key = sha256((deployments.map { it.dir.name } + conf).joinToString("\n")).take(16)
@@ -330,6 +441,86 @@ class LaunchPlanner(
      * `exec` ([Electron.execTarget]), in that order, at most [MAX_SCRIPTS]: an IDE's command
      * script may set up its tools and only then call zypak, in a wrapper of its own.
      */
+    /**
+     * The root's /.flatpak-info: what the app's metadata asks for and this launch gives it (an
+     * X11 socket only in an X11 session, the device groups bound, the bus names the proxy lets
+     * through), the deployments as Alpine's Flatpak has them.
+     */
+    private fun flatpakInfo(
+        appId: String, runtimeRef: FlatpakRef, app: Deployment, runtime: Deployment, extensions: List<Pair<String, MountedExtension>>,
+        binds: FlatpakBinds, options: LaunchOptions, dirs: HostDirs, wayland: Boolean,
+    ): FlatpakInfo {
+        val context = app.metadata.context
+        val x11 = binds.x11Sockets != null && context.sockets.any { it == "x11" || it == "fallback-x11" }
+        val sockets = buildList {
+            if (x11 && "x11" in context.sockets) add("x11")
+            if (wayland) add("wayland")
+            if (binds.pulseSockets != null && "pulseaudio" in context.sockets) add("pulseaudio")
+            if ((x11 || wayland) && "fallback-x11" in context.sockets) add("fallback-x11")
+        }
+        val groups = DevNodes.GROUPS.filterValues { paths -> paths.any { it in binds.dev } }.keys
+        val devices = when {
+            options.wholeDev -> listOf(DevNodes.ALL)
+            else -> groups.filter { it in context.devices || DevNodes.ALL in context.devices } + listOfNotNull("shm".takeIf { it in context.devices })
+        }
+        val policy = LinkedHashMap<String, String>()
+        if (dirs.sessionBus != null) policy += SessionBus.granted(app.metadata.sessionBusPolicy, SessionBus.WHOLE_BUS in context.sockets)
+        if (HostCommands.hostAllowed(app.metadata.sessionBusPolicy, context.sockets) && policy[HostCommands.FLATPAK_NAME] != "own") {
+            policy[HostCommands.FLATPAK_NAME] = "talk"
+        }
+        fun ids(base: String) = extensions.filter { it.first == base }.associate { (_, ext) -> ext.deployment.ref.name to commit(ext.deployment) }
+        return FlatpakInfo(
+            appId = appId,
+            runtime = runtimeRef,
+            shared = listOfNotNull("network".takeIf { options.network }, "ipc".takeIf { "ipc" in context.shared }),
+            sockets = sockets,
+            devices = devices,
+            features = context.features.filter { it == PER_APP_DEV_SHM },
+            filesystems = FlatpakInfo.filesystems(context.filesystems, sdcard = dirs.sdcard != null),
+            persistent = context.persistent,
+            sessionBusPolicy = policy,
+            environment = runtime.metadata.environment + app.metadata.environment + options.environment,
+            instance = FlatpakInfo.Instance(
+                appPath = installation.alpinePath(app.files),
+                appCommit = commit(app),
+                runtimePath = installation.alpinePath(runtime.files),
+                runtimeCommit = commit(runtime),
+                appExtensions = ids("/app"),
+                runtimeExtensions = ids("/usr"),
+                branch = app.ref.branch,
+                arch = app.ref.arch,
+                flatpakVersion = options.flatpakVersion,
+                sessionBusProxy = dirs.sessionBus != null,
+            ),
+        )
+    }
+
+    /**
+     * Flatpak's `merge-dirs`: for each extension and each of its point's merged folders, the
+     * entries of that folder linked into the folder of the same name beside the extension
+     * (`<point>/<ext>/lv2/x.lv2` as `<point>/lv2/x.lv2`). Only folders with an entry are made.
+     */
+    private fun mergedDirs(base: File?, extensions: List<Pair<String, MountedExtension>>): List<MergedDir> {
+        if (base == null) return emptyList()
+        val merged = LinkedHashMap<String, LinkedHashMap<String, String>>()
+        for ((root, ext) in extensions) {
+            val parent = ext.guestPath.substringBeforeLast('/', "")
+            val name = ext.guestPath.substringAfterLast('/')
+            for (dir in ext.mergeDirs) {
+                val entries = File(ext.deployment.files, dir).list()?.sorted() ?: continue
+                val guest = listOf(root, parent, dir).filter { it.isNotEmpty() }.joinToString("/")
+                val links = merged.getOrPut(guest) { LinkedHashMap() }
+                // Relative, so proot resolves it inside the root: up out of the merged folder, into the extension's.
+                val up = "../".repeat(dir.count { it == '/' } + 1)
+                for (entry in entries) links.putIfAbsent(entry, "$up$name/$dir/$entry")
+            }
+        }
+        return merged.filterValues { it.isNotEmpty() }.entries.mapIndexed { i, (guest, links) -> MergedDir(File(base, "$i"), guest, links) }
+    }
+
+    /** The commit a deployment was checked out from: its folder's name, without the `-<languages>` a partial (locale) checkout adds. */
+    private fun commit(deployment: Deployment): String = deployment.dir.name.let { COMMIT.find(it)?.value ?: it }
+
     private fun launchScripts(app: Deployment, commandPath: String): List<String> {
         val scripts = mutableListOf<String>()
         var path: String? = commandPath
@@ -339,6 +530,16 @@ class LaunchPlanner(
             path = Electron.execTarget(text)?.takeIf { it != path }
         }
         return scripts
+    }
+
+    /**
+     * Whether the app's `/app/bin/<name>` is a file of its own (a link into link2symlink's store
+     * counts as one); a link elsewhere (`zypak-wrapper` to the script) reaches a bound one anyway.
+     */
+    private fun zypakFileHere(app: Deployment, name: String): Boolean {
+        val file = File(app.files, "bin/$name")
+        val target = readlink(file) ?: return file.isFile
+        return L2s.inStore(target, l2sDir) && File(target).isFile
     }
 
     /**
@@ -370,6 +571,9 @@ class LaunchPlanner(
 
     companion object {
         const val LD_CACHE = "ld.so.cache"
+
+        /** Whether a runtime with these [files] gets an [LdCache], bound over its `/etc/ld.so.cache`. */
+        fun buildsLdCache(files: File): Boolean = File(files, "bin/ldconfig").exists() && File(files, "bin/sh").exists()
         const val LD_CONF = "ld.so.conf"
 
         /**
@@ -385,6 +589,14 @@ class LaunchPlanner(
         )
 
         const val GL_DEFAULT = "org.freedesktop.Platform.GL.default"
+        /** A terminal app's TERM: the terminal's own name where the runtime describes it, else what it is compatible with. */
+        const val FOOT_TERM = "foot"
+        const val FALLBACK_TERM = "xterm-256color"
+        /** The per-app terminal's shell ([LaunchOptions.shell]). */
+        const val RUNTIME_SHELL = "/usr/bin/sh"
+        const val ALPINE_SHELL = "/bin/sh"
+        /** The runtime's description of [FOOT_TERM] (relative to its files). */
+        const val FOOT_TERMINFO = "share/terminfo/f/foot"
         const val RESOLV_CONF = "resolv.conf"
         /** The `/etc` files every launch binds Flatdroid's own over (the runtime's are never read). */
         val ETC_OVERRIDES = listOf(RESOLV_CONF, "hosts", "machine-id", "passwd", "group", LOCALTIME, TIMEZONE)
@@ -406,15 +618,14 @@ class LaunchPlanner(
         fun runtimeCacheScratch(base: File, guest: String): File =
             File(base, guest.removePrefix("/").replace('/', '_'))
 
+        /** `features=` entry for a private /dev/shm, which every app has here. */
+        const val PER_APP_DEV_SHM = "per-app-dev-shm"
+
+        /** An OSTree commit (SHA-256) at the start of a deployment's folder name. */
+        private val COMMIT = Regex("^[0-9a-f]{64}")
+
         /** Flatpak links these to /usr when the runtime has them. */
         val USR_LINKS = listOf("bin", "lib", "lib32", "lib64", "sbin")
-
-        /**
-         * `.Devel` and `build=true` turn off old glycin's sandbox (GTK dialogs crash with it); the
-         * file's presence also makes GLib use portals, hence GDK_DEBUG=no-portals.
-         */
-        fun flatpakInfo(appId: String, runtime: FlatpakRef): String =
-            "[Application]\nname=$appId.Devel\nruntime=runtime/$runtime\n\n[Instance]\nbuild=true\n"
 
         /**
          * Printed by KDE's frameworks (KSandbox) when /.flatpak-info makes them run a process on
@@ -425,6 +636,30 @@ class LaunchPlanner(
 
         /** proot's line when the app's first process was killed by a signal (its exit code is then 0). */
         const val PROOT_KILLED_BY_SIGNAL = "terminated with signal"
+
+        /**
+         * What toolkits print when they find no X display: Qt's xcb, GTK and Xlib, Chromium and
+         * Electron, Java's AWT. An app that asks for Wayland and X11 but takes X11 anyway (a
+         * program that picks xcb itself) prints one in a Wayland session and exits.
+         */
+        private val NO_X_DISPLAY = listOf(
+            "could not connect to any x display", "could not connect to display", "cannot open display",
+            "can't open display", "unable to open display", "missing x server or \$display", "can't connect to x11 window server",
+        )
+
+        fun saysNoXDisplay(line: String): Boolean = line.lowercase().let { lower -> NO_X_DISPLAY.any { it in lower } }
+
+        /** Within this long of its start, an app that ended after [saysNoXDisplay] is taken to have needed X11, whatever its exit code. */
+        const val NO_X_DISPLAY_START_MS = 30_000L
+
+        /**
+         * Whether an app that ended should be launched again with X11 ([LaunchOptions.forceX11]): the
+         * session was Wayland with no X11 in it, the app asks for X11 too, it said it found no X
+         * display, and it failed or ended soon after its start.
+         */
+        fun needsX11(plan: LaunchPlan, saidNoXDisplay: Boolean, failed: Boolean, ranMillis: Long): Boolean =
+            plan.wayland && !plan.xwayland && !plan.terminal && plan.app.metadata.context.waylandAndX11 &&
+                saidNoXDisplay && (failed || ranMillis < NO_X_DISPLAY_START_MS)
     }
 }
 

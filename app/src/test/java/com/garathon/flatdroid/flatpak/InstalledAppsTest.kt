@@ -16,6 +16,11 @@ class InstalledAppsTest {
         for (bad in listOf("", "mousepad", "-y.x", "--help.x", "a/b.c", "a..b", "a.b ", "../x.y", "a.b;rm")) {
             assertFalse(bad, InstalledApps.isValidId(bad))
         }
+        // An Alpine program's ID is one Flatdroid keeps data for, but never one for Flatpak.
+        assertTrue(InstalledApps.isValidId("alpine+htop"))
+        assertFalse(InstalledApps.isFlatpakId("alpine+htop"))
+        assertTrue(InstalledApps.isFlatpakId("org.xfce.mousepad"))
+        assertEquals(null, InstalledApps.parseIds("org.xfce.mousepad alpine+htop"))
     }
 
     @Test
@@ -34,10 +39,20 @@ class InstalledAppsTest {
             listOf(FlatpakCommands.FLATPAK, "--user", "install", "-y", "flathub", "org.kde.kcalc", "org.xfce.mousepad"),
             FlatpakCommands.install(listOf("org.kde.kcalc", "org.xfce.mousepad")),
         )
-        try {
-            FlatpakCommands.uninstall("--all")
-            throw AssertionError("expected a refusal")
-        } catch (_: IllegalArgumentException) {
+        assertEquals(
+            listOf(FlatpakCommands.FLATPAK, "--user", "uninstall", "-y", "--no-related", "org.kde.kcalc", "runtime/org.kde.Platform/aarch64/6.9"),
+            FlatpakCommands.uninstall(listOf("org.kde.kcalc"), listOf(FlatpakRef("org.kde.Platform", "aarch64", "6.9"))),
+        )
+        assertEquals(
+            listOf(FlatpakCommands.FLATPAK, "--user", "install", "--reinstall", "-y", "flatpark", "app/org.ladybird.Ladybird/aarch64/stable"),
+            FlatpakCommands.reinstall("flatpark", listOf("app/org.ladybird.Ladybird/aarch64/stable")),
+        )
+        for (refused in listOf({ FlatpakCommands.uninstall("--all") }, { FlatpakCommands.reinstall("--system", listOf("org.kde.kcalc")) })) {
+            try {
+                refused()
+                throw AssertionError("expected a refusal")
+            } catch (_: IllegalArgumentException) {
+            }
         }
     }
 
@@ -56,6 +71,19 @@ class InstalledAppsTest {
         assertEquals("Texteditor", InstalledApps.localizedName(desktop, Locale.GERMANY))
         assertEquals("Editor de texto", InstalledApps.localizedName(desktop, Locale.forLanguageTag("pt-BR")))
         assertEquals("Text Editor", InstalledApps.localizedName(desktop, Locale.JAPAN))
+    }
+
+    @Test
+    fun iconsAreLookedUpByTheDesktopFilesNameFirst() {
+        val id = "org.libreoffice.LibreOffice"
+        assertEquals(listOf("$id.startcenter", id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$id.startcenter\n"), id))
+        assertEquals(listOf(id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$id\n"), id))
+        assertEquals(listOf(id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$id.png\n"), id))
+        assertEquals(listOf(id), InstalledApps.iconNames(null, id))
+        // Not the app's own: a path, another app's name, a name the ID only starts without a dot.
+        for (other in listOf("/usr/share/x.png", "document-new", "org.kde.kcalc", "${id}Extra", "$id./../x")) {
+            assertEquals(other, listOf(id), InstalledApps.iconNames(Keyfile.parse("[Desktop Entry]\nIcon=$other\n"), id))
+        }
     }
 
     @Test

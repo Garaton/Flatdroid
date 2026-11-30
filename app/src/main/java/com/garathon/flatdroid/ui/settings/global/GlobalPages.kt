@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +35,7 @@ import com.garathon.flatdroid.R
 import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.flatpak.flathub.FlathubLinkApproval
 import com.garathon.flatdroid.session.helpers.SessionScript
+import com.garathon.flatdroid.session.AlpineShellUser
 import com.garathon.flatdroid.settings.AppDefaults
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.settings.AppTime
@@ -46,9 +48,11 @@ import com.garathon.flatdroid.settings.Rendering
 import com.garathon.flatdroid.settings.UsageStats
 import com.garathon.flatdroid.settings.UserSettings
 import com.garathon.flatdroid.ui.settings.CameraRows
+import com.garathon.flatdroid.ui.settings.ScreenScaleRow
 import com.garathon.flatdroid.ui.settings.GlobalPage
 import com.garathon.flatdroid.ui.settings.GpuRuntimesRow
 import com.garathon.flatdroid.ui.settings.LanguagesRow
+import com.garathon.flatdroid.ui.settings.PerformanceLevelRow
 import com.garathon.flatdroid.ui.settings.SecurityLevelRow
 import com.garathon.flatdroid.ui.settings.SettingsPageColumn
 import com.garathon.flatdroid.ui.settings.homeModeNames
@@ -154,6 +158,7 @@ fun GlobalOverviewPage(s: GlobalPageState) = SettingsPageColumn(null) {
     }
     SettingsCard {
         SecurityLevelRow(s.settings.security, { v -> s.editSettings { copy(security = v) } })
+        PerformanceLevelRow(s.settings.performance, { v -> s.editSettings { withPerformance(v) } })
     }
 
     SettingsCard(title = stringResource(R.string.settings_flatdroid_settings)) {
@@ -167,6 +172,15 @@ fun GlobalOverviewPage(s: GlobalPageState) = SettingsPageColumn(null) {
                 Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(stringResource(R.string.settings_backup_export), modifier = Modifier.padding(start = Spacing.small))
             }
+        }
+    }
+
+    // Starts a session: only while nothing else runs.
+    SettingsCard(title = stringResource(R.string.settings_section_tools), developer = true) {
+        Text(stringResource(R.string.settings_alpine_shell_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = { s.env.onAlpineShell(s.settings.alpineShellUser) }, enabled = s.env.canStartSession) {
+            Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(stringResource(R.string.settings_open_alpine_shell), modifier = Modifier.padding(start = Spacing.small))
         }
     }
 
@@ -202,6 +216,10 @@ fun GlobalDefaultsPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
         SwitchRow(
             security.shareClipboard, { v -> s.editSettings { copy(security = security.copy(shareClipboard = v)) } },
             stringResource(R.string.security_share_clipboard), stringResource(R.string.app_settings_clipboard_hint) + appliesToDefault,
+        )
+        SwitchRow(
+            security.appNotifications, { v -> s.editSettings { copy(security = security.copy(appNotifications = v)) } },
+            stringResource(R.string.security_app_notifications), stringResource(R.string.app_settings_notifications_hint) + appliesToDefault,
         )
         val percentLabel = stringResource(R.string.app_settings_resolution_percent)
         DropdownRow(
@@ -336,6 +354,11 @@ fun GlobalDevicesPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
             onRate = { rate, size -> s.editSettings { copy(cameraFrameRate = rate, cameraResolution = size) } },
             onResolution = { v -> s.editSettings { copy(cameraResolution = v) } },
         )
+        ScreenScaleRow(
+            scale = s.settings.screenScale,
+            hint = stringResource(R.string.app_settings_screen_resolution_hint),
+            onSelect = { v -> s.editSettings { copy(screenScale = v) } },
+        )
     }
 }
 
@@ -355,6 +378,12 @@ fun GlobalSecurityPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
         SwitchRow(
             security.checkFilesBeforeLaunch, { v -> s.editSettings { copy(security = security.copy(checkFilesBeforeLaunch = v)) } },
             stringResource(R.string.security_check_files), stringResource(R.string.security_check_files_hint),
+        )
+        // Not part of the level: on at every one.
+        SwitchRow(
+            s.settings.alpineSafeLaunch, { v -> s.editSettings { copy(alpineSafeLaunch = v) } },
+            stringResource(R.string.security_alpine_safe_launch), stringResource(R.string.security_alpine_safe_launch_hint),
+            developer = true,
         )
     }
     SettingsCard {
@@ -423,18 +452,21 @@ fun GlobalDeveloperPage(s: GlobalPageState) = SettingsPageColumn(R.string.settin
             stringResource(R.string.settings_developer_options), stringResource(R.string.settings_developer_options_hint),
         )
         SwitchRow(
-            s.settings.terminalFilter, { v -> s.editSettings { copy(terminalFilter = v) } },
-            stringResource(R.string.settings_terminal_filter), stringResource(R.string.settings_terminal_filter_hint),
+            s.settings.shellFilter, { v -> s.editSettings { copy(shellFilter = v) } },
+            stringResource(R.string.settings_shell_filter), stringResource(R.string.settings_shell_filter_hint),
             developer = true,
         )
-        SwitchRow(
-            s.settings.terminalDuringSession, { v -> s.editSettings { copy(terminalDuringSession = v) } },
-            stringResource(R.string.settings_terminal_during_session), stringResource(R.string.settings_terminal_during_session_hint),
+        val rootLabel = stringResource(R.string.settings_alpine_shell_root)
+        val appUserLabel = stringResource(R.string.settings_alpine_shell_app_user)
+        DropdownRow(
+            selected = s.settings.alpineShellUser,
+            options = AlpineShellUser.entries,
+            onSelect = { v -> s.editSettings { copy(alpineShellUser = v) } },
+            label = { if (it == AlpineShellUser.ROOT) rootLabel else appUserLabel },
+            title = stringResource(R.string.settings_alpine_shell_user),
+            hint = stringResource(R.string.settings_alpine_shell_user_hint),
             developer = true,
         )
-    }
-    SettingsCard(title = stringResource(R.string.settings_section_tools)) {
-        OutlinedButton(onClick = s.env.onTerminal, enabled = s.env.canOpenTerminal) { Text(stringResource(R.string.terminal_title)) }
     }
 }
 

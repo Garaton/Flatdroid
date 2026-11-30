@@ -1,6 +1,5 @@
 package com.garathon.flatdroid.session.helpers
 
-import com.garathon.flatdroid.audio.MicAction
 import com.garathon.flatdroid.settings.Resampler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,7 +27,7 @@ class SessionAudioTest {
     @Test
     fun helpersGetSoundAndResampler() {
         assertEquals(
-            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on"),
+            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off"),
             SessionScript.command("1000x1400", 30, sound = true, Resampler.FAST, sessionBus = true, camera = true),
         )
         assertEquals(
@@ -36,6 +35,9 @@ class SessionAudioTest {
             listOf("off", "speex-float-1", "off", "off"),
             SessionScript.command("1000x1400", 30, sound = false, Resampler.STANDARD, sessionBus = false, camera = true).subList(5, 9),
         )
+        // Xwayland only in a Wayland session.
+        assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = true, xwayland = true).last())
+        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = false, xwayland = true).last())
     }
 
     @Test
@@ -49,6 +51,32 @@ class SessionAudioTest {
         assertTrue(SessionScript.kernelHasMemfd("unreadable"))
         assertEquals("off", SessionScript.command("1000x1400", 30, sound = true, Resampler.FAST, sessionBus = true, memfd = false)[13])
         assertTrue("memfd=${'$'}{12}" in SessionScript.TEXT.lines().map { it.trim() })
+    }
+
+    @Test
+    fun aTerminalAppsTerminalStartsOnlyInAWaylandSession() {
+        assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true, terminal = true)[14])
+        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, terminal = true)[14])
+        val lines = SessionScript.TEXT.lines().map { it.trim() }
+        assertTrue("terminal=${'$'}{13}" in lines)
+        // foot behind the second filter; its command gives the terminal up and names it, behind one more.
+        val foot = lines.single { "/usr/bin/foot " in it }
+        assertTrue(foot.startsWith("FONTCONFIG_FILE=/run/flatdroid/vnc/fonts.conf /run/flatdroid/fdsec --no-inet -- /usr/bin/foot --hold -c /run/flatdroid/vnc/foot.ini -- "))
+        assertTrue(foot.endsWith("-- /run/flatdroid/fdsec --no-inet --hold-tty /run/flatdroid/vnc/tty &"))
+        // Only once the compositor and wayvnc are up.
+        assertTrue(lines.indexOfFirst { "/usr/bin/foot " in it } > lines.indexOf("wait_socket /run/flatdroid/vnc/wayvncctl wayvnc"))
+    }
+
+    @Test
+    fun xvncOffersGlxOnlyWhenAsked() {
+        assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, glx = true)[15])
+        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true)[15])
+        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true, glx = true)[15])
+        val lines = SessionScript.TEXT.lines().map { it.trim() }
+        assertTrue("glx_args=\"-extension GLX\"" in lines)
+        assertTrue("[ \"${'$'}{14}\" = on ] && glx_args=" in lines)
+        val xvnc = lines.single { "-AllowOverride=" in it }
+        assertTrue(xvnc.endsWith("-extension MIT-SHM ${'$'}glx_args -SendPrimary=0 ${'$'}clipboard_args &"))
     }
 
     @Test
@@ -150,19 +178,6 @@ class SessionAudioTest {
         }
         // Xvnc too, behind the filter chosen for the viewer (no internet sockets, or no connecting for an external viewer).
         assertTrue(lines.single { "Xvnc :1" in it }.startsWith("${'$'}guard /usr/bin/Xvnc "))
-    }
-
-    @Test
-    fun microphoneStreamsOnlyWhileAllowedAndRecording() {
-        // Not recording: nothing, whatever the answer.
-        assertEquals(MicAction.IDLE, MicAction.of(alwaysAllowed = true, answer = null, recording = false))
-        assertEquals(MicAction.IDLE, MicAction.of(alwaysAllowed = false, answer = null, recording = false))
-        // Recording, not answered yet this session: ask; allowed: record; denied: silence, no asking.
-        assertEquals(MicAction.ASK, MicAction.of(alwaysAllowed = false, answer = null, recording = true))
-        assertEquals(MicAction.STREAM, MicAction.of(alwaysAllowed = false, answer = true, recording = true))
-        assertEquals(MicAction.IDLE, MicAction.of(alwaysAllowed = false, answer = false, recording = true))
-        // Always allowed: records without asking.
-        assertEquals(MicAction.STREAM, MicAction.of(alwaysAllowed = true, answer = null, recording = true))
     }
 
     @Test

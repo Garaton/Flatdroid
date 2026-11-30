@@ -5,16 +5,17 @@ import com.garathon.flatdroid.launcher.PlanResult
 import com.garathon.flatdroid.setup.rootfs.TarFs
 import com.garathon.flatdroid.setup.rootfs.deleteTree
 import com.garathon.flatdroid.setup.rootfs.useOwnGroupTree
+import com.garathon.flatdroid.util.io.Confined
 import com.garathon.flatdroid.util.io.readTextUpTo
 import com.garathon.flatdroid.util.io.replaceWith
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import java.io.File
 import java.io.IOException
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 
 /**
  * An Electron build for this device standing in for one an app ships for another architecture
- * (Flathub's aarch64 Unofficial Homestuck Collection contains x86_64 Electron 9.4.4). Same
+ * (some aarch64 builds on Flathub contain an x86_64 Electron). Same
  * version, the app's own `resources/` copied in, renamed to the app's binary name, and bound over
  * the app's Electron directory. Built in the cache and moved to `files/electron/<ID>` when
  * complete; prepared again when the app updates.
@@ -109,12 +110,15 @@ class ElectronSwap(
         fs.deleteTree(work)
     }
 
+    /**
+     * Extracts [zip] into [dest] through ZipFile (its central directory and Android's zlib):
+     * several times as fast as reading it as a stream.
+     */
     private fun extract(zip: File, dest: File) {
         val root = dest.canonicalFile
-        ZipInputStream(zip.inputStream().buffered()).use { input ->
-            while (true) {
+        ZipFile(zip).use { archive ->
+            for (entry in archive.entries()) {
                 if (Thread.interrupted()) throw InterruptedException()
-                val entry = input.nextEntry ?: break
                 val name = entry.name.trimStart('/')
                 if (name.split('/').any { it == ".." }) throw IOException("Unsafe path in the zip: ${entry.name}")
                 val out = File(root, name)
@@ -122,7 +126,7 @@ class ElectronSwap(
                     out.mkdirs()
                 } else {
                     out.parentFile?.mkdirs()
-                    out.outputStream().use { input.copyTo(it) }
+                    archive.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it, COPY_BUFFER) } }
                 }
             }
         }
@@ -135,7 +139,7 @@ class ElectronSwap(
      */
     private fun copyResolved(from: File, to: File) {
         if (!from.isDirectory) throw IOException("The app has no resources directory at $from")
-        val allowed = allowedSources.map { it.canonicalPath + "/" }
+        val allowed = allowedSources.map { it.canonicalPath }
         to.mkdirs()
         from.walkTopDown().onEnter { it == from || !fs.isSymlink(it) }.forEach { src ->
             if (Thread.interrupted()) throw InterruptedException()
@@ -146,8 +150,7 @@ class ElectronSwap(
                 fs.isSymlink(src) && src.isDirectory -> throw IOException("$relative links to a directory; not copied")
                 src.isDirectory -> dst.mkdirs()
                 else -> {
-                    val real = src.canonicalPath
-                    if (allowed.none { real.startsWith(it) }) throw IOException("$relative links outside the app ($real)")
+                    if (allowed.none { Confined.within(src, it, orBase = false) }) throw IOException("$relative links outside the app (${src.canonicalPath})")
                     src.copyTo(dst, overwrite = true)
                 }
             }
@@ -156,6 +159,7 @@ class ElectronSwap(
 
     companion object {
         private const val MARKER = ".flatdroid-electron"
+        private const val COPY_BUFFER = 64 * 1024
         /** Electron's Linux zips are 60–120 MiB. */
         private const val MAX_ZIP_BYTES = 256L shl 20
         /** Under the cache: swaps being built, one directory per app. */

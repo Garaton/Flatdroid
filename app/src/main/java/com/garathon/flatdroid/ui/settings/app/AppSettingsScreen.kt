@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import com.garathon.flatdroid.ui.home.appSubtitle
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.flatpak.AppDetails
@@ -37,9 +38,9 @@ import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 
 /**
  * Everything the pages read besides the draft. [onRequestMicrophone] asks Android for its
- * microphone permission and the answer comes back as [permissionAnswer]: the microphone turns on only with it,
- * so a notification can later allow it for a session, unless it is always allowed. The camera
- * likewise ([onRequestCamera]), when the device has one ([hasCamera]), at a frame rate its cameras
+ * microphone permission and the answer comes back as [permissionAnswer]: "Always allow microphone"
+ * turns on only with it (otherwise Android's permission is asked at the first Allow of a session's
+ * question). The camera likewise ([onRequestCamera]), when the device has one ([hasCamera]), at a frame rate its cameras
  * can run at and a size they give at that rate ([cameraResolutions], by rate; empty while still
  * asked). [sharedHome] is the shared home as the user knows it; with access to all of shared
  * storage ([broadAccess]) an app can also get /sdcard. [storage] is null while measured;
@@ -64,6 +65,8 @@ class AppSettingsEnv(
     val permissionAnswer: PermissionAnswer?,
     val onPermissionHandled: () -> Unit,
     val onUninstall: (deleteData: Boolean, keepRuntimes: Boolean) -> Unit,
+    /** Asks the launcher for a home-screen shortcut to the app; null when it takes none. */
+    val onAddShortcut: (() -> Unit)?,
     val sharedHome: String,
     val broadAccess: Boolean,
     val onStorage: (StorageAction) -> Unit,
@@ -73,6 +76,10 @@ class AppSettingsEnv(
     val limitDevices: Boolean,
     /** Removes this app's Flatdroid settings file; the screen then closes. */
     val onResetFlatdroidSettings: () -> Unit,
+    /** Nothing else runs, so the app's terminal can open ([onOpenTerminal]). */
+    val canOpenTerminal: Boolean = false,
+    /** Opens a shell in the app's own root, in a terminal (a developer option); the screen goes Home. */
+    val onOpenTerminal: () -> Unit = {},
 )
 
 /** The draft and its environment, as the pages see them. */
@@ -129,7 +136,7 @@ fun AppSettingsScreen(
                     Column(Modifier.padding(start = 12.dp)) {
                         Text(env.app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            env.app.id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            appSubtitle(env.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -160,7 +167,7 @@ private fun AppSettingsScreenPreview() {
                 storage = AppStorage(9_000_000, 12_345_678, 4_096, 65_536), canChangeFiles = true, canUninstall = true,
                 developerOptions = true, showsWebContent = false, hasCamera = true,
                 cameraResolutions = mapOf(15 to listOf(AndroidCameras.Resolution(720)), 30 to listOf(AndroidCameras.Resolution(720))),
-                onRequestMicrophone = {}, onRequestCamera = {}, permissionAnswer = null, onPermissionHandled = {}, onUninstall = { _, _ -> },
+                onRequestMicrophone = {}, onRequestCamera = {}, permissionAnswer = null, onPermissionHandled = {}, onUninstall = { _, _ -> }, onAddShortcut = {},
                 sharedHome = "Documents/Flatdroid", broadAccess = true, onStorage = {}, onOpenHome = {},
                 limitDevices = false, onResetFlatdroidSettings = {},
             ),

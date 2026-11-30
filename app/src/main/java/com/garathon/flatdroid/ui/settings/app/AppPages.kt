@@ -7,21 +7,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,12 +48,14 @@ import com.garathon.flatdroid.audio.MicStreamer
 import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.flatpak.AppDetails
 import com.garathon.flatdroid.settings.AppSettings
+import com.garathon.flatdroid.settings.VideoMode
 import com.garathon.flatdroid.settings.HomeMode
 import com.garathon.flatdroid.settings.Rendering
 import com.garathon.flatdroid.settings.Resolution
 import com.garathon.flatdroid.ui.common.CheckboxRow
 import com.garathon.flatdroid.ui.settings.PermissionAsk
 import com.garathon.flatdroid.ui.settings.CameraRows
+import com.garathon.flatdroid.ui.settings.ScreenScaleRow
 import com.garathon.flatdroid.ui.settings.SettingsPageColumn
 import com.garathon.flatdroid.ui.settings.global.durationText
 import com.garathon.flatdroid.ui.settings.homeModeNames
@@ -61,10 +68,12 @@ import com.garathon.flatdroid.ui.common.SwitchRow
 import com.garathon.flatdroid.ui.common.renderingNames
 import com.garathon.flatdroid.ui.common.TextRow
 import com.garathon.flatdroid.ui.home.AppIcon
+import com.garathon.flatdroid.ui.home.appSubtitle
 import com.garathon.flatdroid.ui.storage.StorageBar
 import com.garathon.flatdroid.ui.storage.StorageConfirm
 import com.garathon.flatdroid.ui.storage.StorageConfirmDialog
 import com.garathon.flatdroid.ui.storage.StorageConfirmed
+import com.garathon.flatdroid.ui.theme.Spacing
 import com.garathon.flatdroid.ui.storage.StorageRow
 import com.garathon.flatdroid.ui.storage.StorageSegment
 import com.garathon.flatdroid.ui.storage.storageColors
@@ -78,6 +87,7 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
     if (confirmUninstall) {
         UninstallDialog(
             s.app.name,
+            runtimes = s.app.alpinePackage == null,
             onConfirm = { data, runtimes -> confirmUninstall = false; s.env.onUninstall(data, runtimes) },
             onDismiss = { confirmUninstall = false },
         )
@@ -95,7 +105,14 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         AppIcon(s.app.icon, Modifier.size(96.dp))
         Text(s.app.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-        Text(s.app.id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(appSubtitle(s.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        s.env.onAddShortcut?.let { add ->
+            OutlinedButton(onClick = add, modifier = Modifier.padding(top = 12.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.shortcut_add))
+            }
+        }
     }
     if (s.env.showsWebContent) {
         Text(stringResource(R.string.app_settings_web_content), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -132,6 +149,16 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
                 minLines = 1,
                 keyboardType = KeyboardType.Ascii,
             )
+        }
+    }
+    // The same as on the Storage page, where moving an app's data to another device starts.
+    ZipCard(s, R.string.storage_part_app_data, R.string.app_settings_app_data_hint, StorageAction.IMPORT_SETTINGS, StorageAction.EXPORT_SETTINGS, (s.env.storage?.settings ?: 0L) > 0L)
+    // Starts a session: only while nothing else runs. Above the danger zone, as the global Overview's Tools card.
+    SettingsCard(title = stringResource(R.string.app_settings_terminal), developer = true) {
+        Text(stringResource(R.string.app_settings_terminal_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = s.env.onOpenTerminal, enabled = s.env.canOpenTerminal) {
+            Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(stringResource(R.string.app_settings_open_terminal), modifier = Modifier.padding(start = Spacing.small))
         }
     }
     SettingsCard(title = stringResource(R.string.settings_section_danger), danger = true) {
@@ -208,8 +235,10 @@ private fun PermissionChips(s: AppPageState) {
         if (app.requestsAudio) add(stringResource(R.string.app_settings_audio) to audio)
         if (app.requestsAllDevices) add(stringResource(R.string.permission_all_devices) to (!s.env.limitDevices || settings.wholeDev))
         if (app.requestsFiles) add(stringResource(R.string.permission_files) to files)
-        if (settings.microphoneOn(app.requestsAudio) && MicStreamer.hasPermission(context)) add(stringResource(R.string.app_settings_microphone) to true)
-        if (settings.cameraOn(app.mayUseCamera) && AndroidCameras.hasPermission(context)) add(stringResource(R.string.app_settings_camera) to true)
+        if (settings.microphoneOn(app.requestsAudio)) add(stringResource(R.string.app_settings_microphone) to true)
+        val video = settings.videoFor(app.takesVideoDevices, app.mayUseCamera) != null
+        if (video && settings.cameraOn && s.env.hasCamera) add(stringResource(R.string.app_settings_camera) to true)
+        if (video && settings.screenOn) add(stringResource(R.string.app_settings_screen) to true)
     }
     SettingsCard(title = stringResource(R.string.app_overview_asks)) {
         if (chips.isEmpty()) {
@@ -273,6 +302,39 @@ fun AppHomePage(s: AppPageState) = SettingsPageColumn(R.string.app_page_home) {
             developer = true,
         )
     }
+    // The same as on the Storage page, for an app with its own home.
+    if (mode == HomeMode.PRIVATE) {
+        ZipCard(s, R.string.storage_home_files, R.string.app_settings_app_home_hint, StorageAction.COPY_INTO_HOME, StorageAction.DOWNLOAD_FROM_HOME, (s.env.storage?.privateHome ?: 0L) > 0L)
+    }
+}
+
+/**
+ * A card with [title] and [hint] that imports ([import], confirmed first when it replaces what is
+ * there, [StorageConfirm.ASKS_FIRST]) and exports ([export], while [hasFiles]).
+ */
+@Composable
+private fun ZipCard(s: AppPageState, title: Int, hint: Int, import: StorageAction, export: StorageAction, hasFiles: Boolean) {
+    var confirm by rememberSaveable { mutableStateOf<String?>(null) }
+    confirm?.let { key ->
+        StorageConfirmDialog(
+            key, { s.app.name }, null, null,
+            confirmed = StorageConfirmed(onAppAction = { _, action -> s.env.onStorage(action) }, onGlobal = {}),
+            onDismiss = { confirm = null },
+        )
+    }
+    SettingsCard(title = stringResource(title)) {
+        Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+            OutlinedButton(onClick = { if (import in StorageConfirm.ASKS_FIRST) confirm = StorageConfirm.app(s.app.id, import) else s.env.onStorage(import) }, enabled = s.env.canChangeFiles) {
+                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.storage_import), modifier = Modifier.padding(start = Spacing.small))
+            }
+            OutlinedButton(onClick = { s.env.onStorage(export) }, enabled = hasFiles) {
+                Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.storage_export), modifier = Modifier.padding(start = Spacing.small))
+            }
+        }
+    }
 }
 
 @Composable
@@ -303,8 +365,8 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
                 )
             }
         }
-        // The compositor scales; Xvnc can't.
-        if (app.wayland) {
+        // The compositor scales; Xvnc can't. A terminal app's terminal is a Wayland window.
+        if (app.wayland || app.terminal) {
             DropdownRow(
                 selected = s.settings.interfaceSize,
                 options = AppSettings.INTERFACE_SIZES,
@@ -312,7 +374,7 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
                 label = { percentLabel.format(it) },
                 title = stringResource(R.string.app_settings_interface_size),
                 hint = stringResource(R.string.app_settings_interface_size_hint),
-                enabled = !s.settings.forceX11
+                enabled = !s.settings.forceX11 || app.terminal
             )
         }
         val renderingNames = renderingNames()
@@ -324,12 +386,23 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
             title = stringResource(R.string.app_settings_rendering),
             hint = stringResource(R.string.app_settings_rendering_hint),
         )
-        // Only for apps that ask for Wayland as well as X11.
-        if (app.waylandAndX11) {
+        // Only for apps that ask for Wayland as well as X11, and not in a terminal (always Wayland).
+        if (app.waylandAndX11 && !app.terminal) {
             SwitchRow(
                 s.settings.forceX11 && app.waylandAndX11, { v -> s.editSettings { copy(forceX11 = v) } },
                 stringResource(R.string.app_settings_force_x11),
                 stringResource(if (app.waylandAndX11) R.string.app_settings_force_x11_hint else R.string.app_settings_force_x11_unavailable),
+            )
+        }
+        // A Wayland session's own X11: for programs the app starts that take only X11, or for an app
+        // that takes only X11, which then runs in a Wayland session.
+        if (app.wayland || app.terminal || app.x11) {
+            SwitchRow(
+                s.settings.xwayland, { v -> s.editSettings { copy(xwayland = v) } },
+                stringResource(R.string.app_settings_xwayland),
+                stringResource(if (app.wayland || app.terminal) R.string.app_settings_xwayland_hint else R.string.app_settings_xwayland_x11_hint),
+                enabled = !(s.settings.forceX11 && app.waylandAndX11 && !app.terminal),
+                developer = true,
             )
         }
     }
@@ -373,68 +446,107 @@ fun AppPermissionsPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_p
             ),
             onReset = if (s.settings.audio != null) ({ s.editSettings { copy(audio = null) } }) else null,
         )
-        // On by default for an app that asks for sound, and for a hint that it uses a camera; both need Android's permission too.
+        // On by default for an app that asks for sound, and for a hint that it uses a camera. Each
+        // asks when the app uses it; Android's permission is asked at the first Allow, or when
+        // "Always allow" is turned on (which shows off while Android's permission is missing).
         val micDefault = audioDefault
         val micSet = s.settings.microphone
-        val micOn = (micSet ?: micDefault) && MicStreamer.hasPermission(context)
-        fun setMicrophone(on: Boolean) = s.editSettings { copy(microphone = on.takeIf { it != micDefault }) }
+        val micOn = micSet ?: micDefault
         SwitchRow(
-            micOn,
-            { on ->
-                micRefused = false
-                if (!on || MicStreamer.hasPermission(context)) {
-                    setMicrophone(on)
-                } else {
-                    s.env.onRequestMicrophone()
-                }
-            },
+            micOn, { on -> s.editSettings { copy(microphone = on.takeIf { it != micDefault }) } },
             stringResource(R.string.app_settings_microphone),
-            stringResource(if (micRefused) R.string.app_settings_microphone_android_denied else R.string.app_settings_microphone_hint),
+            stringResource(R.string.app_settings_microphone_hint),
             enabled = audio,
             onReset = if (micSet != null && micSet != micDefault) ({ s.editSettings { copy(microphone = null) } }) else null,
         )
+        fun setMicAlways(on: Boolean) = s.editSettings { copy(alwaysAllowMicrophone = on) }
         SwitchRow(
-            s.settings.alwaysAllowMicrophone, { v -> s.editSettings { copy(alwaysAllowMicrophone = v) } },
-            stringResource(R.string.app_settings_always_allow_microphone), stringResource(R.string.app_settings_always_allow_microphone_hint),
+            s.settings.alwaysAllowMicrophone && MicStreamer.hasPermission(context),
+            { on ->
+                micRefused = false
+                if (!on || MicStreamer.hasPermission(context)) setMicAlways(on) else s.env.onRequestMicrophone()
+            },
+            stringResource(R.string.app_settings_always_allow_microphone),
+            stringResource(if (micRefused) R.string.app_settings_microphone_android_denied else R.string.app_settings_always_allow_microphone_hint),
             enabled = audio && micOn,
         )
 
-        val cameraDefault = s.settings.defaultOn(app.mayUseCamera)
-        val cameraSet = s.settings.camera
-        val cameraOn = (cameraSet ?: cameraDefault) && AndroidCameras.hasPermission(context)
-        fun setCamera(on: Boolean) = s.editSettings { copy(camera = on.takeIf { it != cameraDefault }) }
+        // How the camera and the screen reach the app, for either.
+        val cameraOn = s.settings.cameraOn && s.env.hasCamera
+        val videoOn = cameraOn || s.settings.screenOn
+        val videoMode = s.settings.videoMode
+        val videoNames = mapOf(
+            VideoMode.AUTOMATIC to stringResource(R.string.app_settings_video_automatic),
+            VideoMode.DEVICE to stringResource(R.string.app_settings_video_device),
+            VideoMode.PORTAL to stringResource(R.string.app_settings_video_portal),
+        )
+        // What Automatic picks for this app, or what the chosen mode is for.
+        val videoDetail = when (videoMode) {
+            VideoMode.AUTOMATIC -> when (s.settings.videoFor(app.takesVideoDevices, app.mayUseCamera)) {
+                VideoMode.DEVICE -> R.string.app_settings_video_automatic_device
+                VideoMode.PORTAL -> R.string.app_settings_video_automatic_portal
+                else -> R.string.app_settings_video_automatic_none
+            }
+            VideoMode.DEVICE -> R.string.app_settings_video_device_hint
+            VideoMode.PORTAL -> R.string.app_settings_video_portal_hint
+        }
+        DropdownRow(
+            selected = videoMode,
+            options = VideoMode.entries,
+            onSelect = { v -> s.editSettings { copy(videoModeChoice = v.takeIf { it != VideoMode.AUTOMATIC }) } },
+            label = { videoNames.getValue(it) },
+            title = stringResource(R.string.app_settings_video),
+            hint = if (!videoOn) stringResource(R.string.app_settings_video_off)
+            else stringResource(R.string.app_settings_video_hint) + stringResource(videoDetail),
+            enabled = videoOn,
+            onReset = if (s.settings.videoModeChoice != null) ({ s.editSettings { copy(videoModeChoice = null) } }) else null,
+            resettable = true,
+        )
+        // Off by default when the security level doesn't grant asked permissions.
+        val cameraDefault = defaults.permissionsFromMetadata
         SwitchRow(
-            cameraOn,
+            cameraOn, { on -> s.editSettings { copy(camera = on.takeIf { it != cameraDefault }) } },
+            stringResource(R.string.app_settings_camera),
+            stringResource(if (s.env.hasCamera) R.string.app_settings_camera_hint else R.string.app_settings_camera_none),
+            enabled = s.env.hasCamera,
+            onReset = if (s.settings.camera != null) ({ s.editSettings { copy(camera = null) } }) else null,
+        )
+        fun setCameraAlways(on: Boolean) = s.editSettings { copy(alwaysAllowCamera = on) }
+        SwitchRow(
+            s.settings.alwaysAllowCamera && AndroidCameras.hasPermission(context),
             { on ->
                 cameraRefused = false
-                if (!on || AndroidCameras.hasPermission(context)) {
-                    setCamera(on)
-                } else {
-                    s.env.onRequestCamera()
-                }
+                if (!on || AndroidCameras.hasPermission(context)) setCameraAlways(on) else s.env.onRequestCamera()
             },
-            stringResource(R.string.app_settings_camera),
-            stringResource(
-                when {
-                    !s.env.hasCamera -> R.string.app_settings_camera_none
-                    cameraRefused -> R.string.app_settings_camera_android_denied
-                    else -> R.string.app_settings_camera_hint
-                }
-            ),
-            enabled = s.env.hasCamera,
-            onReset = if (cameraSet != null && cameraSet != cameraDefault) ({ s.editSettings { copy(camera = null) } }) else null,
+            stringResource(R.string.app_settings_always_allow_camera),
+            stringResource(if (cameraRefused) R.string.app_settings_camera_android_denied else R.string.app_settings_always_allow_camera_hint),
+            enabled = cameraOn,
+        )
+        // Off by default at every level, and only while the app runs hidden too.
+        SwitchRow(
+            s.settings.screenOn, { on -> s.editSettings { copy(screen = on) } },
+            stringResource(R.string.app_settings_screen),
+            stringResource(if (s.settings.continueWhileHidden) R.string.app_settings_screen_hint else R.string.app_settings_screen_needs_hidden),
+            enabled = s.settings.continueWhileHidden,
+            onReset = if (s.settings.screen) ({ s.editSettings { copy(screen = false) } }) else null,
         )
         // Android's answer, which may come to a window rebuilt by a rotation meanwhile.
         val answer = s.env.permissionAnswer
         LaunchedEffect(answer) {
             if (answer != null) {
                 when (answer.ask) {
-                    PermissionAsk.MICROPHONE -> if (answer.granted) setMicrophone(true) else micRefused = true
-                    PermissionAsk.CAMERA -> if (answer.granted) setCamera(true) else cameraRefused = true
+                    PermissionAsk.MICROPHONE -> if (answer.granted) setMicAlways(true) else micRefused = true
+                    PermissionAsk.CAMERA -> if (answer.granted) setCameraAlways(true) else cameraRefused = true
                 }
                 s.env.onPermissionHandled()
             }
         }
+        SwitchRow(
+            s.settings.sendsNotifications, { v -> s.editSettings { copy(notifications = v.takeIf { it != defaults.notifications }) } },
+            stringResource(R.string.app_settings_notifications),
+            stringResource(R.string.app_settings_notifications_hint),
+            onReset = if (s.settings.notifications != null) ({ s.editSettings { copy(notifications = null) } }) else null,
+        )
         SwitchRow(
             s.settings.sharesClipboard, { v -> s.editSettings { copy(clipboard = v.takeIf { it != defaults.clipboard }) } },
             stringResource(R.string.app_settings_clipboard),
@@ -453,7 +565,7 @@ fun AppPermissionsPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_p
 
 /**
  * The developer overrides of what Flatdroid sets for every app: the system call filter (the
- * security level's choice) and the camera's frame rate and size (Flatdroid's camera settings).
+ * security level's choice), the camera's frame rate and size and the screen's size (Flatdroid's Audio and video settings).
  * Each shows the value in effect; the arrow beside an override removes it.
  */
 @Composable
@@ -469,7 +581,7 @@ fun AppOverridesPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_ove
             onReset = if (s.settings.blockExtraSyscalls != null) ({ s.editSettings { copy(blockExtraSyscalls = null) } }) else null,
         )
         // The camera's settings need the app's camera and one on the phone.
-        val cameraOn = s.settings.cameraOn(s.app.mayUseCamera)
+        val cameraOn = s.settings.cameraOn
         val cameraEnabled = cameraOn && s.env.hasCamera
         CameraRows(
             rate = s.settings.cameraFrameRate,
@@ -490,6 +602,15 @@ fun AppOverridesPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_ove
             developer = true,
             onResetRate = if (s.settings.cameraFrameRateOverride != null) ({ s.editSettings { copy(cameraFrameRateOverride = null) } }) else null,
             onResetResolution = if (s.settings.cameraResolutionOverride != null) ({ s.editSettings { copy(cameraResolutionOverride = null) } }) else null,
+            resettable = true,
+        )
+        ScreenScaleRow(
+            scale = s.settings.screenScale,
+            hint = stringResource(if (s.settings.screenOn) R.string.app_settings_screen_resolution_hint else R.string.app_overrides_screen_off),
+            onSelect = { v -> s.editSettings { copy(screenScaleOverride = v.takeIf { it != defaults.screenScale }) } },
+            enabled = s.settings.screenOn,
+            developer = true,
+            onReset = if (s.settings.screenScaleOverride != null) ({ s.editSettings { copy(screenScaleOverride = null) } }) else null,
             resettable = true,
         )
     }
@@ -547,11 +668,9 @@ fun AppStoragePage(s: AppPageState) = SettingsPageColumn(R.string.app_page_stora
                 IconAction(Icons.Filled.DeleteSweep, R.string.app_settings_clear_cache, { env.onStorage(StorageAction.CLEAR_CACHE) }, enabled = canChange && (storage?.cache ?: 0L) > 0L)
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { env.onStorage(StorageAction.COPY_INTO_HOME) }, enabled = canChange) { Text(stringResource(R.string.storage_copy_into_home)) }
-            OutlinedButton(onClick = { env.onStorage(StorageAction.DOWNLOAD_FROM_HOME) }, enabled = hasHome) { Text(stringResource(R.string.storage_download_from_home)) }
-        }
     }
+
+    ZipCard(s, R.string.storage_home_files, R.string.app_settings_app_home_hint, StorageAction.COPY_INTO_HOME, StorageAction.DOWNLOAD_FROM_HOME, hasHome)
 
     SettingsCard(title = stringResource(R.string.settings_section_danger), danger = true) {
         OutlinedButton(onClick = { confirm = StorageConfirm.app(s.app.id, StorageAction.RESET_HOME) }, enabled = canChange && hasHome) {
@@ -577,17 +696,23 @@ private fun SizeField(value: String, label: String, isError: Boolean, modifier: 
 }
 
 @Composable
-internal fun UninstallDialog(name: String, onConfirm: (deleteData: Boolean, keepRuntimes: Boolean) -> Unit, onDismiss: () -> Unit) {
+internal fun UninstallDialog(
+    name: String,
+    onConfirm: (deleteData: Boolean, keepRuntimes: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    /** A Flatpak's runtimes may stay; an Alpine program's package removes only what nothing else needs. */
+    runtimes: Boolean = true,
+) {
     var deleteData by rememberSaveable { mutableStateOf(false) }
     var keepRuntimes by rememberSaveable { mutableStateOf(false) }
     ConfirmDialog(
         title = stringResource(R.string.uninstall_title, name),
-        text = stringResource(R.string.uninstall_text),
+        text = stringResource(if (runtimes) R.string.uninstall_text else R.string.uninstall_alpine_text),
         confirm = stringResource(R.string.uninstall_confirm),
         onConfirm = { onConfirm(deleteData, keepRuntimes) },
         onDismiss = onDismiss,
     ) {
         CheckboxRow(deleteData, { deleteData = it }, stringResource(R.string.uninstall_delete_data))
-        CheckboxRow(keepRuntimes, { keepRuntimes = it }, stringResource(R.string.uninstall_keep_runtimes))
+        if (runtimes) CheckboxRow(keepRuntimes, { keepRuntimes = it }, stringResource(R.string.uninstall_keep_runtimes))
     }
 }

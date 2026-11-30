@@ -1,7 +1,9 @@
 package com.garathon.flatdroid.session
 
+import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.session.helpers.SessionScript
+import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.session.helpers.WaylandVnc
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.LineBuffer
@@ -11,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the one Flatpak session is doing. */
 sealed interface SessionState {
@@ -31,6 +34,8 @@ sealed interface SessionState {
         val socket: String? = null,
         val wayland: Boolean = false,
         val followPercent: Int? = null,
+        /** The screen follows only the viewer's part above the keyboard (a terminal app: [com.garathon.flatdroid.viewer.ViewerView.fitAboveCover]). */
+        val fitAboveKeyboard: Boolean = false,
         /** The compositor's socket for [com.garathon.flatdroid.viewer.WaylandClient]; null on X11. */
         val waylandSocket: String? = null,
         val shareClipboard: Boolean = true,
@@ -49,13 +54,20 @@ sealed interface SessionState {
      * downloads one for this device. [problem] is set when a swap can't work.
      */
     data class ElectronOffer(val appId: String, val version: String?, val fromArch: String, val problem: String?) : SessionState, Question
-    /** The agreed Electron swap is being downloaded and put in place. */
-    data class PreparingElectron(val appId: String, val detail: String, val fraction: Float?) : SessionState
     /**
-     * The file check found changed files before launch; [detail] lists the affected packages and
-     * the launch was refused. The reinstall path restores them by [appId] (see FlatpakTask.Reinstall).
+     * The app's session needs [group] in Alpine, which isn't there yet; the user is asked before
+     * Flatdroid downloads it. [shell]: for the app's terminal
+     * ([com.garathon.flatdroid.launcher.LaunchOptions.shell]), which goes on after the packages.
      */
-    data class FilesChanged(val appId: String, val detail: String) : SessionState, Question
+    data class PackagesOffer(val appId: String, val group: PackageGroup, val shell: Boolean = false) : SessionState, Question
+    /** What the user agreed to (an Electron swap, Alpine packages) is being downloaded and put in place. */
+    data class Preparing(val appId: String, val detail: String, val fraction: Float?) : SessionState
+    /**
+     * The file check found changed files before launch ([problems]) and the launch was refused.
+     * The reinstall path restores them by [appId] (see FlatpakTask.Reinstall); keeping them
+     * records them again ([IntegrityGuard.keep]).
+     */
+    data class FilesChanged(val appId: String, val problems: List<IntegrityGuard.Problem>) : SessionState, Question
 
     /** No session runs: a launch stopped to ask the user something, which stays up until answered. */
     sealed interface Question
@@ -67,7 +79,8 @@ sealed interface SessionState {
             is Running -> appId
             is Stopping -> appId
             is ElectronOffer -> appId
-            is PreparingElectron -> appId
+            is PackagesOffer -> appId
+            is Preparing -> appId
             is FilesChanged -> appId
         }
 }
@@ -78,8 +91,8 @@ data class SessionUi(
     val message: String? = null,
     /** [message] is an error. */
     val failed: Boolean = false,
-    /** The app that wants the microphone and waits for the user's answer, if any. */
-    val micRequest: String? = null,
+    /** What the running app uses and waits for the user's answer about ([UseQuestion]). */
+    val asks: Set<Sensor> = emptySet(),
 )
 
 /** Process-wide session state: written by [SessionService], read by the UI. */
@@ -90,8 +103,8 @@ object SessionController {
     /** The last session's output: the app's, and the display helpers' (prefixed). */
     val log: StateFlow<List<String>> = logBuffer.lines
 
-    /** Where answers to [SessionUi.micRequest] go: the running session's microphone, while one has it. */
-    @Volatile var onMicrophoneAnswer: ((Boolean) -> Unit)? = null
+    /** Where answers to [SessionUi.asks] go: the running session's question for each sensor, while it has one. */
+    private val answers = ConcurrentHashMap<Sensor, (Boolean) -> Unit>()
 
     val isBusy: Boolean get() = _ui.value.state !is SessionState.Idle && _ui.value.state !is SessionState.Question
 
@@ -110,12 +123,15 @@ object SessionController {
 
     fun running(state: SessionState.Running) = _ui.update { it.copy(state = state) }
 
-    /** The running app was paused for having no window ([on]), or goes on again. */
+    /**
+     * The running app was paused for having no window ([on]), or goes on again. An app that never
+     * opened one is still opening meanwhile (the home list keeps saying so).
+     */
     fun noWindow(on: Boolean, neverOpened: Boolean = false) = _ui.update {
         val state = it.state as? SessionState.Running
         val never = on && neverOpened
         if (state == null || state.noWindow == on && state.noWindowNeverOpened == never) it
-        else it.copy(state = state.copy(noWindow = on, noWindowNeverOpened = never, opening = state.opening && !on))
+        else it.copy(state = state.copy(noWindow = on, noWindowNeverOpened = never))
     }
 
     /** The app has no window yet and never had one ([on]), or has one now. */
@@ -123,6 +139,11 @@ object SessionController {
         val state = it.state as? SessionState.Running
         if (state == null || state.opening == on) it else it.copy(state = state.copy(opening = on))
     }
+
+    private val _keepScreenOn = MutableStateFlow(false)
+    /** The running app holds an inhibit against the screen's timeout: Flatdroid's viewer keeps the screen on while visible. */
+    val keepScreenOn: StateFlow<Boolean> = _keepScreenOn.asStateFlow()
+    fun keepScreenOn(on: Boolean) { _keepScreenOn.value = on }
 
     private val _viewerVisible = MutableStateFlow(false)
     /** Flatdroid's viewer is on screen: the question about a window-less app is asked there, else in a notification. */
@@ -141,24 +162,33 @@ object SessionController {
 
     fun offerElectron(offer: SessionState.ElectronOffer) = _ui.update { it.copy(state = offer) }
 
+    fun offerPackages(offer: SessionState.PackagesOffer) = _ui.update { it.copy(state = offer) }
+
     fun filesChanged(state: SessionState.FilesChanged) = _ui.update { it.copy(state = state, message = null) }
 
-    fun preparingElectron(appId: String, detail: String, fraction: Float?) =
-        _ui.update { it.copy(state = SessionState.PreparingElectron(appId, detail, fraction), message = null) }
+    fun preparing(appId: String, detail: String, fraction: Float?) =
+        _ui.update { it.copy(state = SessionState.Preparing(appId, detail, fraction), message = null) }
 
     /** Back to idle, with [message] describing the outcome (null for a plain stop). */
     fun ended(message: String?, failed: Boolean = false) {
         ViewerConnection.closeOnMain()
-        message?.let { DebugLog.i("Session: $it") }
-        _ui.update { it.copy(state = SessionState.Idle, message = message, failed = failed && message != null, micRequest = null) }
+        message?.let { DebugLog.i { "Session: $it" } }
+        _keepScreenOn.value = false
+        _ui.update { it.copy(state = SessionState.Idle, message = message, failed = failed && message != null, asks = emptySet()) }
     }
 
-    fun requestMicrophone(appId: String?) = _ui.update { it.copy(micRequest = appId) }
+    /** The running app waits for the user's answer about [sensor] ([on]), or no longer does. */
+    fun ask(sensor: Sensor, on: Boolean) = _ui.update { it.copy(asks = if (on) it.asks + sensor else it.asks - sensor) }
 
-    /** The user's answer to [SessionUi.micRequest]. */
-    fun answerMicrophone(allow: Boolean) {
-        val answer = onMicrophoneAnswer
-        if (answer == null) requestMicrophone(null) else answer(allow)
+    /** Where answers about [sensor] go ([handler]); with [handler] null, only [previous] is removed, not a newer session's. */
+    fun onAnswer(sensor: Sensor, handler: ((Boolean) -> Unit)?, previous: ((Boolean) -> Unit)? = null) {
+        if (handler != null) answers[sensor] = handler else if (previous != null) answers.remove(sensor, previous)
+    }
+
+    /** The user's answer about [sensor]; with no session asking, the question just goes. */
+    fun answer(sensor: Sensor, allow: Boolean) {
+        val answer = answers[sensor]
+        if (answer == null) ask(sensor, false) else answer(allow)
     }
 
     fun dismissMessage() = _ui.update { it.copy(message = null, failed = false) }

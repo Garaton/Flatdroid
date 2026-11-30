@@ -70,12 +70,18 @@ object SetupController {
         // the next start anyway (Leftovers).
         temporary = env.temporaryFiles() + listOf(AppData.rootsDir(context), AppData.appTmpDir(context), AppData.sessionDir(context), TempHomes.root(context)) +
             ElectronSwap.temporaryFiles(env.cacheDir) + AppData.cacheRoot(context),
-        flatpakFiles = listOf(AppData.electronDir(context), AppData.integrityDir(context), AppData.extraDataState(context)),
+        flatpakFiles = listOf(
+            AppData.electronDir(context), AppData.integrityDir(context), AppData.extraDataState(context), AppData.pendingReinstall(context),
+        ),
         userData = listOf(
             AppData.root(context), AppData.launcherDir(context), AppData.settingsDir(context), File(context.filesDir, SETTINGS_FILE),
         ),
         fs = AndroidTarFs,
+        userPackages = userPackagesFile(context),
     )
+
+    /** The Alpine packages a reset noted for setup to add back. */
+    fun userPackagesFile(context: Context) = File(context.filesDir, "alpine/user-packages")
 
     /**
      * Loads finished steps from disk, unless setup is running in this process. A pending reset
@@ -138,7 +144,7 @@ object SetupController {
             _state.update { it.copy(completed = it.completed + step, current = null, fraction = null, detail = "") }
 
         override fun failed(step: SetupStep, message: String) {
-            DebugLog.w("Setup step $step failed: $message")
+            DebugLog.w { "Setup step $step failed: $message" }
             _state.update { it.copy(failed = step, error = message, current = null, fraction = null) }
         }
     }

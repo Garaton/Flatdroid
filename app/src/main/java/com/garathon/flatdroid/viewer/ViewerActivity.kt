@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -47,8 +48,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,6 +77,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.garathon.flatdroid.session.bus.AndroidNotifications
+import com.garathon.flatdroid.session.AlpineShell
 import com.garathon.flatdroid.viewer.frames.NativeFrames
 import com.garathon.flatdroid.viewer.input.Keysyms
 import kotlin.math.roundToInt
@@ -102,10 +104,13 @@ import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 
 /**
  * The running session's screen, full screen under a slim bar (back to the app list, the soft
@@ -139,8 +144,16 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    /** Opened again from an app's notification: its default action goes to the app. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        AndroidNotifications.deliver(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Opened from an app's notification: its default action goes to the app.
+        if (savedInstanceState == null) AndroidNotifications.deliver(intent)
         val session = SessionController.ui.value.state as? SessionState.Running
         val socket = session?.socket
         if (socket == null) {
@@ -153,10 +166,10 @@ class ViewerActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         followHideScreen()
         view = ViewerView(this, ViewerConnection).apply {
             followPercent = session.followPercent
+            fitAboveCover = session.fitAboveKeyboard
             // Wayland has no server option for it: the app's copies stop here. Android's text
             // reaches the app only with the setting too, whatever the display server would do.
             if (session.shareClipboard) {
@@ -208,7 +221,8 @@ class ViewerActivity : ComponentActivity() {
                         // The keyboard and the extra keys lie over the screen, which stays as it was.
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             AndroidView(factory = { frameHolder() }, modifier = Modifier.fillMaxSize().clipToBounds())
-                            if (opening) Opening(Modifier.align(Alignment.Center))
+                            // Paused before its first window: the card asks instead of the spinner.
+                            if (opening && !noWindow) Opening(Modifier.align(Alignment.Center))
                             if (noWindow) NoWindowCard(onStop = { SessionService.stop(this@ViewerActivity) }, Modifier.align(Alignment.Center))
                         }
                     }
@@ -238,9 +252,18 @@ class ViewerActivity : ComponentActivity() {
         view.requestFocus()
         ViewerConnection.attach(view)
         ViewerConnection.open(socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId)
-        appLabel = session.appId
-        lifecycleScope.launch(Dispatchers.IO) {
+        appLabel = if (session.appId == AlpineShell.ID) getString(R.string.alpine_shell) else session.appId
+        if (session.appId != AlpineShell.ID) lifecycleScope.launch(Dispatchers.IO) {
             InstalledApps(applicationContext).name(session.appId)?.let { name -> withContext(Dispatchers.Main) { appLabel = name } }
+        }
+        // On only while the app holds an inhibit (a video, a presentation); else Android's timeout.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.CREATED) {
+                SessionController.keepScreenOn.collect { on ->
+                    if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
@@ -298,7 +321,7 @@ class ViewerActivity : ComponentActivity() {
 
     @Composable
     private fun StopDialog(onDismiss: () -> Unit) {
-        AlertDialog(
+        FlatdroidAlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.viewer_stop_title, appLabel)) },
             text = { Text(stringResource(R.string.viewer_stop_text)) },
@@ -316,7 +339,7 @@ class ViewerActivity : ComponentActivity() {
     @Composable
     private fun Opening(modifier: Modifier) {
         Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CircularProgressIndicator(Modifier.size(32.dp))
+            BusySpinner(Modifier.size(32.dp))
             Text(stringResource(R.string.viewer_opening, appLabel), style = MaterialTheme.typography.bodyMedium, color = Color.White)
         }
     }
@@ -384,6 +407,9 @@ class ViewerActivity : ComponentActivity() {
     private fun ExtraKey(label: String, keysym: Int, latched: Boolean, modifier: Modifier) {
         val latchable = Keysyms.isModifier(keysym)
         var pressed by remember { mutableStateOf(false) }
+        // A quick tap lifts within a frame or two: the highlight stays a little longer, so every tap shows.
+        val unpressScope = rememberCoroutineScope()
+        var unpress by remember { mutableStateOf<Job?>(null) }
         val colors = MaterialTheme.colorScheme
         // Latched (Shift, Ctrl, Alt waiting for the next key) or held under the finger.
         val background = when {
@@ -400,7 +426,9 @@ class ViewerActivity : ComponentActivity() {
                 .pointerInput(keysym) {
                     detectTapGestures(
                         onPress = {
+                            unpress?.cancel()
                             pressed = true
+                            val pressedAt = SystemClock.uptimeMillis()
                             // Wait for what this is: a tap, a hold, or a touch Android takes (its swipe).
                             val lifted = withTimeoutOrNull(HOLD_MS) { tryAwaitRelease() }
                             if (lifted == false) {
@@ -416,7 +444,11 @@ class ViewerActivity : ComponentActivity() {
                                 } else {
                                     view.keys.tap(keysym)
                                 }
-                                pressed = false
+                                val shown = SystemClock.uptimeMillis() - pressedAt
+                                unpress = unpressScope.launch {
+                                    delay(MIN_HIGHLIGHT_MS - shown)
+                                    pressed = false
+                                }
                                 return@detectTapGestures
                             }
                             // Held still: a press like any other from here.
@@ -551,6 +583,9 @@ class ViewerActivity : ComponentActivity() {
 
         /** How long an extra key waits, held, before it presses (Android takes a swipe well before). */
         const val HOLD_MS = 150L
+
+        /** The shortest a tapped extra key shows as pressed. */
+        const val MIN_HIGHLIGHT_MS = 120L
 
         /** The bar's buttons never take key focus: every key goes to the app (Enter would press a focused button). */
         val NO_KEY_FOCUS = Modifier.focusProperties { canFocus = false }

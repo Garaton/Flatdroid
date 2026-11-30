@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.garathon.flatdroid.session.AlpineShellUser
 import com.garathon.flatdroid.ui.home.FlatdroidStorage
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.camera.AndroidCameras
@@ -73,7 +74,7 @@ class GlobalStorageActions(
  * Everything the pages read besides the draft. [deviceLanguages] is Flatpak's value for the
  * device's languages (e.g. "de;en"); [viewers] are the installed VNC viewers; [allFilesAccess] is
  * null where Android has no such setting; [storage] is null while measured. Resetting and the
- * terminal are not offered while an app or a Flatpak task runs ([canReset], [canOpenTerminal]).
+ * Alpine shell are not offered while an app or a Flatpak task runs ([canReset], [canStartSession]).
  */
 class GlobalSettingsEnv(
     val deviceLanguages: String,
@@ -87,11 +88,13 @@ class GlobalSettingsEnv(
     val canReset: Boolean,
     /** The app that runs or starts, if any: its own home and files can't be copied or replaced meanwhile. */
     val runningAppId: String?,
-    val canOpenTerminal: Boolean,
     val actions: GlobalStorageActions,
     val onReset: (ResetMode) -> Unit,
     val onResetSettings: () -> Unit,
-    val onTerminal: () -> Unit,
+    /** No session or Flatpak task runs: Alpine's shell can start. */
+    val canStartSession: Boolean,
+    /** Starts Alpine's shell as that user; the setting is saved first by the caller if needed. */
+    val onAlpineShell: (AlpineShellUser) -> Unit,
     /** The installed apps, for the Overview's usage numbers. */
     val apps: List<InstalledApp>,
     /** What the running Flatpak task is doing (an uninstall started from the Storage lists, say); null when none runs. */
@@ -216,15 +219,15 @@ private fun GlobalSettingsScreenPreview() {
         GlobalSettingsScreen(
             page = GlobalPage.STORAGE, onPage = {}, draft = draft,
             env = GlobalSettingsEnv(
-                deviceLanguages = "de;en", viewers = listOf(ExternalViewer.App("com.gaurav.avnc", "AVNC")), applying = false, error = null,
+                deviceLanguages = "de;en", viewers = listOf(ExternalViewer.App("org.example.viewer", "VNC Viewer")), applying = false, error = null,
                 sharedHome = "Documents/Flatdroid", allFilesAccess = false,
                 storage = FlatdroidStorage(
                     runtimes = 800L shl 20, apps = 200L shl 20, appData = 5L shl 20, privateHomes = 30L shl 20, cache = 3L shl 20,
                     other = 150L shl 20, unusedAppData = Unused(1, 1L shl 20), unusedHomes = Unused(0, 0), sharedDotfiles = 0,
                 ),
-                storageBusy = false, canReset = true, runningAppId = null, canOpenTerminal = true,
+                storageBusy = false, canReset = true, runningAppId = null,
                 actions = GlobalStorageActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, { _, _, _ -> }, {}),
-                onReset = {}, onResetSettings = {}, onTerminal = {},
+                onReset = {}, onResetSettings = {}, canStartSession = true, onAlpineShell = {},
                 apps = emptyList(), taskText = null, hasCamera = true, cameraResolutions = emptyMap(),
             ),
             onSave = {}, onSaveAndReinstallAll = {}, onSaveAndBaselineAll = {}, onDiscard = {},

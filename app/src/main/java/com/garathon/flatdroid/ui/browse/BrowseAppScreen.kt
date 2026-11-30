@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.derivedStateOf
@@ -43,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Download
@@ -79,7 +82,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -126,6 +128,14 @@ import com.garathon.flatdroid.ui.settings.app.UninstallDialog
 import com.garathon.flatdroid.util.debug.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import com.garathon.flatdroid.ui.common.BusySpinner
 
 /** What Flathub said about an app's sizes and permissions. */
 private sealed interface Summary {
@@ -176,9 +186,13 @@ fun BrowseAppScreen(
     onOpen: () -> Unit,
     onAppSettings: () -> Unit,
     onUninstall: (deleteData: Boolean, keepRuntimes: Boolean) -> Unit,
+    /** For an installed app: asks the launcher for a home-screen shortcut to it; null when it takes none. */
+    onAddShortcut: (() -> Unit)?,
     /** The title the shared top bar shows for this page ([BrowseAppPager]): the name once the header has scrolled away, else null. */
     onTitle: (String?) -> Unit,
     modifier: Modifier = Modifier,
+    /** The page is the one on screen, not a neighbor built ahead ([BrowseAppPager]): its screenshots load only then. */
+    onScreen: Boolean = true,
 ) {
     val context = LocalContext.current
     val details by produceState<CatalogDetails?>(null, appId, index) {
@@ -200,7 +214,7 @@ fun BrowseAppScreen(
             } catch (_: FlathubNotFoundException) {
                 Summary.NotFound
             } catch (e: Exception) {
-                DebugLog.w("Asking Flathub about $appId failed: $e")
+                DebugLog.w { "Asking Flathub about $appId failed: $e" }
                 when (e) {
                     is FlathubHttpException -> Summary.Failed(R.string.install_link_server_error, e.code)
                     is FlathubBadAnswerException -> Summary.Failed(R.string.install_link_bad_answer)
@@ -242,7 +256,7 @@ fun BrowseAppScreen(
         Box(boxModifier) {
             when (installState) {
                 // Open with its label; settings and uninstall as icons beside it, uninstall in red.
-                InstallState.INSTALLED -> Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InstallState.INSTALLED -> {
                     val settingsButton = @Composable {
                         OutlinedIconButton(onClick = onAppSettings, modifier = Modifier.alpha(if (open == OpenState.STARTING || open == OpenState.RUNNING) 0.6f else 1f)) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.settings_title))
@@ -255,16 +269,28 @@ fun BrowseAppScreen(
                             colors = IconButtonDefaults.outlinedIconButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         ) { Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.uninstall_button)) }
                     }
-                    // In landscape the icons stay square, one over the other, and Open is as tall as both.
-                    OpenButton(open, onOpen, tallShape, landscape, Modifier.weight(1f).then(if (landscape) Modifier.fillMaxHeight() else Modifier))
-                    if (landscape) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            settingsButton()
-                            uninstallButton()
+                    val icons = @Composable {
+                        onAddShortcut?.let { add ->
+                            OutlinedIconButton(onClick = add) {
+                                Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = stringResource(R.string.shortcut_add))
+                            }
                         }
-                    } else {
                         settingsButton()
                         uninstallButton()
+                    }
+                    // In landscape there is no room beside Open for its label: the icons go under it, and
+                    // Open is as wide as their row (or as its label needs, when that is wider).
+                    if (landscape) {
+                        Column(Modifier.width(IntrinsicSize.Max), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Inset by the icons' touch margin, so its edges line up with the outer circles.
+                            OpenButton(open, onOpen, ButtonDefaults.shape, false, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { icons() }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OpenButton(open, onOpen, tallShape, false, Modifier.weight(1f))
+                            icons()
+                        }
                     }
                 }
                 // Muted, but as big as Install, with a spinner where its icon was.
@@ -273,13 +299,23 @@ fun BrowseAppScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     colors = ButtonDefaults.outlinedButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                 ) {
-                    CircularProgressIndicator(Modifier.size(if (landscape) 24.dp else 16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    BusySpinner(Modifier.size(if (landscape) 24.dp else 16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(if (landscape) 12.dp else 8.dp))
                     Text(stringResource(R.string.browse_installing), style = if (landscape) MaterialTheme.typography.titleLarge else LocalTextStyle.current)
                 }
-                InstallState.QUEUED -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(R.string.browse_queued_waiting), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = onUnqueue) { Text(stringResource(R.string.cancel)) }
+                // In landscape as tall as Install beside the header: the note over a full-width Cancel.
+                InstallState.QUEUED -> if (landscape) {
+                    Column(Modifier.fillMaxWidth().then(tall), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+                        Text(stringResource(R.string.browse_queued_waiting), style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = onUnqueue, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                            Text(stringResource(R.string.cancel), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.browse_queued_waiting), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = onUnqueue) { Text(stringResource(R.string.cancel)) }
+                    }
                 }
                 InstallState.UNKNOWN -> Button(onClick = {}, enabled = false, shape = tallShape, modifier = Modifier.fillMaxWidth().then(tall)) {
                     ButtonContent(Icons.Filled.Download, stringResource(R.string.install), large = landscape)
@@ -296,12 +332,19 @@ fun BrowseAppScreen(
 
     Column(modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            // Header: the icon, the name, who made it, the ID.
+            // Header: the icon, the name, who made it, the ID; one line each, so pages swiped side by
+            // side keep the rest in place. The name shrinks to fit, then each ends in "…" (the ID in
+            // the middle: its start and end tell apps apart).
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 AppIcon(iconFile, Modifier.size(80.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f, fill = false))
+                        val nameStyle = MaterialTheme.typography.headlineSmall
+                        Text(
+                            name, style = nameStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            autoSize = TextAutoSize.StepBased(minFontSize = nameStyle.fontSize * NAME_MIN_SCALE, maxFontSize = nameStyle.fontSize, stepSize = 1.sp),
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         if (verified) {
                             Icon(
                                 Icons.Filled.Verified, contentDescription = stringResource(R.string.flathub_verified),
@@ -309,8 +352,8 @@ fun BrowseAppScreen(
                             )
                         }
                     }
-                    app?.developer?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
-                    Text(appId, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    app?.developer?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Text(appId, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
                 // Centered in the room beside the name.
                 if (landscape) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { installButtons(Modifier.widthIn(max = 320.dp)) }
@@ -332,7 +375,7 @@ fun BrowseAppScreen(
             // Installs and size at a glance; or why Flathub didn't say.
             when (val s = summary) {
                 Summary.Loading -> Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    BusySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.flathub_loading), style = MaterialTheme.typography.bodySmall)
                 }
                 Summary.NotFound -> Text(stringResource(R.string.flathub_not_found, appId), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
@@ -352,7 +395,7 @@ fun BrowseAppScreen(
             val shown = details
             if (shown == null && catalogLoading) {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    BusySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.browse_loading), style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -361,6 +404,8 @@ fun BrowseAppScreen(
             if (shots.isNotEmpty()) {
                 val policy = remember(appId) { mobileData() }
                 when {
+                    // A neighbor built ahead keeps their room, so nothing moves when it comes on screen.
+                    !onScreen -> Spacer(Modifier.height(SCREENSHOT_HEIGHT))
                     policy == MobileData.ALWAYS || loadScreenshots -> {
                         val loader = CatalogImages.loader(context)
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -479,6 +524,9 @@ fun BrowseAppScreen(
  * its place in [ids]. An app not in [ids] (opened from a link) has no neighbors. The top bar (Back,
  * and the app's name once its header has scrolled away) stays put while pages slide.
  *
+ * [BUILT_AHEAD] pages each side of the one shown are built ahead (text and details, not
+ * screenshots: [page]'s `onScreen`), so a swipe doesn't wait for them.
+ *
  * Only the apps around the one shown are pages ([WINDOW] each way, moving with it): a pager asked
  * to fill a viewport that has no width (measured while the window is resized) composes page after
  * page, a whole app page each, until memory runs out, however many apps the list has.
@@ -489,9 +537,8 @@ fun BrowseAppPager(
     current: String,
     onSettled: (id: String, index: Int) -> Unit,
     onBack: () -> Unit,
-    bottomBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    page: @Composable (id: String, onTitle: (String?) -> Unit) -> Unit,
+    page: @Composable (id: String, onScreen: Boolean, onTitle: (String?) -> Unit) -> Unit,
 ) {
     // Each app once: the pager's keys are the IDs, and a repeated one ends Flatdroid.
     val order = remember(ids, current) { ids?.takeIf { current in it }?.distinct() ?: listOf(current) }
@@ -523,11 +570,10 @@ fun BrowseAppPager(
                 if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
             }
         }
-        HorizontalPager(pager, Modifier.weight(1f), key = { pages[it] }, verticalAlignment = Alignment.Top) { at ->
+        HorizontalPager(pager, Modifier.weight(1f), key = { pages[it] }, verticalAlignment = Alignment.Top, beyondViewportPageCount = BUILT_AHEAD) { at ->
             val id = pages[at]
-            page(id) { titles[id] = it }
+            page(id, at == pager.settledPage) { titles[id] = it }
         }
-        bottomBar()
     }
 }
 
@@ -542,12 +588,24 @@ fun pagerWindow(order: List<String>, current: String, radius: Int): PagerWindow 
     return PagerWindow(first, order.subList(first, minOf(order.size, centre + radius + 1)), centre - first)
 }
 
-/** How many apps each side of the one shown the pager holds as pages ([BrowseAppPager]). */
-private const val WINDOW = 3
+/** The smallest the app's name shrinks to in its header before it is cut, as a share of its size. */
+private const val NAME_MIN_SCALE = 0.75f
 
 /**
- * Screenshots full size over everything, starting at [start]; swiped through. The original picture
- * loads over the phone-sized one already shown, so something is there at once.
+ * How many apps each side of the one shown the pager holds as pages ([BrowseAppPager]). The window
+ * moves only once a swipe settles, so quick swipes in a row run this far before meeting its end.
+ */
+private const val WINDOW = 6
+
+/** How many pages each side of the one shown are built before they are swiped to. */
+private const val BUILT_AHEAD = 2
+
+/**
+ * Screenshots full size over everything, starting at [start]; swiped through sideways. Closed by
+ * its X, Back, or swiping the picture up or down past [DISMISS_DRAG] (it follows the finger and
+ * the black fades; a shorter swipe springs back). A tap does nothing, so looking closely doesn't
+ * close it. The original picture loads over the phone-sized one already shown, so something is
+ * there at once.
  */
 @Composable
 private fun ScreenshotViewer(shots: List<Screenshot>, start: Int, onClose: () -> Unit) {
@@ -555,8 +613,20 @@ private fun ScreenshotViewer(shots: List<Screenshot>, start: Int, onClose: () ->
     val loader = CatalogImages.loader(context)
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val pager = rememberPagerState(initialPage = start) { shots.size }
-        Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onClose)) {
-            HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+        val scope = rememberCoroutineScope()
+        val dragY = remember { Animatable(0f) }
+        val dismissPx = with(LocalDensity.current) { DISMISS_DRAG.toPx() }
+        val swipe = Modifier.pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onDragEnd = { if (abs(dragY.value) > dismissPx) onClose() else scope.launch { dragY.animateTo(0f) } },
+                onDragCancel = { scope.launch { dragY.animateTo(0f) } },
+            ) { change, amount ->
+                change.consume()
+                scope.launch { dragY.snapTo(dragY.value + amount) }
+            }
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (abs(dragY.value) / (dismissPx * 3)).coerceAtMost(0.6f) }.background(Color.Black).then(swipe)) {
+            HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY.value }) { page ->
                 val shot = shots[page]
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.weight(1f, fill = false)) {
@@ -595,7 +665,7 @@ private fun OpenButton(state: OpenState, onOpen: () -> Unit, shape: Shape, large
             ButtonContent(Icons.Filled.PlayArrow, stringResource(R.string.browse_open), large = large)
         }
         OpenState.STARTING -> FilledTonalButton(onClick = {}, enabled = false, shape = shape, modifier = modifier) {
-            CircularProgressIndicator(Modifier.size(if (large) 28.dp else 18.dp), strokeWidth = 2.dp)
+            BusySpinner(Modifier.size(if (large) 28.dp else 18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(if (large) 12.dp else 8.dp))
             Text(stringResource(R.string.browse_starting), style = if (large) MaterialTheme.typography.titleLarge else LocalTextStyle.current)
         }
@@ -669,6 +739,9 @@ private fun permissionName(permission: FlathubApp.Permission) = when (permission
 }
 
 private val SCREENSHOT_HEIGHT = 240.dp
+
+/** How far a full-size screenshot is swiped up or down to close it. */
+private val DISMISS_DRAG = 120.dp
 
 /** The buttons' height beside the header in landscape: two icon buttons, one over the other. */
 private val LANDSCAPE_BUTTON_HEIGHT = 84.dp

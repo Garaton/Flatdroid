@@ -1,12 +1,14 @@
 package com.garathon.flatdroid.session.helpers
 
 import com.garathon.flatdroid.proot.GuestPaths
+import com.garathon.flatdroid.session.bus.Notifications
+import com.garathon.flatdroid.session.bus.Portal
 
 /**
  * The app's session bus: a `dbus-daemon` among the helpers, which the app reaches only through
  * `xdg-dbus-proxy`'s filter, as in Flatpak. The app may own its ID and the names below it and use
  * what its metadata's `[Session Bus Policy]` names (nothing else is on this bus unless Flatdroid
- * starts it), but can't watch other connections or change the bus's environment. The bus starts
+ * starts it or joins it itself, [com.garathon.flatdroid.session.bus.SessionPortal]), but can't watch other connections or change the bus's environment. The bus starts
  * no services of its own.
  */
 object SessionBus {
@@ -47,23 +49,49 @@ object SessionBus {
     /**
      * `xdg-dbus-proxy`'s arguments for [appId]: Flatpak's own rules (its ID and MPRIS names below
      * it) and the valid entries of the metadata's [policy], without those naming or covering the
-     * services Flatdroid runs on this bus ([RESERVED]). With [camera], the camera portal too: its
-     * methods, the properties of the portal object and the replies to its requests; no other
-     * portal.
+     * services Flatdroid runs on this bus ([RESERVED]). Always the portal's interfaces Flatdroid
+     * serves ([Portal]: settings, network monitor, proxy resolver, links and their requests), and
+     * with [camera], where the real portal runs, its camera and its links for addresses only. With
+     * [watchCamera] (no real portal), the camera's calls reach Flatdroid, which learns from them that
+     * the app asks for it. With [notifications], the portal's notifications (Flatdroid's, or the
+     * real portal's in front of Flatdroid's backend). The portal's other interfaces stay closed, whoever owns its name.
+     *
+     * The other names Flatdroid owns ([FLATDROID_NAMES]) are reached as in Flatpak: by apps whose
+     * metadata lets them talk to one, or that have the whole bus there ([wholeBus], `sockets=session-bus`).
+     * The metadata may not own them.
      */
-    fun proxyArgs(appId: String, policy: Map<String, String>, camera: Boolean): List<String> {
+    fun proxyArgs(
+        appId: String, policy: Map<String, String>, camera: Boolean, wholeBus: Boolean = false, watchCamera: Boolean = false,
+        notifications: Boolean = false,
+    ): List<String> {
         val args = mutableListOf(
             "unix:path=$GUEST_DAEMON_DIR/$SOCKET",
             "$GUEST_PROXY_DIR/$SOCKET",
             "--filter",
-            "--own=$appId.*",
-            "--own=org.mpris.MediaPlayer2.$appId.*",
         )
-        for ((name, level) in policy) {
-            if (level in LEVELS && isPolicyName(name) && !isReserved(name)) args += "--$level=$name"
-        }
-        if (camera) args += CAMERA_RULES
+        // An Alpine program's bus name is its desktop file's, when that is one.
+        if (isPolicyName("$appId.*")) args += listOf("--own=$appId.*", "--own=org.mpris.MediaPlayer2.$appId.*")
+        for ((name, level) in granted(policy, wholeBus)) args += "--$level=$name"
+        args += PORTAL_RULES
+        args += if (camera) CAMERA_RULES else LINK_RULES
+        if (watchCamera && !camera) args += CAMERA_CALLS
+        if (notifications) args += NOTIFICATION_CALLS
         return args
+    }
+
+    /**
+     * The metadata's [policy] as the proxy applies it, in order: valid entries only, none naming
+     * or covering the services Flatdroid runs ([RESERVED]), owning Flatdroid's names turned into
+     * talking to them, and with [wholeBus] talking to every name Flatdroid owns.
+     */
+    fun granted(policy: Map<String, String>, wholeBus: Boolean): Map<String, String> {
+        val granted = LinkedHashMap<String, String>()
+        for ((name, level) in policy) {
+            if (level !in LEVELS || !isPolicyName(name) || isReserved(name)) continue
+            granted[name] = if (level == "own" && FLATDROID_NAMES.any { covers(name, it) }) "talk" else level
+        }
+        if (wholeBus) for (name in FLATDROID_NAMES) if (granted[name] != "own") granted[name] = "talk"
+        return granted
     }
 
     /** [args] as `--args` reads them: each followed by a NUL. */
@@ -87,19 +115,49 @@ object SessionBus {
         return RESERVED.any { base == it || base.startsWith("$it.") || (wildcard && it.startsWith("$base.")) }
     }
 
+    /** `sockets=` entry for the whole session bus. */
+    const val WHOLE_BUS = "session-bus"
+
+    /** Names Flatdroid owns beside the portal's ([Portal.names]); notifications' only while the app may send them. */
+    val FLATDROID_NAMES = listOf(Portal.SCREENSAVER, Portal.FILE_MANAGER, Notifications.NAME) + Portal.INHIBIT_NAMES
+
+    /** Whether the policy [name] (optionally ending in `.*`) is or covers [owned]. */
+    private fun covers(name: String, owned: String): Boolean =
+        name == owned || (name.endsWith(".*") && owned.startsWith(name.removeSuffix("*")))
+
     /** The portal, its backends and the permission store (the camera's helpers), and the bus itself. */
     private val RESERVED = listOf("org.freedesktop.portal", "org.freedesktop.impl.portal", "org.freedesktop.DBus")
     private val LEVELS = setOf("see", "talk", "own")
     private val ELEMENT = Regex("[A-Za-z0-9_-]+")
 
-    private const val PORTAL = "org.freedesktop.portal.Desktop"
-    private const val PORTAL_PATH = "/org/freedesktop/portal/desktop"
+    private const val PORTAL = Portal.PORTAL_NAME
+    private const val PORTAL_PATH = Portal.PATH
+    private val PORTAL_RULES = listOf(
+        "--call=$PORTAL=${Portal.SETTINGS}.*@$PORTAL_PATH",
+        "--call=$PORTAL=${Portal.REQUEST}.Close@$PORTAL_PATH/request/*",
+        "--broadcast=$PORTAL=${Portal.REQUEST}.Response@$PORTAL_PATH/request/*",
+        "--call=$PORTAL=${Portal.NETWORK_MONITOR}.*@$PORTAL_PATH",
+        "--call=$PORTAL=${Portal.PROXY_RESOLVER}.*@$PORTAL_PATH",
+        "--call=$PORTAL=${Portal.INHIBIT}.Inhibit@$PORTAL_PATH",
+        "--call=$PORTAL=${Portal.PROPERTIES}.Get@$PORTAL_PATH",
+        "--call=$PORTAL=${Portal.PROPERTIES}.GetAll@$PORTAL_PATH",
+        "--call=$PORTAL=${Portal.INTROSPECTABLE}.Introspect@$PORTAL_PATH",
+        "--broadcast=$PORTAL=${Portal.SETTINGS}.SettingChanged@$PORTAL_PATH",
+        "--broadcast=$PORTAL=${Portal.NETWORK_MONITOR}.changed@$PORTAL_PATH",
+        "--broadcast=$PORTAL=${Portal.PROPERTIES}.PropertiesChanged@$PORTAL_PATH",
+    )
+    /** Flatdroid's own links: addresses, files and folders. */
+    private val LINK_RULES = listOf("--call=$PORTAL=${Portal.OPEN_URI}.*@$PORTAL_PATH")
+    /**
+     * The real portal's camera, and its links for addresses only: its OpenFile would look up the
+     * app's descriptor from another proot (verify).
+     */
+    /** Its signals go to the app alone, which the proxy lets through without a rule. */
+    private const val NOTIFICATION_CALLS = "--call=$PORTAL=${Notifications.PORTAL_IFACE}.*@$PORTAL_PATH"
+    private const val CAMERA_CALLS = "--call=$PORTAL=${Portal.CAMERA}.*@$PORTAL_PATH"
     private val CAMERA_RULES = listOf(
-        "--call=$PORTAL=org.freedesktop.portal.Camera.*@$PORTAL_PATH",
-        "--call=$PORTAL=org.freedesktop.DBus.Properties.Get@$PORTAL_PATH",
-        "--call=$PORTAL=org.freedesktop.DBus.Properties.GetAll@$PORTAL_PATH",
-        "--call=$PORTAL=org.freedesktop.portal.Request.Close@$PORTAL_PATH/request/*",
-        "--broadcast=$PORTAL=org.freedesktop.portal.Request.Response@$PORTAL_PATH/request/*",
-        "--broadcast=$PORTAL=org.freedesktop.DBus.Properties.PropertiesChanged@$PORTAL_PATH",
+        CAMERA_CALLS,
+        "--call=$PORTAL=${Portal.OPEN_URI}.OpenURI@$PORTAL_PATH",
+        "--call=$PORTAL=${Portal.OPEN_URI}.SchemeSupported@$PORTAL_PATH",
     )
 }

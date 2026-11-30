@@ -3,11 +3,14 @@ package com.garathon.flatdroid.flatpak.integrity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class BrokenLinksTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -57,6 +60,71 @@ class BrokenLinksTest {
         assertFalse(fs.isSymlink(badIntermediate))
         assertFalse(fs.isSymlink(orphan))
         assertTrue(fs.isSymlink(relative))
+    }
+
+    @Test
+    fun aCancelledRemovalDeletesNothingAfterItReturns() {
+        val l2s = tmp.newFolder("rootfs", ".l2s")
+        val repo = tmp.newFolder("rootfs", "root", "flatpak", "repo", "objects", "c6")
+        repeat(50) { link(File(repo, "orphan$it.file"), File(l2s, ".l2s.orphan$it.file0001")) }
+        val caller = Thread.currentThread()
+        val returned = AtomicBoolean()
+        val deleted = AtomicInteger()
+        val late = AtomicInteger()
+        // The first delete cancels the caller, then takes its time: the rest of the folder is still to come.
+        val slow = object : LinkFs by fs {
+            override fun delete(file: File) {
+                if (deleted.getAndIncrement() == 0) {
+                    caller.interrupt()
+                    try {
+                        Thread.sleep(300)
+                    } catch (_: InterruptedException) {
+                    }
+                }
+                if (returned.get()) late.incrementAndGet()
+                fs.delete(file)
+            }
+        }
+        try {
+            BrokenLinks(l2s, slow).removeUnder(File(tmp.root, "rootfs/root/flatpak"), threads = 1)
+            fail("expected an interrupt")
+        } catch (_: InterruptedException) {
+        }
+        returned.set(true)
+        Thread.sleep(300)
+        assertEquals(0, late.get())
+        assertTrue(deleted.get().toString(), deleted.get() < 50)
+    }
+
+    @Test
+    fun countsOneMoreLinkOnlyWhenTheStoreEntryIsAsExpected() {
+        val l2s = tmp.newFolder("rootfs", ".l2s")
+        val content = File(l2s, ".l2s.ab.file0001.0002").apply { writeText("x") }
+        val intermediate = File(l2s, ".l2s.ab.file0001").also { link(it, content) }
+        val links = BrokenLinks(l2s, fs)
+
+        assertTrue(links.countOneMore(".l2s.ab.file0001"))
+        assertEquals(File(l2s, ".l2s.ab.file0001.0003").path, fs.readlink(intermediate))
+        assertEquals("x", intermediate.readText())
+        assertFalse(content.exists())
+
+        // Its content gone, a content file already on the next count, no intermediate: unchanged.
+        val gone = File(l2s, ".l2s.gone.file0001").also { link(it, File(l2s, ".l2s.gone.file0001.0002")) }
+        assertFalse(links.countOneMore(".l2s.gone.file0001"))
+        File(l2s, ".l2s.two.file0001.0002").writeText("y")
+        File(l2s, ".l2s.two.file0001.0003").writeText("z")
+        val two = File(l2s, ".l2s.two.file0001").also { link(it, File(l2s, ".l2s.two.file0001.0002")) }
+        assertFalse(links.countOneMore(".l2s.two.file0001"))
+        assertEquals("y", two.readText())
+        assertFalse(links.countOneMore(".l2s.none.file0001"))
+        // An intermediate pointing outside the store.
+        val outside = tmp.newFolder("elsewhere")
+        File(outside, ".l2s.out.file0001.0002").writeText("o")
+        link(File(l2s, ".l2s.out.file0001"), File(outside, ".l2s.out.file0001.0002"))
+        File(l2s, ".l2s.out.file0001.0002").writeText("o")
+        assertFalse(links.countOneMore(".l2s.out.file0001"))
+        assertTrue(File(l2s, ".l2s.out.file0001.0002").exists())
+        assertEquals(File(l2s, ".l2s.gone.file0001.0002").path, fs.readlink(gone))
     }
 
     @Test

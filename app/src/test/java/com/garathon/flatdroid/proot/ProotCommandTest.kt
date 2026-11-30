@@ -1,6 +1,9 @@
 package com.garathon.flatdroid.proot
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,6 +15,7 @@ class ProotCommandTest {
         rootfs = "/files/alpine/rootfs",
         fdsec = "/lib/libfdsec.so",
         fdshm = "/lib/libfdshm.so",
+        fdv4l2 = "/lib/libfdv4l2.so",
     )
     private val binds = AlpineBinds(
         resolvConf = "/files/alpine/generated/resolv.conf",
@@ -21,6 +25,18 @@ class ProotCommandTest {
         emptyDir = "/files/alpine/generated/empty",
         dev = listOf("/dev/null", "/dev/urandom"),
     )
+
+    @Test
+    fun oldKernelsPreloadTheStatxLibraryInAlpine() {
+        val inv = ProotCommand.alpine(paths.copy(fdstatx = "/lib/libfdstatx.so"), binds, listOf("/usr/bin/flatpak", "--version"))
+        assertTrue("--bind=/lib/libfdstatx.so:${Fdstatx.ALPINE_PATH}" in inv.argv)
+        // Inside the root only: proot's own environment would reach Android's loader.
+        assertEquals(listOf("/usr/bin/env", "LD_PRELOAD=${Fdstatx.ALPINE_PATH}", "/usr/bin/flatpak", "--version"), inv.argv.takeLast(4))
+        assertNull(inv.env["LD_PRELOAD"])
+        val without = ProotCommand.alpine(paths, binds, listOf("/usr/bin/flatpak", "--version"))
+        assertTrue(without.argv.none { "fdstatx" in it })
+        assertNull(without.env["LD_PRELOAD"])
+    }
 
     @Test
     fun alpineArgvIsFlagsBindsThenCommand() {
@@ -53,6 +69,20 @@ class ProotCommandTest {
         assertEquals(listOf("--bind=/lib/libfdsec.so:/run/flatdroid/fdsec", "/bin/sh", "-c", "x"), argv.takeLast(4))
         val filtered = ProotCommand.alpine(paths, binds, listOf("/bin/sh"), filter = Fdsec.Filter(extraSyscalls = true, noInternet = true)).argv
         assertEquals(listOf("/run/flatdroid/fdsec", "--extra", "--no-inet", "--", "/bin/sh"), filtered.takeLast(5))
+    }
+
+    @Test
+    fun alpineTakesATerminalThroughFdsecAndAddsTheEnvironment() {
+        val inv = ProotCommand.alpine(paths, binds, listOf("/bin/sh", "-l"), tty = "/dev/pts/4", environment = mapOf("TERM" to "foot"))
+        assertEquals(listOf("/run/flatdroid/fdsec", "--tty", "/dev/pts/4", "--", "/bin/sh", "-l"), inv.argv.takeLast(6))
+        assertEquals("foot", inv.env["TERM"])
+        assertEquals("/root", inv.env["HOME"])
+        // Without a filter, fdsec only hands over the terminal.
+        assertEquals(
+            listOf("/run/flatdroid/fdsec", "--no-filter", "--tty", "/dev/pts/4", "--", "/bin/sh"),
+            ProotCommand.alpine(paths, binds, listOf("/bin/sh"), filter = null, tty = "/dev/pts/4").argv.takeLast(6),
+        )
+        assertThrows(IllegalArgumentException::class.java) { ProotCommand.alpine(paths, binds, listOf("/bin/sh"), environment = mapOf("A B" to "x")) }
     }
 
     @Test
@@ -90,6 +120,7 @@ class ProotCommandTest {
         // Behind the filter, without Internet sockets (Flatpak gives it no network).
         assertEquals(listOf("--bind=/lib/libfdsec.so:/.flatdroid/fdsec", "/.flatdroid/fdsec", "--extra", "--no-inet", "--", "/app/bin/apply_extra"), inv.argv.takeLast(6))
         assertEquals("/app/bin:/usr/bin", inv.env["PATH"])
+        assertEquals("1", inv.env["PYTHONDONTWRITEBYTECODE"])
         // No runtime ([Extra Data] NoRuntime=true): nothing on /usr.
         assertTrue(ProotCommand.applyExtra(paths, "/r", null, "/d", "/t").argv.none { it.endsWith(":/usr") })
     }
@@ -165,6 +196,41 @@ class ProotCommandTest {
         extra = listOf("/files/electron/x" to "/app/x"),
     )
 
+    @Test
+    fun hostPathsBehindTheHomeAndItsBinds() {
+        val binds = flatpakBinds.copy(extra = flatpakBinds.extra + ("/storage/emulated/0" to "/sdcard") + ("/files/other" to "/home/user/.config"))
+        assertEquals("/files/appdata/org.xfce.mousepad/home", binds.hostOf("/home/user"))
+        assertEquals("/files/appdata/org.xfce.mousepad/home/Music", binds.hostOf("/home/user/Music/"))
+        // The last bind at the longest path, as proot.
+        assertEquals("/files/other/a", binds.hostOf("/home/user/.config/a"))
+        assertEquals("/files/appdata/org.xfce.mousepad/home/.configx", binds.hostOf("/home/user/.configx"))
+        assertEquals("/storage/emulated/0/Download", binds.hostOf("/sdcard/Download"))
+        for (refused in listOf("/usr/share", "/tmp/a", "/home/user/../etc", "/home/user/./a", "home/user", "/home/username")) {
+            assertNull(refused, binds.hostOf(refused))
+        }
+    }
+
+    @Test
+    fun hostPathsDontFollowLinksOutOfTheirBind() {
+        val base = java.nio.file.Files.createTempDirectory("hostof").toFile().canonicalFile
+        try {
+            val home = java.io.File(base, "home").apply { mkdirs() }
+            val other = java.io.File(base, "other").apply { mkdirs() }
+            java.io.File(other, "secret.png").writeText("x")
+            java.io.File(home, "inside.png").writeText("x")
+            java.nio.file.Files.createSymbolicLink(java.io.File(home, "out.png").toPath(), java.io.File(other, "secret.png").toPath())
+            java.nio.file.Files.createSymbolicLink(java.io.File(home, "in.png").toPath(), java.io.File(home, "inside.png").toPath())
+            java.nio.file.Files.createSymbolicLink(java.io.File(home, "outdir").toPath(), other.toPath())
+            val binds = flatpakBinds.copy(home = home.path, appDirs = emptyList(), extra = emptyList())
+            assertNull(binds.hostOf("/home/user/out.png"))
+            assertNull(binds.hostOf("/home/user/outdir/secret.png"))
+            assertEquals("${home.path}/inside.png", binds.hostOf("/home/user/in.png"))
+            assertEquals("${home.path}/inside.png", binds.hostOf("/home/user/inside.png"))
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
     /** The same binds, in the same order, as the tested shell launcher (fdrun). */
     @Test
     fun flatpakArgvMatchesTheTestedLauncher() {
@@ -203,6 +269,40 @@ class ProotCommandTest {
     fun theFilterRunsBeforeEnv() {
         val argv = ProotCommand.flatpak(paths, flatpakBinds, emptyMap(), listOf("/app/bin/x"), Fdsec.Filter(extraSyscalls = true, noInternet = true)).argv
         assertEquals(listOf("/.flatdroid/fdsec", "--extra", "--no-inet", "--", "/usr/bin/env", "/app/bin/x"), argv.takeLast(6))
+    }
+
+    @Test
+    fun cameraBindsComeAfterDevWithTheLibrary() {
+        val binds = flatpakBinds.copy(
+            wholeDev = true,
+            cameraBinds = listOf(
+                "/cache/session/video/video0" to "/dev/video0", "/cache/session/video/media0" to "/dev/media0",
+                "/cache/session/video/control0" to "/.flatdroid/video0.format", "/cache/session/cameras" to "/.flatdroid/cameras",
+                "/cache/session/camera-sys/devices" to "/sys/devices/flatdroid", "/cache/session/camera-sys/udev" to "/run/udev",
+                "/cache/session/camera-sys/char/media0" to "/sys/dev/char/238:0",
+            ),
+        )
+        val argv = ProotCommand.flatpak(paths, binds, emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv
+        val video = argv.indexOf("--bind=/cache/session/video/video0:/dev/video0")
+        assertTrue(video > argv.indexOf("--bind=/dev"))
+        assertEquals(
+            listOf("--bind=/lib/libfdv4l2.so:/.flatdroid/fdv4l2.so", "--bind=/lib/libfdsec.so:/.flatdroid/fdsec"),
+            argv.subList(video + 7, video + 9),
+        )
+        // None without cameras in device mode.
+        assertTrue(ProotCommand.flatpak(paths, flatpakBinds, emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv.none { "fdv4l2" in it || "/dev/video" in it })
+        // An Alpine program's root has the library without cameras.
+        assertTrue("--bind=/lib/libfdv4l2.so:/.flatdroid/fdv4l2.so" in ProotCommand.flatpak(paths, flatpakBinds.copy(fdv4l2 = true), emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv)
+    }
+
+    @Test
+    fun cameraBindsGoOnlyWhereDeviceModeBindsAndComeWithTheirList() {
+        val list = "/cache/cameras" to "/.flatdroid/cameras"
+        for (guest in listOf("/dev/binder", "/sys/class/net", "/sys/dev/char", "/sys/subsystem", "/.flatdroid/fdsec", "/run/user", "/dev/video0/../binder")) {
+            assertThrows(guest, IllegalArgumentException::class.java) { flatpakBinds.copy(cameraBinds = listOf("/cache/v" to guest, list)) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { flatpakBinds.copy(cameraBinds = listOf("/cache/v" to "/dev/video0")) }
+        flatpakBinds.copy(cameraBinds = listOf("/cache/v" to "/dev/video0", "/cache/m" to "/sys/dev/char/81:0", list))
     }
 
     @Test
@@ -249,6 +349,30 @@ class ProotCommandTest {
     @Test(expected = IllegalArgumentException::class)
     fun flatpakEnvironmentNameIsChecked() {
         ProotCommand.flatpak(paths, flatpakBinds, mapOf("--help" to "x"), listOf("/app/bin/x"), Fdsec.Filter())
+    }
+
+    @Test
+    fun preloadsBindTheLibrariesAndListThemForEveryProcess() {
+        val libraries = listOf("/lib/libfdmemfd.so" to Fdshm.MEMFD_APP_PATH, "/lib/libfdlegacy.so" to Fdlegacy.APP_PATH)
+        val binds = AppPreload.withLibraries(flatpakBinds, libraries, "/session/etc/ld.so.preload")
+        val argv = ProotCommand.flatpak(paths, binds, emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv
+        assertTrue("--bind=/lib/libfdmemfd.so:/.flatdroid/fdmemfd.so" in argv)
+        assertTrue("--bind=/lib/libfdlegacy.so:/.flatdroid/fdlegacy.so" in argv)
+        assertTrue("--bind=/session/etc/ld.so.preload:/etc/ld.so.preload" in argv)
+        assertEquals("/.flatdroid/fdmemfd.so\n/.flatdroid/fdlegacy.so\n", AppPreload.list(libraries))
+        // The rest stays: the generated /etc files and the binds before it.
+        assertEquals(flatpakBinds.etc, binds.etc - AppPreload.FILE)
+        assertEquals(flatpakBinds.extra, binds.extra.dropLast(2))
+        // No libraries, no file.
+        assertEquals(flatpakBinds, AppPreload.withLibraries(flatpakBinds, emptyList(), "/session/etc/ld.so.preload"))
+    }
+
+    @Test
+    fun legacyCallsAreAnsweredOnlyOnFilteredX86() {
+        assertTrue(Fdlegacy.needed("x86_64", 26))
+        assertTrue(Fdlegacy.needed("x86_64", 37))
+        assertFalse(Fdlegacy.needed("x86_64", 25))
+        assertFalse(Fdlegacy.needed("aarch64", 37))
     }
 
     @Test(expected = IllegalArgumentException::class)

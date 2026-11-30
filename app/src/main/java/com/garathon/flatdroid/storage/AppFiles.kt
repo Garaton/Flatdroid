@@ -9,6 +9,16 @@ import java.io.File
  * layout, so an export can be copied to a desktop's home and back.
  */
 object AppFiles {
+    /**
+     * Whether [appData] (`files/appdata/<ID>/`) holds nothing but an Alpine program's link2symlink
+     * store: what is left of an app that isn't installed once its home and data are gone. Nothing
+     * links into the store then.
+     */
+    fun onlyLinkStoreLeft(appData: File): Boolean = appData.list()?.all { it == ALPINE_L2S_DIR } == true
+
+    /** An Alpine program's own link2symlink store, in its data folder (the launcher's `prootPaths`). */
+    const val ALPINE_L2S_DIR = "l2s"
+
     /** Directory name in `files/appdata/<ID>/` to its path in the home (ending in "/"). */
     fun layout(appId: String): List<Pair<String, String>> = listOf(
         "config" to ".config/",

@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.settings
 
+import com.garathon.flatdroid.session.AlpineShellUser
 import com.garathon.flatdroid.flatpak.tasks.FlatpakCommands
 import com.garathon.flatdroid.alpine.GuestFiles
 import org.junit.Assert.assertEquals
@@ -44,8 +45,8 @@ class UserSettingsTest {
             "de;en", developerOptions = true, vncViewer = "com.gaurav.avnc", frameRate60 = true, customFrameRate = 45,
             uncappedFrameRate = true, installGpuRuntimes = true, customAudioLatencyMs = 30,
             lowLatencyAudio = true, highQualityAudio = true, sharedHome = "/storage/emulated/0/Download/Home", theme = InterfaceTheme.AMOLED,
-            externalViewer = true, mobileData = MobileData.NEVER, appTime = AppTime.LAST_OPENED, cameraResolution = 480, cameraFrameRate = 15,
-            appRendering = Rendering.GL, reduceMotion = true,
+            externalViewer = true, mobileData = MobileData.NEVER, appTime = AppTime.LAST_OPENED, cameraResolution = 480, cameraFrameRate = 15, screenScale = 25,
+            appRendering = Rendering.GL, reduceMotion = true, alpineShellUser = AlpineShellUser.APP_USER,
         )
         store.save(all)
         assertEquals(all, store.load())
@@ -156,6 +157,49 @@ class UserSettingsTest {
     }
 
     @Test
+    fun aPerformanceLevelIsSavedByNameAndCustomBySetting() {
+        val file = File(tmp.root, "performance.properties")
+        val store = UserSettingsStore(file)
+        // Flatdroid's defaults, and older files without a level, are Balanced.
+        assertEquals(PerformanceLevel.BALANCED, UserSettings("en").performanceLevel)
+        file.writeText("flatpak.languages=en\n")
+        assertEquals(PerformanceLevel.BALANCED, store.load()!!.performanceLevel)
+        for (level in PerformanceLevel.entries) {
+            store.save(UserSettings("en").withPerformance(level.settings))
+            assertEquals(level, store.load()!!.performanceLevel)
+            assertEquals(level.settings, store.load()!!.performance)
+            assertTrue("performance.level=${level.name.lowercase()}" in file.readText())
+        }
+        // A level's settings follow its definition, not what was saved beside it.
+        file.writeText("flatpak.languages=en\nperformance.level=battery\napps.interfaceSize=200\n")
+        assertEquals(PerformanceLevel.BATTERY.settings, store.load()!!.performance)
+        // One setting changed is Custom, kept as it is.
+        val custom = PerformanceLevel.QUALITY.settings.copy(frameRate60 = false)
+        store.save(UserSettings("en").withPerformance(custom))
+        assertNull(store.load()!!.performanceLevel)
+        assertEquals(custom, store.load()!!.performance)
+        assertTrue("performance.level=custom" in file.readText())
+    }
+
+    @Test
+    fun aPerformanceLevelLeavesSecurityAndAppChoicesAlone() {
+        val hardened = UserSettings("en", security = SecurityLevel.HARDENED.settings)
+        for (level in PerformanceLevel.entries) {
+            val changed = hardened.withPerformance(level.settings)
+            assertEquals(SecurityLevel.HARDENED, changed.securityLevel)
+            assertEquals(level.settings, changed.performance)
+            // An app's own size stays; one following Flatdroid's gets the level's.
+            val defaults = changed.appDefaults
+            assertEquals(Resolution.QUARTER, AppSettings(defaults = defaults, resolutionChoice = Resolution.QUARTER).resolution)
+            assertEquals(level.settings.appResolution, AppSettings(defaults = defaults).resolution)
+            assertEquals(level.settings.appInterfaceSize, AppSettings(defaults = defaults).interfaceSize)
+        }
+        // The interface grows with the screen, so apps look about the same size at every level.
+        val ratios = PerformanceLevel.entries.map { it.settings.appInterfaceSize.toDouble() / it.settings.appResolution.percent!! }
+        assertTrue(ratios.all { it in 1.5..1.7 })
+    }
+
+    @Test
     fun theLevelsSortTheirSettings() {
         val performant = SecurityLevel.PERFORMANT.settings
         val default = SecurityLevel.DEFAULT.settings
@@ -172,24 +216,24 @@ class UserSettingsTest {
     }
 
     @Test
-    fun theTerminalIsFilteredUnlessTheDeveloperSettingSaysOtherwise() {
-        assertTrue(UserSettings("en").filterTerminal)
-        assertTrue(UserSettings("en", terminalFilter = false).filterTerminal)
-        assertFalse(UserSettings("en", developerOptions = true, terminalFilter = false).filterTerminal)
+    fun theShellIsFilteredUnlessTheDeveloperSettingSaysOtherwise() {
+        assertTrue(UserSettings("en").filterShell)
+        assertTrue(UserSettings("en", shellFilter = false).filterShell)
+        assertFalse(UserSettings("en", developerOptions = true, shellFilter = false).filterShell)
         val store = UserSettingsStore(File(tmp.root, "t.properties"))
-        store.save(UserSettings("en", terminalFilter = false))
-        assertFalse(store.load()!!.terminalFilter)
+        store.save(UserSettings("en", shellFilter = false))
+        assertFalse(store.load()!!.shellFilter)
     }
 
     @Test
-    fun theTerminalOverlapsAppsOnlyByTheDeveloperSetting() {
-        assertFalse(UserSettings("en").terminalWithApps)
-        assertFalse(UserSettings("en", terminalDuringSession = true).terminalWithApps)
-        assertTrue(UserSettings("en", developerOptions = true, terminalDuringSession = true).terminalWithApps)
+    fun alpineIsCheckedUnlessTheDeveloperSettingSaysOtherwise() {
+        assertTrue(UserSettings("en").checkAlpine)
+        assertTrue(UserSettings("en", alpineSafeLaunch = false).checkAlpine)
+        assertFalse(UserSettings("en", developerOptions = true, alpineSafeLaunch = false).checkAlpine)
         val store = UserSettingsStore(File(tmp.root, "s.properties"))
-        store.save(UserSettings("en", developerOptions = true, terminalDuringSession = true))
-        assertTrue(store.load()!!.terminalWithApps)
+        store.save(UserSettings("en", alpineSafeLaunch = false))
+        assertFalse(store.load()!!.alpineSafeLaunch)
         store.save(UserSettings("en"))
-        assertFalse(store.load()!!.terminalDuringSession)
+        assertTrue(store.load()!!.alpineSafeLaunch)
     }
 }

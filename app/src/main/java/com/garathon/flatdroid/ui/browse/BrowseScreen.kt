@@ -20,8 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.VerticalDivider
@@ -59,12 +59,12 @@ import com.garathon.flatdroid.ui.list.ListSearchBar
 import com.garathon.flatdroid.ui.list.ScrollToTopOnNewOrder
 import com.garathon.flatdroid.ui.list.rememberListQuery
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import android.icu.text.CompactDecimalFormat
 import androidx.compose.ui.platform.LocalDensity
+import com.garathon.flatdroid.ui.common.BusySpinner
 
 /**
  * The browser's list position, search and category, kept while an app's page is open and through
@@ -109,8 +109,8 @@ fun rememberBrowseListState(): BrowseListState {
  * ([BrowseOrder]s, verified and installed-runtime filters; [installedRuntimes] as `<ID>/<branch>`),
  * the categories, and a row per app (icon,
  * name with the verified check, summary; installed or waiting to install). The top bar has Back,
- * typing app IDs directly ([onInstallById]) and refreshing the catalog ([onRefresh], a download
- * that follows the mobile data setting). Nothing is downloaded by just opening it.
+ * typing app IDs directly ([onInstallById]), Alpine packages ([onAlpineInstall]) and refreshing
+ * the catalog ([onRefresh], a download that follows the mobile data setting). Nothing is downloaded by just opening it.
  */
 @Composable
 fun BrowseScreen(
@@ -125,23 +125,15 @@ fun BrowseScreen(
     onOpenApp: (String) -> Unit,
     onRefresh: () -> Unit,
     onInstallById: () -> Unit,
+    onAlpineInstall: () -> Unit,
     onRetry: () -> Unit,
-    bottomBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Column(modifier.fillMaxSize()) {
         ScrollToTopOnNewOrder(listState.query, listState.list)
-        // The text searched for: what is typed once typing pauses, so each keystroke doesn't search
-        // thousands of apps for a word not finished yet. Cleared at once.
-        val typed = listState.query.text
-        var searched by remember { mutableStateOf(typed) }
-        LaunchedEffect(typed) {
-            if (typed.isNotEmpty()) delay(SEARCH_DELAY_MS)
-            searched = typed
-        }
-        val query = listState.query.copy(text = searched)
+        val query = listState.query
         // A list of thousands: a new search, filter or category starts at its top too (the shared rule keeps the place, which suits short lists).
         var seenSelection by remember { mutableStateOf(listOf(query.text, query.filters, listState.category, listState.seed)) }
         LaunchedEffect(query.text, query.filters, listState.category, listState.seed) {
@@ -158,6 +150,7 @@ fun BrowseScreen(
         val back = @Composable { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } }
         val actions = @Composable {
             IconButton(onClick = onInstallById) { Icon(Icons.AutoMirrored.Filled.Input, contentDescription = stringResource(R.string.browse_install_by_id)) }
+            IconButton(onClick = onAlpineInstall) { Icon(Icons.Filled.Terminal, contentDescription = stringResource(R.string.alpine_install_title)) }
             IconButton(onClick = onRefresh, enabled = canRefresh) { Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.browse_refresh)) }
         }
         val search = @Composable { mod: Modifier ->
@@ -196,7 +189,7 @@ fun BrowseScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (state) {
                 CatalogState.Idle, CatalogState.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
+                    BusySpinner()
                     Text(stringResource(R.string.browse_loading), modifier = Modifier.padding(top = 12.dp))
                 }
                 CatalogState.Missing -> Message(stringResource(R.string.browse_missing), stringResource(R.string.browse_refresh), onRefresh, canRefresh)
@@ -205,7 +198,7 @@ fun BrowseScreen(
                     val category = BrowseCategory.entries.firstOrNull { it.name == listState.category }
                     val prepared = items
                     if (prepared == null) {
-                        CircularProgressIndicator(Modifier.align(Alignment.Center))
+                        BusySpinner(Modifier.align(Alignment.Center))
                         return@Box
                     }
                     val apps = remember(prepared, spec, query, category, listState.seed) { prepared.select(spec, query, category, listState.seed) }
@@ -231,7 +224,6 @@ fun BrowseScreen(
                 }
             }
         }
-        bottomBar()
     }
 }
 
@@ -314,9 +306,6 @@ private fun BrowseRow(app: CatalogApp, icon: File?, iconPx: Int, label: Int?, in
 }
 
 private val ROW_ICON_SIZE = 48.dp
-
-/** How long typing pauses before the list is searched. */
-private const val SEARCH_DELAY_MS = 250L
 
 /** A count as short as it reads well: 950, 8.9K, 241K, 1.2M, in the user's locale. */
 fun compactCount(count: Long): String = synchronized(CompactFormat) { CompactFormat.forLocale(Locale.getDefault()).format(count) }

@@ -35,6 +35,19 @@ interface ViewerSink {
     fun clipboardText(): String?
     /** Zooms in by [zoom] (1 = fitted), around the screen's centre. */
     fun zoomTo(zoom: Float) {}
+    /**
+     * The app steers by the mouse ([locked]: its pointer is hidden and it moves the pointer back
+     * itself, as games do), or no longer. A mouse then sends movements, not positions
+     * ([ViewerConnection.pointerBy]): at the edge of Android's screen a position stops changing
+     * while the app keeps moving its pointer back, and each move would be a jump across the screen.
+     */
+    fun pointerLock(locked: Boolean) {}
+    /**
+     * The app's pointer is [hidden]: touch then steers ([ViewerView]'s steering). LWJGL 2's games
+     * move the pointer back only near the window's edge, so a hidden pointer is the only sign there
+     * is in the middle of the screen.
+     */
+    fun pointerHidden(hidden: Boolean) {}
     /** The connection ended; [error] says why when it wasn't closed on purpose. */
     fun closed(error: String?)
 }
@@ -108,13 +121,13 @@ object ViewerConnection {
             val tileSize = ViewerDebug.tileSize(cacheDir)
             native = if (tileSize == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) NativeFrames.open(socket) else null
             frames = native ?: TileFrames(tileSize ?: TileFrames.SIZE)
-            DebugLog.i("Viewer: drawing through ${frames?.javaClass?.simpleName}")
+            DebugLog.i { "Viewer: drawing through ${frames?.javaClass?.simpleName}" }
             val client = RfbClient(
                 socket.inputStream, socket.outputStream, rawMeter = ViewerDebug.rawMeter(),
                 copyRectMeter = ViewerDebug.copyRectMeter(), pixelSink = native,
             )
             client.connect()
-            DebugLog.i("Viewer: connected to ${client.name} (${client.framebuffer.width}x${client.framebuffer.height})")
+            DebugLog.i { "Viewer: connected to ${client.name} (${client.framebuffer.width}x${client.framebuffer.height})" }
             this.client = client
             if (clipboardOffered) client.announceClipboard()
             ViewerDebug.connected(client, cacheDir) { zoom -> main.postDelayed({ sink?.zoomTo(zoom) }, 1_000) }
@@ -122,6 +135,8 @@ object ViewerConnection {
             // isn't the server's: start where X puts it (the centre) and follow its own moves.
             pointerX = client.framebuffer.width / 2
             pointerY = client.framebuffer.height / 2
+            cursorHidden = false
+            cursorShown = false
             client.pointer(0, pointerX, pointerY)
             main.post { if (this.client === client) awaiting = true } // connect() asked for the first, full update
             val listener = object : RfbListener {
@@ -137,10 +152,26 @@ object ViewerConnection {
                     pointerX = x
                     pointerY = y
                     send { client.pointer(buttons, x, y) }
+                    if (cursorHidden) main.post { if (this@ViewerConnection.client === client) sink?.pointerLock(true) }
+                }
+
+                override fun cursorHidden(hidden: Boolean) {
+                    DebugLog.i { "Viewer: the app's pointer is ${if (hidden) "hidden" else "shown"}" }
+                    // Hidden counts only after the app has shown one: Xvnc's own pointer is blank, so
+                    // an app that never sets one (GTK 4 on X11) would look hidden from the start.
+                    if (!hidden) cursorShown = true
+                    val steers = hidden && cursorShown
+                    if (cursorHidden == steers) return
+                    cursorHidden = steers
+                    main.post {
+                        if (this@ViewerConnection.client !== client) return@post
+                        sink?.pointerHidden(steers)
+                        if (!steers) sink?.pointerLock(false)
+                    }
                 }
 
                 override fun resized(width: Int, height: Int) {
-                    DebugLog.i("Viewer: screen ${width}x$height")
+                    DebugLog.i { "Viewer: screen ${width}x$height" }
                     SessionController.onDisplayResized?.invoke(width, height)
                     waylandClient?.outputResized(width, height)
                     // X keeps the pointer inside a smaller screen: follow it there, as above.
@@ -177,7 +208,7 @@ object ViewerConnection {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) native?.close()
         main.post {
             if (this.socket === socket) {
-                DebugLog.i("Viewer: disconnected${error?.let { ": $it" }.orEmpty()}")
+                DebugLog.i { "Viewer: disconnected${error?.let { ": $it" }.orEmpty()}" }
                 val current = sink
                 close()
                 current?.closed(error)
@@ -244,7 +275,7 @@ object ViewerConnection {
         val new = if (whole) null else intArrayOf(x, y, width, height)
         if (old.contentEquals(new)) return
         region = new
-        DebugLog.i("Viewer: asking for ${new?.joinToString(",") ?: "all"}")
+        DebugLog.i { "Viewer: asking for ${new?.joinToString(",") ?: "all"}" }
         val grew = new == null || old != null && !contains(old, new)
         val client = client
         if (!grew || !shown || client == null) return
@@ -264,7 +295,33 @@ object ViewerConnection {
     @Volatile private var pointerX = 0
     @Volatile private var pointerY = 0
 
+    /**
+     * When the user last touched, typed or scrolled in the viewer ([android.os.SystemClock.elapsedRealtime]):
+     * the idle time apps ask for ([com.garathon.flatdroid.session.bus.Portal]).
+     */
+    @Volatile var lastInputAt = android.os.SystemClock.elapsedRealtime()
+        private set
+
+    private fun input() {
+        lastInputAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /** The app's pointer is hidden ([RfbListener.cursorHidden]) after it had shown one ([cursorShown]). */
+    @Volatile private var cursorHidden = false
+    /** The app has shown a pointer since the connection began. */
+    @Volatile private var cursorShown = false
+
+    /**
+     * Moves the pointer by [dx], [dy] framebuffer pixels from where the server has it (after the
+     * app's own moves), inside [width] by [height], with [buttons] held.
+     */
+    fun pointerBy(buttons: Int, dx: Int, dy: Int, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        pointer(buttons, (pointerX + dx).coerceIn(0, width - 1), (pointerY + dy).coerceIn(0, height - 1))
+    }
+
     fun pointer(buttons: Int, x: Int, y: Int) = client?.let { c ->
+        input()
         this.buttons = buttons
         pointerX = x
         pointerY = y
@@ -272,6 +329,7 @@ object ViewerConnection {
     }
 
     fun key(down: Boolean, keysym: Int) {
+        input()
         if (Keysyms.outsideKeymap(keysym)) typed(down, keysym) else client?.let { c -> send { c.key(down, keysym) } }
     }
 
@@ -280,6 +338,7 @@ object ViewerConnection {
      * if it isn't in its keymap. Text mixing the two all goes this way: the two paths could overtake each other.
      */
     fun typed(down: Boolean, keysym: Int) {
+        input()
         val wayland = waylandClient?.takeIf { it.canType }
         if (wayland != null) wayland.key(down, keysym) else client?.let { c -> send { c.key(down, keysym) } }
     }
@@ -332,7 +391,7 @@ object ViewerConnection {
         if (pixels != null && file != null && key != null) {
             val all = speeds()
             all.setProperty(if (across) "$key$ACROSS" else key, speed.saved())
-            runCatching { file.outputStream().use { all.store(it, null) } }.onFailure { DebugLog.w("Viewer: scroll speeds not saved: $it") }
+            runCatching { file.outputStream().use { all.store(it, null) } }.onFailure { DebugLog.w { "Viewer: scroll speeds not saved: $it" } }
         }
         return result
     }
@@ -355,6 +414,7 @@ object ViewerConnection {
 
     /** Scrolls [down] and [right] steps at ([x], [y]) ([WaylandClient.scroll]). */
     fun scrollSteps(x: Int, y: Int, down: Int, right: Int) {
+        input()
         val fb = client?.framebuffer ?: return
         waylandClient?.scroll(x, y, fb.width, fb.height, down, right)
     }
