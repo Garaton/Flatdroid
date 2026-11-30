@@ -76,8 +76,13 @@ object FlatpakCommands {
     val update = listOf(FLATPAK, "--user", "update", "-y")
     /** Only Flathub's catalog (AppStream data), nothing installed changes. */
     val updateCatalog = listOf(FLATPAK, "--user", "update", "--appstream", "flathub")
-    /** Re-deploys [refs] (IDs or full refs) from Flathub, replacing their files. */
-    fun reinstall(refs: List<String>) = listOf(FLATPAK, "--user", "install", "--reinstall", "-y", "flathub") + refs
+    /** Flathub's remote, which installs by ID and the catalog use. */
+    const val FLATHUB = "flathub"
+    /** Re-deploys [refs] (IDs or full refs) from [remote], the one they were installed from, replacing their files. */
+    fun reinstall(remote: String, refs: List<String>): List<String> {
+        require(FlatpakInstallation.REMOTE.matches(remote)) { "Not a remote's name: $remote" }
+        return listOf(FLATPAK, "--user", "install", "--reinstall", "-y", remote) + refs
+    }
     /**
      * Uninstalls exactly [refs] (full refs) to install them again at once: runtimes apps use too
      * (`--force-remove`), nothing related to them, and no app's data.

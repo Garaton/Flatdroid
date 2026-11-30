@@ -96,6 +96,27 @@ class FlatpakInstallation(root: File, private val arch: String) {
     }
 
     /**
+     * The remote [installRef] was installed from, as its deployment's `deploy` record names it
+     * (Flatpak updates it from there); null when it isn't deployed or the record can't be read.
+     */
+    fun origin(installRef: String): String? {
+        val deploy = File(byInstallRef(installRef)?.dir ?: return null, "deploy")
+        val head = ByteArray(DEPLOY_HEAD)
+        val read = runCatching {
+            deploy.inputStream().use { input ->
+                var n = 0
+                while (n < head.size) {
+                    val got = input.read(head, n, head.size - n)
+                    if (got < 0) break
+                    n += got
+                }
+                n
+            }
+        }.getOrNull() ?: return null
+        return deployOrigin(head.copyOf(read))
+    }
+
+    /**
      * The runtimes among [runtimeIds] (directory names under `runtime/`) that no installed app uses:
      * not its runtime, and not an extension mounted under it or under the app, by the rules a launch uses.
      */
@@ -249,6 +270,23 @@ class FlatpakInstallation(root: File, private val arch: String) {
     companion object {
         /** The installation inside Alpine (Flatpak's user installation of Alpine's root). */
         const val ALPINE_PATH = "/root/.local/share/flatpak"
+
+        /** A remote's name as Flatdroid passes it to Flatpak: no `-` first, so it can't be taken for an option. */
+        val REMOTE = Regex("[A-Za-z0-9_][A-Za-z0-9._-]*")
+
+        /** How much of a `deploy` record [origin] reads: the remote's name comes first. */
+        private const val DEPLOY_HEAD = 512
+
+        /**
+         * The origin in the start of a `deploy` record ([head]): a GVariant `(ssasta{sv})`, whose
+         * first member, the remote's name, begins the file and ends with a NUL. Null unless that is
+         * a remote's name ([REMOTE]).
+         */
+        fun deployOrigin(head: ByteArray): String? {
+            val end = head.indexOf(0)
+            if (end <= 0) return null
+            return String(head, 0, end, Charsets.UTF_8).takeIf(REMOTE::matches)
+        }
 
         /** Flatpak's temporary deploy folder: the deployment's name (its commit, with a locale's subpaths) and mkdtemp's six characters. */
         private val UNFINISHED_DEPLOY = Regex("""\.[0-9a-f]{64}(-[^/]+)?-[A-Za-z0-9]{6}""")

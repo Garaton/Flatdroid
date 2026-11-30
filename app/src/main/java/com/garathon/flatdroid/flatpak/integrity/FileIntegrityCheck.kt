@@ -160,6 +160,22 @@ class FileIntegrityCheck(
     }
 
     /**
+     * Re-records everything under [dir] (a folder of [files], relative to it) from what is there
+     * now, dropping the entries that are gone; entries elsewhere stay. False when [commit] has no
+     * baseline.
+     */
+    fun refreshUnder(commit: String, files: File, dir: String): Boolean {
+        val baseline = runCatching { FileIntegrity.read(manifestFile(commit).readText()) }.getOrNull() ?: return false
+        val prefix = "$dir/"
+        val now = leaves(File(files, dir)).map { prefix + it }
+        val entries = withPool { pool ->
+            parallel(pool, now, { _, _ -> }, { false }) { rel -> rel to FileIntegrity.entry(File(files, rel), withHash) }
+        }.toMap()
+        write(commit, baseline.filterKeys { !it.startsWith(prefix) } + entries)
+        return true
+    }
+
+    /**
      * After link2symlink intermediates were repaired ([BrokenLinks.relinkStranded]): entries any
      * baseline recorded as unreadable (no hash: the link was broken then) whose link goes through
      * one of [intermediates] (their names) are recorded again from the file as it reads now. A

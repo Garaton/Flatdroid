@@ -26,6 +26,21 @@ class FlatpakInstallationTest {
     }
 
     @Test
+    fun aPackageComesFromTheRemoteItsDeployRecordNames() {
+        val files = TestInstallation(tmp.root).app("org.xfce.mousepad", metadata = appMetadata)
+        val ref = "app/org.xfce.mousepad/aarch64/stable"
+        val installation = FlatpakInstallation(tmp.root, "aarch64")
+        assertNull(installation.origin(ref))
+        // As Flatpak writes it: the origin, then the commit, each ending with a NUL, then more.
+        File(files.parentFile, "deploy").writeBytes("flatpark\u0000${"0".repeat(64)}\u0000\u0000\u0001".toByteArray())
+        assertEquals("flatpark", installation.origin(ref))
+        assertNull(installation.origin("app/org.gnome.TextEditor/aarch64/stable"))
+        for (bad in listOf("", "\u0000flathub", "--system\u0000", "no end")) {
+            assertNull(bad, FlatpakInstallation.deployOrigin(bad.toByteArray()))
+        }
+    }
+
+    @Test
     fun aReinstallCountsFromItsInstall() {
         TestInstallation(tmp.root).app("org.xfce.mousepad", metadata = appMetadata)
         val installation = FlatpakInstallation(tmp.root, "aarch64")

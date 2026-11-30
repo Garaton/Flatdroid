@@ -19,22 +19,27 @@ import java.io.IOException
 /**
  * Extra data: what an app or extension downloads while it installs (VS Code itself, the openh264
  * codec), unpacked by its own `/app/bin/apply_extra`. Flatpak's CLI only reports that script as
- * done (Flatdroid's stand-in for bwrap, which can't run under proot); this runs it afterwards, for
- * each deployment once ([stateFile]), whether it succeeds or not: a failed script may have left
- * its `extra` directory half unpacked, which reinstalling the app or the next update replaces.
+ * done (Flatdroid's stand-in for bwrap, which can't run under proot); this runs it afterwards (after
+ * Flatdroid's tasks, and before a launch for what was installed from the terminal), for each
+ * deployment once ([stateFile]), whether it succeeds or not: a failed script may have left its
+ * `extra` directory half unpacked, which reinstalling the app or the next update replaces. One
+ * stopped while it runs isn't recorded, so it runs again.
  */
 class ExtraData(private val env: AlpineEnvironment, private val stateFile: File, private val workDir: File) {
     /** One deployment's script: [isApp] for an app (it can't run without it), else an extension. */
     data class Result(val deployment: File, val isApp: Boolean, val exitCode: Int)
 
-    /** Deployments (`<kind>/<ID>/<arch>/<branch>/<commit>`) with a script not run yet. */
-    fun pending(): List<File> {
+    /**
+     * Deployments (`<kind>/<ID>/<arch>/<branch>/<commit>`) with a script not run yet, only those
+     * whose commit is in [commits] when given.
+     */
+    fun pending(commits: Set<String>? = null): List<File> {
         val done = applied()
         return listOf("app", "runtime").flatMap { kind ->
             File(env.flatpakDir, kind).listFiles().orEmpty().flatMap { id ->
                 id.listFiles().orEmpty().flatMap { arch -> arch.listFiles().orEmpty().flatMap { it.listFiles().orEmpty().toList() } }
             }
-        }.filter { !AndroidTarFs.isSymlink(it) && File(it, "files/bin/apply_extra").exists() && it.path !in done }
+        }.filter { (commits == null || it.name in commits) && !AndroidTarFs.isSymlink(it) && File(it, "files/bin/apply_extra").exists() && it.path !in done }
     }
 
     /**
@@ -61,10 +66,10 @@ class ExtraData(private val env: AlpineEnvironment, private val stateFile: File,
     }
 
     /**
-     * Runs every pending script, [onLine] getting their output; records each as applied, then
-     * calls [onApplied] with its deployment.
+     * Runs every pending script (of [commits] when given), [onLine] getting their output; records
+     * each as applied, then calls [onApplied] with its deployment.
      */
-    fun applyAll(onLine: (String) -> Unit, onApplied: (File) -> Unit = {}): List<Result> = pending().map { deployment ->
+    fun applyAll(onLine: (String) -> Unit, commits: Set<String>? = null, onApplied: (File) -> Unit = {}): List<Result> = pending(commits).map { deployment ->
         val result = Result(deployment, deployment.parentFile!!.parentFile!!.parentFile!!.parentFile!!.name == "app", run(deployment, onLine))
         stateFile.writeTextAtomically((applied() + deployment.path).joinToString("\n", postfix = "\n"))
         onApplied(deployment)

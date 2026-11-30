@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.flatpak.integrity
 
 import android.content.Context
+import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,7 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * A package the file check's reinstall still has to restore: [ref] as Flatpak installs it
  * (`app/<ID>/<arch>/<branch>` or `runtime/…`), [missing] when nothing of it is deployed, else the
  * paths that [changed] or were [removed]. [auto]: Flatdroid takes it up again by itself (it was
- * stopped, or lost the network); else the user is asked what to do.
+ * stopped, or lost the network); else the user is asked what to do. [origin]: the remote it was
+ * installed from, kept for when nothing of it is deployed any more (null: unknown, Flathub's).
  */
 data class PendingPackage(
     val ref: String,
@@ -19,6 +21,7 @@ data class PendingPackage(
     val missing: Boolean = false,
     val changed: List<String> = emptyList(),
     val removed: List<String> = emptyList(),
+    val origin: String? = null,
 ) {
     val isApp: Boolean get() = ref.startsWith("app/")
     /** The app's or runtime's ID. */
@@ -71,13 +74,14 @@ object PendingReinstall {
     fun withoutApps(record: List<PendingPackage>, appIds: Collection<String>, refs: Collection<String> = emptyList()): List<PendingPackage> =
         record.filterNot { it.ref in refs || it.isApp && it.name in appIds }
 
-    // One line per package (`auto` or `ask`, its ref, and `missing` when it is), then one per path
-    // of it; paths are escaped as in the file check's manifests.
+    // One line per package (`auto` or `ask`, its ref, `missing` when it is, and `from=<remote>`
+    // when known), then one per path of it; paths are escaped as in the file check's manifests.
 
     fun write(record: List<PendingPackage>): String = buildString {
         for (p in record) {
             append(if (p.auto) AUTO else ASK).append('\t').append(p.ref)
             if (p.missing) append('\t').append(MISSING)
+            p.origin?.let { append('\t').append(FROM).append(it) }
             append('\n')
             p.changed.forEach { append(CHANGED).append('\t').append(FileIntegrity.escape(it)).append('\n') }
             p.removed.forEach { append(REMOVED).append('\t').append(FileIntegrity.escape(it)).append('\n') }
@@ -102,7 +106,11 @@ object PendingReinstall {
             when (fields[0]) {
                 AUTO, ASK -> {
                     close()
-                    if (REF.matches(fields[1])) current = PendingPackage(fields[1], auto = fields[0] == AUTO, missing = fields.getOrNull(2) == MISSING)
+                    if (REF.matches(fields[1])) {
+                        val flags = fields.drop(2)
+                        val origin = flags.firstOrNull { it.startsWith(FROM) }?.removePrefix(FROM)?.takeIf(FlatpakInstallation.REMOTE::matches)
+                        current = PendingPackage(fields[1], auto = fields[0] == AUTO, missing = MISSING in flags, origin = origin)
+                    }
                 }
                 CHANGED -> if (current != null) changed += FileIntegrity.unescape(fields[1])
                 REMOVED -> if (current != null) removed += FileIntegrity.unescape(fields[1])
@@ -115,6 +123,7 @@ object PendingReinstall {
     private const val AUTO = "auto"
     private const val ASK = "ask"
     private const val MISSING = "missing"
+    private const val FROM = "from="
     private const val CHANGED = "changed"
     private const val REMOVED = "removed"
     /** No part may start with `-`: the refs go to Flatpak as arguments. */

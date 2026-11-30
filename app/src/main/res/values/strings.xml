@@ -533,6 +533,7 @@
     <string name="session_log_title">App output</string>
     <string name="session_reading_metadata">Reading the app\'s metadata…</string>
     <string name="session_preparing_files">Preparing files…</string>
+    <string name="session_unpacking_extra_data">Unpacking extra data…</string>
     <string name="session_starting_display">Starting…</string>
     <string name="session_relaunching_newer_flags">Relaunching with newer Electron\'s flags</string>
     <string name="launch_not_installed">%1$s is not installed</string>

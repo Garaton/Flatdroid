@@ -43,10 +43,16 @@ class InstalledAppsTest {
             listOf(FlatpakCommands.FLATPAK, "--user", "uninstall", "-y", "--no-related", "org.kde.kcalc", "runtime/org.kde.Platform/aarch64/6.9"),
             FlatpakCommands.uninstall(listOf("org.kde.kcalc"), listOf(FlatpakRef("org.kde.Platform", "aarch64", "6.9"))),
         )
-        try {
-            FlatpakCommands.uninstall("--all")
-            throw AssertionError("expected a refusal")
-        } catch (_: IllegalArgumentException) {
+        assertEquals(
+            listOf(FlatpakCommands.FLATPAK, "--user", "install", "--reinstall", "-y", "flatpark", "app/org.ladybird.Ladybird/aarch64/stable"),
+            FlatpakCommands.reinstall("flatpark", listOf("app/org.ladybird.Ladybird/aarch64/stable")),
+        )
+        for (refused in listOf({ FlatpakCommands.uninstall("--all") }, { FlatpakCommands.reinstall("--system", listOf("org.kde.kcalc")) })) {
+            try {
+                refused()
+                throw AssertionError("expected a refusal")
+            } catch (_: IllegalArgumentException) {
+            }
         }
     }
 

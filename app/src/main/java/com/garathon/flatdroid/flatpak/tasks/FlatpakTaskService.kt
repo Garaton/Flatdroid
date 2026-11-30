@@ -335,7 +335,7 @@ class FlatpakTaskService : Service() {
         val guard = IntegrityGuard(applicationContext).takeIf { checkFilesOn(this) }
         val results = extraData.applyAll(FlatpakTasks::output) {
             SavedSizes.forgetDeployment(applicationContext, it)
-            guard?.recordDeployment(it)
+            guard?.recordAfterExtraData(it)
         }
         val failedApp = results.firstOrNull { it.isApp && it.exitCode != 0 }
         if (failedApp != null) {
@@ -555,18 +555,32 @@ class FlatpakTaskService : Service() {
 
     /** A reinstall of [refs] with the file check off: there is nothing to compare them with. */
     private fun reinstallUnchecked(env: AlpineEnvironment, refs: List<String>, appIds: List<String>) {
-        run(env, FlatpakCommands.reinstall(refs))
+        val installation = FlatpakInstallation(env.flatpakDir, env.arch)
+        for ((remote, group) in refs.groupBy { installation.origin(it) ?: FlatpakCommands.FLATHUB }) {
+            run(env, FlatpakCommands.reinstall(remote, group))
+        }
         // The same commit comes back at the same path, without what its extra-data script made.
         extraData(env).forget(refs)
         applyExtraDataAndBaseline(env, appIds, verify = false)
     }
 
-    /** A package a reinstall has to restore: [ref] as Flatpak installs it, with what differs; no [problem]: nothing of it is deployed. */
-    private data class Differing(val ref: String, val problem: IntegrityGuard.Problem?) {
+    /**
+     * A package a reinstall has to restore: [ref] as Flatpak installs it, with what differs; no
+     * [problem]: nothing of it is deployed. [origin]: the remote it comes from.
+     */
+    private data class Differing(val ref: String, val problem: IntegrityGuard.Problem?, val origin: String) {
         val name: String get() = ref.split('/')[1]
-        fun pending(auto: Boolean) =
-            PendingPackage(ref, auto, missing = problem == null, changed = problem?.tampered.orEmpty(), removed = problem?.removed.orEmpty())
+        fun pending(auto: Boolean) = PendingPackage(
+            ref, auto, missing = problem == null, changed = problem?.tampered.orEmpty(), removed = problem?.removed.orEmpty(), origin = origin,
+        )
     }
+
+    /**
+     * The remote [ref] is reinstalled from: the one its deployment names, else (nothing of it
+     * deployed) the one the unfinished reinstall's record kept, else Flathub.
+     */
+    private fun originOf(installation: FlatpakInstallation, ref: String): String =
+        installation.origin(ref) ?: PendingReinstall.read(applicationContext).firstOrNull { it.ref == ref }?.origin ?: FlatpakCommands.FLATHUB
 
     /**
      * Those of [refs] that aren't deployed, and, with the file check on, those of their
@@ -575,12 +589,12 @@ class FlatpakTaskService : Service() {
      */
     private fun check(env: AlpineEnvironment, refs: Collection<String>, appIds: List<String>): List<Differing> {
         val installation = FlatpakInstallation(env.flatpakDir, env.arch)
-        val missing = refs.filter { installation.byInstallRef(it) == null }.map { Differing(it, null) }
+        val missing = refs.filter { installation.byInstallRef(it) == null }.map { Differing(it, null, originOf(installation, it)) }
         if (!checkFilesOn(this) || refs.isEmpty() && appIds.isEmpty()) return missing
         FlatpakTasks.newCommand(getString(R.string.task_checking_files))
         val problems = IntegrityGuard(applicationContext).verifyAll(appIds, refs, ::logCheckProgress)
         logProblems(problems)
-        return missing + problems.map { Differing(it.deployment.installRef, it) }
+        return missing + problems.map { Differing(it.deployment.installRef, it, originOf(installation, it.deployment.installRef)) }
     }
 
     /**
@@ -614,6 +628,15 @@ class FlatpakTaskService : Service() {
     private fun reinstallSteps(env: AlpineEnvironment, appIds: List<String>) = object : ReinstallPasses.Steps<Differing> {
         private val catalog by lazy { Catalog.indexIfBuilt(applicationContext) }
         private val notOffered = HashSet<String>()
+        /** Each package's remote, kept from before an uninstall takes its deployment's record away. */
+        private val origins = HashMap<String, String>()
+
+        private fun origin(ref: String) = origins.getOrPut(ref) { originOf(FlatpakInstallation(env.flatpakDir, env.arch), ref) }
+
+        /** Reinstalls [refs], each remote's from that remote. */
+        private fun reinstallFromOrigins(refs: List<String>) {
+            for ((remote, group) in refs.groupBy(::origin)) runRelinking(env, FlatpakCommands.reinstall(remote, group))
+        }
 
         override fun online(): Boolean {
             val gate = gate ?: return true
@@ -622,10 +645,13 @@ class FlatpakTaskService : Service() {
             return true
         }
 
-        /** The catalog lists desktop apps only: runtimes and extensions pass, as everything does without an index. */
+        /**
+         * Flathub's catalog lists its desktop apps only: runtimes, extensions and packages from
+         * other remotes pass, as everything does without an index.
+         */
         override fun offered(ref: String): Boolean {
             val parts = ref.split('/')
-            val offered = parts[0] != "app" || catalog?.contains(parts[1]) != false
+            val offered = parts[0] != "app" || origin(ref) != FlatpakCommands.FLATHUB || catalog?.contains(parts[1]) != false
             if (!offered && notOffered.add(ref)) FlatpakTasks.log(getString(R.string.task_log_not_in_catalog, parts[1]))
             return offered
         }
@@ -635,6 +661,7 @@ class FlatpakTaskService : Service() {
         override fun ref(item: Differing) = item.ref
 
         override fun begin(items: List<Differing>) {
+            for (item in items) origins.putIfAbsent(item.ref, item.origin)
             restoring = restoring + items.map { it.ref }
             PendingReinstall.update(applicationContext) { PendingReinstall.with(it, items.map { item -> item.pending(auto = true) }) }
         }
@@ -642,13 +669,15 @@ class FlatpakTaskService : Service() {
         override fun reinstall(refs: List<String>, items: List<Differing>) {
             val problems = items.mapNotNull { it.problem }
             discardChanged(env, problems)
-            runRelinking(env, FlatpakCommands.reinstall(refs))
+            reinstallFromOrigins(refs)
             redeployed(env, refs, appIds, problems)
         }
 
         override fun installAfresh(items: List<Differing>) {
             val refs = items.map { it.ref }.distinct()
             val problems = items.mapNotNull { it.problem }
+            // Read now: the uninstall takes the deployments' records, which name them, away.
+            refs.forEach(::origin)
             // What other deployments share stays in the repository: the changed files go here too.
             discardChanged(env, problems)
             val installation = FlatpakInstallation(env.flatpakDir, env.arch)
@@ -663,7 +692,7 @@ class FlatpakTaskService : Service() {
                 // Whatever only these used leaves the repository, so all of it is downloaded again.
                 cleanRepository(env, checkLinks = false)
             }
-            runRelinking(env, FlatpakCommands.reinstall(refs))
+            reinstallFromOrigins(refs)
             installed.forEach { (id, time) -> time?.let { FlatpakInstallation(env.flatpakDir, env.arch).markInstalled(id, it) } }
             redeployed(env, refs, appIds, problems)
         }

@@ -17,6 +17,15 @@ class PendingReinstallTest {
     }
 
     @Test
+    fun aPackageKeepsTheRemoteItCameFrom() {
+        val fromElsewhere = runtime.copy(origin = "flatpark")
+        assertEquals(listOf(app, fromElsewhere), PendingReinstall.parse(PendingReinstall.write(listOf(app, fromElsewhere))))
+        // A record written before origins were kept, and a name that could pass for an option.
+        assertEquals(listOf(runtime), PendingReinstall.parse("ask\t${runtime.ref}\tmissing\n"))
+        assertEquals(listOf(runtime), PendingReinstall.parse("ask\t${runtime.ref}\tmissing\tfrom=--system\n"))
+    }
+
+    @Test
     fun aLineThatNamesNoRefIsLeftOutWithItsPaths() {
         for (ref in listOf("--system", "app/-x/aarch64/stable", "app/org.xfce.mousepad", "app/../aarch64/stable", "other/a.b/aarch64/stable")) {
             assertEquals(ref, listOf(runtime), PendingReinstall.parse("auto\t$ref\nchanged\tbin/x\n" + PendingReinstall.write(listOf(runtime))))

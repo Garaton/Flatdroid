@@ -45,6 +45,9 @@ class IntegrityGuard(context: Context) {
         fun overriddenPaths(files: File): Set<String> =
             if (LaunchPlanner.buildsLdCache(files)) OVERRIDDEN_PATHS + "etc/${LaunchPlanner.LD_CACHE}" else OVERRIDDEN_PATHS
 
+        /** Where extra-data scripts unpack, relative to a deployment's `files/` (`/app/extra`). */
+        const val EXTRA_DIR = "extra"
+
         /** How a changed `metadata` (beside `files/`) is reported among the changed paths. */
         const val METADATA = "../metadata"
 
@@ -79,6 +82,16 @@ class IntegrityGuard(context: Context) {
      * its commit has none: one whose extra-data script just ran.
      */
     fun recordDeployment(dir: File, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) = record(dir.name, dir) { onProgress }
+
+    /**
+     * After [dir]'s extra-data script ran: its `extra` folder, the only place the script may write,
+     * is recorded again as the script left it; the rest of a baseline taken before (at a first
+     * launch of an app installed from the terminal) stays, and must still match. Without a
+     * baseline, the whole deployment is recorded.
+     */
+    fun recordAfterExtraData(dir: File) {
+        if (!check.refreshUnder(dir.name, File(dir, "files"), EXTRA_DIR)) recordDeployment(dir)
+    }
 
     /** [commit]'s metadata hash and file baseline from [dir], each unless recorded; [starting] is called before hashing the files. */
     private fun record(commit: String, dir: File, starting: () -> (Int, Int) -> Unit) {

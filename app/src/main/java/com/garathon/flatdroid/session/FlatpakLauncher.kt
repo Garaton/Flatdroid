@@ -46,6 +46,8 @@ import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.flatpak.integrity.FileIntegrity
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
+import com.garathon.flatdroid.flatpak.tasks.ExtraData
+import com.garathon.flatdroid.storage.sizes.SavedSizes
 import com.garathon.flatdroid.launcher.DesktopConfig
 import com.garathon.flatdroid.launcher.electron.Electron
 import com.garathon.flatdroid.launcher.electron.ElectronSwap
@@ -277,7 +279,11 @@ class FlatpakLauncher(private val context: Context) {
         if (!shellSession) store.update { it.copy(lastOpened = System.currentTimeMillis()) }
 
         // Alpine's files aren't the installation's: Alpine safe launch checks those.
-        if (alpineRoot == null && userSettings?.security?.checkFilesBeforeLaunch == true && !checkFiles(appId)) return false
+        val checkOn = alpineRoot == null && userSettings?.security?.checkFilesBeforeLaunch == true
+        if (checkOn && !checkFiles(appId)) return false
+        // Installed from the terminal: extra data still to unpack, checked first (above), then
+        // everything again, in case the script changed another package's files.
+        if (alpineRoot == null && applyExtraData(appId, record = checkOn && !fileCheckSkipped) && checkOn && !fileCheckSkipped && !checkFiles(appId)) return false
 
         SessionController.starting(appId, context.getString(R.string.session_preparing_files))
         val home = prepareHome(appId, settings.homeMode)
@@ -700,6 +706,32 @@ class FlatpakLauncher(private val context: Context) {
         else -> false
     }
 
+    /** Whether the last [checkFiles] was skipped by the user. */
+    private var fileCheckSkipped = false
+
+    /**
+     * Runs the extra-data scripts of [appId]'s deployments that haven't run ([ExtraData]): Flatdroid
+     * runs them after its own installs and updates, so these were installed from the terminal.
+     * With [record], each deployment's baseline is recorded again for what its script unpacked.
+     * Returns whether any ran; throws when the app's own failed (it can't run without it), while
+     * an extension's failure is only logged.
+     */
+    private fun applyExtraData(appId: String, record: Boolean): Boolean {
+        val commits = installation.deploymentsFor(appId).map { it.dir.name }.toSet()
+        val extraData = ExtraData(env, AppData.extraDataState(context), env.extraDataDir)
+        if (extraData.pending(commits).isEmpty()) return false
+        SessionController.starting(appId, context.getString(R.string.session_unpacking_extra_data))
+        val guard = if (record) IntegrityGuard(context) else null
+        val results = extraData.applyAll(SessionController::log, commits) {
+            SavedSizes.forgetDeployment(context, it)
+            guard?.recordAfterExtraData(it)
+        }
+        results.firstOrNull { it.isApp && it.exitCode != 0 }?.let {
+            throw LaunchException(context.getString(R.string.task_extra_data_failed, appId, it.exitCode))
+        }
+        return true
+    }
+
     /**
      * The Hardened file check: verifies the app's, its runtime's and their extensions' files
      * against the baseline recorded at install, reporting progress and letting the user skip.
@@ -735,6 +767,7 @@ class FlatpakLauncher(private val context: Context) {
         // Stopped: end here, before anything starts (the interrupt is still pending for the caller).
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         // Skip drops the check entirely and launches, even if an earlier deployment already flagged.
+        fileCheckSkipped = cancelled.get()
         if (cancelled.get()) return true
         if (problems.isEmpty()) return true
         for (p in problems) {
