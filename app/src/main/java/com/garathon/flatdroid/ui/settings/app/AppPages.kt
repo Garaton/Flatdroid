@@ -395,12 +395,14 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
             )
         }
         val forcedX11 = s.settings.forceX11 && app.waylandAndX11 && !app.terminal
-        // An X11 app runs on Xwayland in a Wayland session, or on its own X server (Xvnc).
-        if (!app.terminal && (forcedX11 || !app.wayland)) {
+        // An X11 app runs on Xwayland in a Wayland session, or on its own X server (Xvnc). An app
+        // that also takes Wayland is X11 only with Force X11: shown, off until then.
+        if (!app.terminal && (app.waylandAndX11 || !app.wayland)) {
             SwitchRow(
                 s.settings.standaloneX(s.env.externalViewer), { v -> s.editSettings { copy(standaloneXChoice = v) } },
                 stringResource(R.string.app_settings_standalone_x),
                 stringResource(R.string.app_settings_standalone_x_hint),
+                enabled = forcedX11 || !app.wayland,
                 developer = true,
             )
         }

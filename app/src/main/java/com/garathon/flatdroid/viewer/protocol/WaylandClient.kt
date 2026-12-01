@@ -726,7 +726,11 @@ class WaylandClient(
 
         // Newest first; both have the same requests and events.
         val CLIPBOARD_MANAGERS = listOf("ext_data_control_manager_v1", "zwlr_data_control_manager_v1")
-        val MIME_TYPES = listOf("text/plain", "UTF8_STRING", "STRING", "TEXT")
+        /**
+         * Android's text as the clipboard offers it. Xwayland's X11 apps ask for UTF8_STRING, which
+         * wlroots passes on as `text/plain;charset=utf-8` and refuses unless that type is offered.
+         */
+        val MIME_TYPES = listOf("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT")
         /** Also offered with Android's text when this client reads copies: an offer that has it is Android's own. */
         const val OWN_TYPE = "application/x-flatdroid-android-text"
         /** The types an app's copy is read in, best first. */

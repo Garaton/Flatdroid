@@ -466,6 +466,12 @@ object ViewerConnection {
         client?.let { c -> send { c.resize(width, height) } }
     }
 
+    /**
+     * The compositor says nothing when an app holding the pointer moves it (frames straight from it,
+     * [WaylandFrames]): a hidden pointer is enough for a mouse to be captured ([ViewerSink.pointerLock]).
+     */
+    val locksOnHiddenPointer: Boolean get() = direct != null
+
     /** Touch scrolls go in small steps ([scrollSteps]): on Wayland, where the compositor offers a virtual pointer. */
     val scrollsInSteps: Boolean get() = waylandClient?.canScroll == true
 

@@ -989,6 +989,11 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private fun mouse(event: MotionEvent): Boolean {
         mouseInUse = true
         mouseButtons = buttons(event.buttonState)
+        // An app that holds the pointer gets only relative moves, which a captured mouse gives. With
+        // an X server's frames its own move of the hidden pointer says so; labwc tells nothing of it
+        // (a locked pointer doesn't move), so there the mouse moving is enough. An app that only hid
+        // its pointer shows it again when the mouse moves, and that lets the capture go.
+        if (steering && connection.locksOnHiddenPointer) pointerLock(true)
         pointer(mouseButtons, event.x, event.y)
         return true
     }
@@ -1000,7 +1005,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private var capturedRestY = 0f
 
     /**
-     * While the app steers by the mouse (its pointer hidden, and moved back by the app itself):
+     * While the app steers by the mouse (its pointer hidden, and moved back by the app itself, or
+     * on Wayland the mouse moved while it is hidden, [mouse]):
      * Android's pointer capture (Android 8 and later) has a mouse give movements without an edge.
      * Released when the app shows its pointer again, and by Android when Flatdroid loses focus.
      */

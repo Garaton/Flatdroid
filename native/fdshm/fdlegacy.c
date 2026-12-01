@@ -6,6 +6,10 @@
  * cost of the newer call, and every thread's stops wait in the same queue. glibc and musl make
  * the older calls on x86_64 (glibc's select already uses pselect6; musl's doesn't).
  *
+ * Also epoll_create(2) and inotify_init(2), as epoll_create1 and inotify_init1: proot has no
+ * newer form for those traps and answers ENOSYS, and glibc makes the older calls on x86_64 (Java
+ * 8's NIO selector and file watcher use them, so Java 8 programs fail where they start one).
+ *
  * Preloaded through /etc/ld.so.preload into an app's processes, so the older calls are never
  * made. Calls glibc makes inside itself, and programs that make the system calls themselves,
  * still trap as before.
@@ -31,6 +35,7 @@ struct kernel_timeval { long tv_sec, tv_usec; };
 #define SIGSET_SIZE 8
 #define MAX_ERRNO 4095
 #define EFAULT 14
+#define EINVAL 22
 
 extern int *__errno_location(void);
 
@@ -57,6 +62,17 @@ static int result(long ret)
 __attribute__((visibility("default"))) int epoll_wait(int epfd, void *events, int maxevents, int timeout)
 {
     return result(syscall6(__NR_epoll_pwait, epfd, (long)events, maxevents, timeout, 0, SIGSET_SIZE));
+}
+
+/* The size only has to be positive, as Linux's epoll_create checks. */
+__attribute__((visibility("default"))) int epoll_create(int size)
+{
+    return result(size <= 0 ? -EINVAL : syscall6(__NR_epoll_create1, 0, 0, 0, 0, 0, 0));
+}
+
+__attribute__((visibility("default"))) int inotify_init(void)
+{
+    return result(syscall6(__NR_inotify_init1, 0, 0, 0, 0, 0, 0));
 }
 
 /* A negative timeout waits for ever, as poll's does. */
