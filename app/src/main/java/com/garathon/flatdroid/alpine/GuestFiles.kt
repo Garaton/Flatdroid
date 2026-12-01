@@ -142,7 +142,8 @@ object GuestFiles {
      * labwc's configuration, as [openboxRc]'s: the same keys, no minimise button. A normal window
      * is maximised when no other is open: labwc takes an X11 window that has a parent but says it
      * is normal (as many child windows do) for a main window, where Openbox takes it for a dialog.
-     * Without [titleBars] normal windows have none, and apps are asked not to draw their own. Only
+     * Without [titleBars] a maximised window has none, and one that isn't keeps them so it can be
+     * moved and maximised again; apps are asked not to draw their own either way. Only
      * these key bindings. A tap on the empty desktop brings back minimised windows (apps can still
      * minimise themselves) and does nothing else: labwc's defaults open a menu
      * that starts a terminal and offers to exit, and its window list always shows a desktop and
@@ -159,7 +160,7 @@ object GuestFiles {
             |<labwc_config>
             |<core><decoration>server</decoration><primarySelection>no</primarySelection></core>
             |<focus><followMouse>no</followMouse></focus>
-            |<theme><titlebar><layout>:max,close</layout></titlebar></theme>
+            |<theme><titlebar><layout>:max,close</layout></titlebar>${if (titleBars) "" else "<maximizedDecoration>none</maximizedDecoration>"}</theme>
             |<keyboard>
             |<keybind key="A-F4"><action name="Close"/></keybind>
             |<keybind key="A-Tab"><action name="NextWindow"/></keybind>
@@ -167,7 +168,6 @@ object GuestFiles {
             |<mouse><default/><context name="Root">$restore${none("Right")}${none("Middle")}</context></mouse>
             |<windowRules>
             |<windowRule identifier="*" type="normal" matchOnce="true"><action name="Maximize"/></windowRule>
-            |${if (titleBars) "" else "<windowRule identifier=\"*\" type=\"normal\" serverDecoration=\"no\"/>"}
             |</windowRules>
             |</labwc_config>
             |""".trimMargin()

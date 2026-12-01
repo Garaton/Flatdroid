@@ -304,6 +304,7 @@ class UserSettingsStore(private val file: File) {
             androidFonts = flag(KEY_ANDROID_FONTS, default.androidFonts),
             shareClipboard = flag(KEY_SHARE_CLIPBOARD, default.shareClipboard),
             appNotifications = flag(KEY_APP_NOTIFICATIONS, default.appNotifications),
+            offerX11 = flag(KEY_OFFER_X11, default.offerX11),
             shareLocale = flag(KEY_SHARE_LOCALE, default.shareLocale),
         )
     }
@@ -349,6 +350,7 @@ class UserSettingsStore(private val file: File) {
             props.setProperty(KEY_ANDROID_FONTS, s.androidFonts.toString())
             props.setProperty(KEY_SHARE_CLIPBOARD, s.shareClipboard.toString())
             props.setProperty(KEY_APP_NOTIFICATIONS, s.appNotifications.toString())
+            props.setProperty(KEY_OFFER_X11, s.offerX11.toString())
             props.setProperty(KEY_SHARE_LOCALE, s.shareLocale.toString())
         }
         if (!settings.shellFilter) props.setProperty(KEY_SHELL_FILTER, "false")
@@ -374,6 +376,7 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_ANDROID_FONTS = "security.androidFonts"
         private const val KEY_SHARE_CLIPBOARD = "security.shareClipboard"
         private const val KEY_APP_NOTIFICATIONS = "security.appNotifications"
+        private const val KEY_OFFER_X11 = "security.offerX11"
         private const val KEY_SHARE_LOCALE = "security.shareLocale"
         private const val KEY_SHELL_FILTER = "shell.filter"
         private const val KEY_ALPINE_SAFE_LAUNCH = "alpine.safeLaunch"

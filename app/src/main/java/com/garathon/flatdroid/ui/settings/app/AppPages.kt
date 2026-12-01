@@ -406,6 +406,17 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
                 developer = true,
             )
         }
+        // A Wayland session's own X11, for programs the app starts that take only X11.
+        if (app.wayland || app.terminal) {
+            SwitchRow(
+                s.settings.offersX11, { v -> s.editSettings { copy(xwayland = v.takeIf { it != s.settings.defaults.x11 }) } },
+                stringResource(R.string.app_settings_xwayland),
+                stringResource(R.string.app_settings_xwayland_hint),
+                enabled = !forcedX11,
+                developer = true,
+                onReset = if (s.settings.xwayland != null) ({ s.editSettings { copy(xwayland = null) } }) else null,
+            )
+        }
     }
 }
 
@@ -554,18 +565,6 @@ fun AppPermissionsPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_p
             stringResource(R.string.app_settings_clipboard_hint),
             onReset = if (s.settings.clipboard != null) ({ s.editSettings { copy(clipboard = null) } }) else null,
         )
-        // A Wayland session's own X11, for programs the app starts that take only X11.
-        if (app.wayland || app.terminal) {
-            val forcedX11 = s.settings.forceX11 && app.waylandAndX11 && !app.terminal
-            SwitchRow(
-                s.settings.offersX11, { v -> s.editSettings { copy(xwayland = v.takeIf { it != fromMetadata }) } },
-                stringResource(R.string.app_settings_xwayland),
-                stringResource(R.string.app_settings_xwayland_hint),
-                enabled = !forcedX11,
-                developer = true,
-                onReset = if (s.settings.xwayland != null) ({ s.editSettings { copy(xwayland = null) } }) else null,
-            )
-        }
         // Any app, whether or not it asks for all devices; off by default.
         SwitchRow(
             s.settings.wholeDev, { v -> s.editSettings { copy(wholeDev = v) } },

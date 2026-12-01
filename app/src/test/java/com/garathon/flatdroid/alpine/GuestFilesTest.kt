@@ -107,15 +107,16 @@ class GuestFilesTest {
     }
 
     @Test
-    fun labwcHasOnlyItsOwnKeysAndAsksAppsNotToDrawTitleBarsWithoutThem() {
+    fun labwcHasOnlyItsOwnKeysAndTakesTitleBarsOnlyFromMaximisedWindowsWithoutThem() {
         val rc = GuestFiles.labwcRc(titleBars = false)
         assertTrue("key=\"A-F4\"" in rc)
         assertFalse("<default/></keyboard>" in rc || "<keyboard><default" in rc)
-        assertTrue("serverDecoration=\"no\"" in rc)
-        assertFalse("serverDecoration" in GuestFiles.labwcRc(titleBars = true))
-        // Only the first window is maximised; every normal window loses its title bar.
+        // A window that isn't maximised keeps its title bar, to be moved and maximised again.
+        assertTrue("<maximizedDecoration>none</maximizedDecoration>" in rc)
+        assertFalse("serverDecoration" in rc)
+        assertFalse("maximizedDecoration" in GuestFiles.labwcRc(titleBars = true))
+        // Only the first window is maximised.
         assertTrue("<windowRule identifier=\"*\" type=\"normal\" matchOnce=\"true\"><action name=\"Maximize\"/></windowRule>" in rc)
-        assertTrue("<windowRule identifier=\"*\" type=\"normal\" serverDecoration=\"no\"/>" in rc)
         // The empty desktop only brings minimised windows back: no window list with its desktops, no default menu.
         assertFalse("client-list-combined-menu" in rc)
         assertTrue("<context name=\"Root\"><mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/><then><action name=\"Focus\"/>" in rc)

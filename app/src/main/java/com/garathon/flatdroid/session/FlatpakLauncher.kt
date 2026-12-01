@@ -961,7 +961,8 @@ class FlatpakLauncher(private val context: Context) {
             newerElectronFlags = settings.newerElectronFlags,
             extraArgs = if (developerOptions) settings.launchArgs else emptyList(),
             forceX11 = settings.forceX11,
-            xwayland = if (developerOptions) settings.offersX11 else settings.defaults.permissionsFromMetadata,
+            // Without developer options the app default, which like the other security settings holds either way.
+            xwayland = if (developerOptions) settings.offersX11 else settings.defaults.x11,
             // Unset, or without developer options: on with an external viewer.
             standaloneX = if (developerOptions) settings.standaloneX(user?.externalViewer == true) else user?.externalViewer == true,
             electronSwap = app?.takeIf { alpine == null }?.let { electronSwap(appId).preparedFor(it) },

@@ -193,7 +193,7 @@ val SecuritySaver: Saver<SecuritySettings, Any> = listSaver(
         listOf(
             it.extraSyscallFilter, it.hideHelperProcesses, it.permissionsFromMetadata, it.defaultHomeMode.name,
             it.limitDevices, it.hideScreen, it.checkFilesBeforeLaunch,
-            it.androidFonts, it.shareClipboard, it.shareLocale, it.appNotifications,
+            it.androidFonts, it.shareClipboard, it.shareLocale, it.appNotifications, it.offerX11,
         )
     },
     restore = {
@@ -209,6 +209,7 @@ val SecuritySaver: Saver<SecuritySettings, Any> = listSaver(
             shareClipboard = it[8] as Boolean,
             shareLocale = it[9] as Boolean,
             appNotifications = it[10] as Boolean,
+            offerX11 = it[11] as Boolean,
         )
     },
 )

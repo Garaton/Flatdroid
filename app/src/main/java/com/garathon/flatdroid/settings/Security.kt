@@ -32,6 +32,11 @@ data class SecuritySettings(
     /** Apps' notifications show as Android's until changed per app. */
     val appNotifications: Boolean = true,
     /**
+     * Wayland apps' sessions also offer X11 (Xwayland) until changed per app. Shown as a developer
+     * setting; holds without developer options too, as [hideHelperProcesses] does.
+     */
+    val offerX11: Boolean = true,
+    /**
      * Apps get Android's time zone and its language and region as their locale. Off, they get UTC
      * and the generic C.UTF-8, which hint at no location and no language.
      */
@@ -39,7 +44,7 @@ data class SecuritySettings(
 ) {
     /** What an app's own settings start as; [UserSettings.appDefaults] adds the camera's. */
     val appDefaults: AppDefaults get() =
-        AppDefaults(homeMode = defaultHomeMode, permissionsFromMetadata = permissionsFromMetadata, clipboard = shareClipboard, notifications = appNotifications, blockExtraSyscalls = extraSyscallFilter)
+        AppDefaults(homeMode = defaultHomeMode, permissionsFromMetadata = permissionsFromMetadata, clipboard = shareClipboard, notifications = appNotifications, x11 = offerX11, blockExtraSyscalls = extraSyscallFilter)
 }
 
 /**
@@ -67,6 +72,7 @@ enum class SecurityLevel(
             androidFonts = false,
             shareClipboard = false,
             appNotifications = false,
+            offerX11 = false,
             shareLocale = false,
         ),
         R.string.security_level_hardened, R.string.security_level_hardened_hint,

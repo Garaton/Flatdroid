@@ -58,10 +58,10 @@ class AppSettingsTest {
     }
 
     @Test
-    fun x11IsOfferedUnlessPermissionsWaitForTheUserUntilSet() {
+    fun x11FollowsTheDefaultUntilSet() {
         val file = File(tmp.root, "xw.properties")
         val hardened = SecurityLevel.HARDENED.settings.appDefaults
-        // Never set, as on installs from before it had a default: the security level decides.
+        // Never set, as on installs from before it had a default: the security level's default decides.
         assertTrue(AppSettingsStore(file).load().offersX11)
         assertFalse(AppSettingsStore(file, hardened).load().offersX11)
         // Set either way, it stays so whatever the level.

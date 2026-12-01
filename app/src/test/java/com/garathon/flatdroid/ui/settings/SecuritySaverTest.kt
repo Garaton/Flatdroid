@@ -16,7 +16,7 @@ class SecuritySaverTest {
         val changed = SecuritySettings(
             extraSyscallFilter = false, hideHelperProcesses = false, permissionsFromMetadata = false,
             defaultHomeMode = HomeMode.PRIVATE, limitDevices = true, hideScreen = true, checkFilesBeforeLaunch = true,
-            androidFonts = false, shareClipboard = false, shareLocale = false,
+            androidFonts = false, shareClipboard = false, shareLocale = false, appNotifications = false, offerX11 = false,
         )
         assertEquals(changed, SecuritySaver.restore(save(changed)))
         assertEquals(SecuritySettings(), SecuritySaver.restore(save(SecuritySettings())))

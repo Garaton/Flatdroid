@@ -72,6 +72,8 @@ data class AppDefaults(
     val clipboard: Boolean = true,
     /** The app's notifications show as Android's. */
     val notifications: Boolean = true,
+    /** A Wayland app's session also offers X11 through Xwayland. */
+    val x11: Boolean = true,
     /** The filter also refuses the system calls apps rarely need (the security level's choice). */
     val blockExtraSyscalls: Boolean = true,
     val cameraResolution: Int = AndroidCameras.DEFAULT_RESOLUTION,
@@ -203,7 +205,7 @@ data class AppSettings(
     /**
      * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
      * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting; null
-     * follows [defaults] ([offersX11]). X11 programs can ask for the clipboard at any time, not only
+     * follows [defaults] ([offersX11]; a missing key, as before it had a default, is null). X11 programs can ask for the clipboard at any time, not only
      * when pasting.
      */
     val xwayland: Boolean? = null,
@@ -247,8 +249,7 @@ data class AppSettings(
     /** [standaloneXChoice], or with none, whether an external VNC viewer is on ([externalViewer]): Xwayland would need wayvnc then, which costs more than Xvnc. */
     fun standaloneX(externalViewer: Boolean): Boolean = standaloneXChoice ?: externalViewer
     val rendering: Rendering get() = renderingChoice ?: defaults.rendering
-    /** [xwayland], or with none, on unless permissions wait for the user ([AppDefaults.permissionsFromMetadata], off in Hardened). */
-    val offersX11: Boolean get() = xwayland ?: defaults.permissionsFromMetadata
+    val offersX11: Boolean get() = xwayland ?: defaults.x11
     val sharesClipboard: Boolean get() = clipboard ?: defaults.clipboard
     val sendsNotifications: Boolean get() = notifications ?: defaults.notifications
     val blocksExtraSyscalls: Boolean get() = blockExtraSyscalls ?: defaults.blockExtraSyscalls

@@ -221,6 +221,11 @@ fun GlobalDefaultsPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
             security.appNotifications, { v -> s.editSettings { copy(security = security.copy(appNotifications = v)) } },
             stringResource(R.string.security_app_notifications), stringResource(R.string.app_settings_notifications_hint) + appliesToDefault,
         )
+        SwitchRow(
+            security.offerX11, { v -> s.editSettings { copy(security = security.copy(offerX11 = v)) } },
+            stringResource(R.string.security_offer_x11), stringResource(R.string.app_settings_xwayland_hint) + appliesToDefault,
+            developer = true,
+        )
         val percentLabel = stringResource(R.string.app_settings_resolution_percent)
         DropdownRow(
             selected = s.settings.appResolution,
