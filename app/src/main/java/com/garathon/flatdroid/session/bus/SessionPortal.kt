@@ -70,7 +70,7 @@ class SessionPortal private constructor(
 
     /**
      * Follows what the appearance comes from: Android's configuration (dark mode, and the accent
-     * after a wallpaper change (verify)), its contrast (Android 14 and later), and Flatdroid's
+     * after a wallpaper or palette change), its contrast (Android 14 and later), and Flatdroid's
      * settings (Theme for apps, Reduce motion).
      */
     private fun watchAppearance() {

@@ -139,10 +139,10 @@ object GuestFiles {
     fun group(gid: Int): String = "root:x:0:\nuser:x:$gid:\n"
 
     /**
-     * labwc's configuration, as [openboxRc]'s: the same keys, no minimise button. A normal window
-     * is maximised when no other is open: labwc takes an X11 window that has a parent but says it
-     * is normal (as many child windows do) for a main window, where Openbox takes it for a dialog.
-     * Without [titleBars] a maximised window has none, and one that isn't keeps them so it can be
+     * labwc's configuration, as [openboxRc]'s: normal windows maximised, the same keys, no minimise
+     * button. With [firstWindowOnly] (an X11 app on Xwayland) only a normal window that opens when no
+     * other is: labwc takes an X11 window that has a parent but says it is normal (as many child
+     * windows do) for a main window, where Openbox takes it for a dialog. Without [titleBars] a maximised window has none, and one that isn't keeps them so it can be
      * moved and maximised again; apps are asked not to draw their own either way. Only
      * these key bindings. A tap on the empty desktop brings back minimised windows (apps can still
      * minimise themselves) and does nothing else: labwc's defaults open a menu
@@ -150,7 +150,7 @@ object GuestFiles {
      * "Go there...", which a tap before the app's window is up would open. Primary selection off:
      * only copies are a clipboard here, as with X11.
      */
-    fun labwcRc(titleBars: Boolean = true): String {
+    fun labwcRc(titleBars: Boolean = true, firstWindowOnly: Boolean = false): String {
         fun none(button: String) = "<mousebind button=\"$button\" action=\"Press\"><action name=\"None\"/></mousebind>"
         // Focus brings a minimised window back.
         val restore = "<mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/>" +
@@ -167,7 +167,7 @@ object GuestFiles {
             |</keyboard>
             |<mouse><default/><context name="Root">$restore${none("Right")}${none("Middle")}</context></mouse>
             |<windowRules>
-            |<windowRule identifier="*" type="normal" matchOnce="true"><action name="Maximize"/></windowRule>
+            |<windowRule identifier="*" type="normal"${if (firstWindowOnly) " matchOnce=\"true\"" else ""}><action name="Maximize"/></windowRule>
             |</windowRules>
             |</labwc_config>
             |""".trimMargin()
@@ -363,8 +363,8 @@ object GuestFiles {
     val REAL_PROC = setOf("/proc/version", "/proc/sys/kernel/cap_last_cap", "/proc/sys/kernel/overflowuid", "/proc/sys/kernel/overflowgid", PCI_DEVICES)
 
     /**
-     * The kernel's ID of this boot, which OSTree needs to create Flatpak's repository. Android 8
-     * doesn't let apps read it (7.0 and 13 do; 9 to 12 (verify)).
+     * The kernel's ID of this boot, which OSTree needs to create Flatpak's repository. Android 8.0
+     * and 8.1 don't let apps read it (7 and 9 to 16 do).
      */
     const val BOOT_ID = "/proc/sys/kernel/random/boot_id"
 

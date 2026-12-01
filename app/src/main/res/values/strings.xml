@@ -513,7 +513,7 @@
     <string name="viewer_extra_keys">Show or hide the extra keys</string>
     <string name="viewer_close_window">Close window</string>
     <string name="viewer_stop_title">Stop %1$s?</string>
-    <string name="viewer_stop_text">The app is closed at once; anything unsaved in it is lost.</string>
+    <string name="viewer_stop_text">The app closes at once. Anything unsaved in it is lost.</string>
     <string name="viewer_disconnected">Display disconnected: %1$s</string>
     <string name="viewer_text_too_long">That\'s too much text to type. Copy it on Android and paste it in the app instead.</string>
     <string name="viewer_copy_too_large">That\'s too much text for Android\'s clipboard, so it wasn\'t copied</string>

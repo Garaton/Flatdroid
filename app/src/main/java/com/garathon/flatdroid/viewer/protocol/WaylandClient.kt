@@ -128,12 +128,30 @@ object WaylandWire {
     }
 
     /**
-     * Codes no US key has, for other keysyms: F13 to F24 and codes Linux leaves unused first, keys
-     * with an action of their own (media, power) last (verify that no app acts on the code alone).
+     * Codes no US key has, for other keysyms: F13 to F24 and the few codes Linux leaves unused first,
+     * then keys with an action of their own (Undo, Copy, Paste, media, power, the keypad). An app that
+     * goes by the key code instead of the keysym could take a character on one of those for that key.
      */
     private val FREE_CODES: List<Int> = run {
         val taken = US_KEYS.map { it.first }.toSet()
         ((183..194) + (195..199) + 84 + (120..182) + (1..247)).distinct().filter { it !in taken }
+    }
+
+    /** How many of [bytes] are whole UTF-8 characters: a sequence cut off at the end is left out. */
+    fun wholeUtf8(bytes: ByteArray): Int {
+        var start = bytes.size
+        // Back over at most three continuation bytes to the last sequence's lead byte.
+        while (start > 0 && bytes.size - start < 3 && bytes[start - 1].toInt() and 0xc0 == 0x80) start--
+        if (start == 0) return bytes.size
+        val lead = bytes[start - 1].toInt() and 0xff
+        val length = when {
+            lead < 0x80 -> 1
+            lead >= 0xf0 -> 4
+            lead >= 0xe0 -> 3
+            lead >= 0xc0 -> 2
+            else -> return bytes.size // continuation bytes only: not UTF-8 to fix
+        }
+        return if (bytes.size - (start - 1) < length) start - 1 else bytes.size
     }
 
     /** A received message: its [body] holds the arguments. */
@@ -200,12 +218,13 @@ object WaylandWire {
  * - **How many windows are open:** the compositor's list of toplevels (`ext_foreign_toplevel_list_v1`)
  *   is followed, and [onWindows] gets the count once the windows already there were listed, then at
  *   each change. Windows are counted, not seen: one minimised or off screen counts.
- * - **Main windows maximised and in front:** a window that opens later with no parent (not one
- *   already open when this client connects) is maximised and activated through the compositor's
- *   window management (`zwlr_foreign_toplevel_manager_v1`): the compositor's rule maximises only
- *   the first window, as it takes an X11 child window that says it is normal for a main one, and a
- *   window opened by another (a launcher's game) could open behind it. A window with no parent
- *   that is a dialog or a splash screen is maximised too (verify how often apps open those).
+ * - **An X11 app's main windows maximised and in front** ([maximizeNewWindows]: the app runs on
+ *   Xwayland): a window that opens later with no parent (not one already open when this client
+ *   connects) is maximised and activated through the compositor's window management
+ *   (`zwlr_foreign_toplevel_manager_v1`). The compositor's rule maximises only the first window there,
+ *   as it takes an X11 child window that says it is normal for a main one. A window with no parent
+ *   that is a dialog or a splash screen is maximised too. Wayland apps keep the compositor's rule
+ *   that maximises every normal window.
  */
 class WaylandClient(
     private val socketPath: String,
@@ -220,6 +239,8 @@ class WaylandClient(
      * from the clipboard's offer (on a thread of its own). Null to leave copies alone.
      */
     private val onCopied: ((String) -> Unit)? = null,
+    /** An X11 app on Xwayland: its later main windows are maximised here, not by the compositor's rule. */
+    private val maximizeNewWindows: Boolean = false,
 ) {
     private val socket = LocalSocket()
     private val sender: ExecutorService = Executors.newSingleThreadExecutor()
@@ -666,7 +687,9 @@ class WaylandClient(
             }
             if (closed || copies.get() != copy) return
             DebugLog.i("Wayland client: an app copies")
-            deliver(String(out.toByteArray(), Charsets.UTF_8))
+            val bytes = out.toByteArray()
+            // A copy cut at [MAX_COPY] ends with whole characters.
+            deliver(String(bytes, 0, WaylandWire.wholeUtf8(bytes), Charsets.UTF_8))
         } catch (e: ErrnoException) {
             DebugLog.w { "Wayland client: ${e.message}" }
         } catch (e: java.io.InterruptedIOException) {
@@ -744,7 +767,7 @@ class WaylandClient(
             toplevelsSync = id()
             send(WaylandWire.message(DISPLAY, DISPLAY_SYNC, toplevelsSync))
         }
-        if (seat != 0 && managerName != 0 && managerVersion >= MANAGER_VERSION) {
+        if (maximizeNewWindows && seat != 0 && managerName != 0 && managerVersion >= MANAGER_VERSION) {
             manager = id()
             bind(managerName, TOPLEVEL_MANAGER, manager, MANAGER_VERSION)
             // The windows already open come first, then this answer: those after it are new.

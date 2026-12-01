@@ -94,7 +94,8 @@ class SessionAudioTest {
         // labwc always runs behind a filter without Internet sockets, whatever the viewer: it parses what the app sends.
         val lines = text.lines().map { it.trim() }
         val labwc = lines.filter { "/usr/bin/labwc" in it }
-        assertEquals(3, labwc.size)
+        // Once with wayvnc under it, once for frames straight from it or an external viewer.
+        assertEquals(2, labwc.size)
         assertTrue(labwc.all { " --no-inet -- /usr/bin/labwc" in it })
         // Frames straight from labwc: labwc sets the output's mode, no wayvnc is waited for.
         assertTrue(lines.any { it.endsWith("--no-inet -- /usr/bin/wlr-randr ${'$'}wl_mode") })
@@ -105,7 +106,8 @@ class SessionAudioTest {
         assertTrue("-f ${'$'}frame_rate -u /run/flatdroid/vnc/vnc.sock" in text)
         // An external viewer: wayvnc listens on the port with the login, so the script starts it (after the output's mode is set), unfiltered.
         assertTrue(lines.any { it.startsWith("/usr/bin/wayvnc -S") && "-C /run/flatdroid/vnc/wayvnc.conf 127.0.0.1 ${'$'}port" in it })
-        assertTrue(lines.any { it.startsWith("/usr/bin/wlr-randr ") })
+        // The output's mode is set behind the filter either way.
+        assertTrue(lines.none { it.startsWith("/usr/bin/wlr-randr ") })
     }
 
     @Test

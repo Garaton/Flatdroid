@@ -19,9 +19,18 @@
 #define BYTES_PER_PIXEL 4
 
 static int ashmem(size_t size) {
-    /* ASharedMemory_create from Android 8.0 (Android 10 and later refuse /dev/ashmem to apps). */
-    int (*create)(const char *, size_t) = (int (*)(const char *, size_t))dlsym(RTLD_DEFAULT, "ASharedMemory_create");
-    if (create != NULL) return create("flatdroid-frame", size);
+    /*
+     * ASharedMemory_create from Android 8.0 (Android 10 and later refuse /dev/ashmem to apps). Looked
+     * up in libandroid.so itself: this library doesn't link it, so RTLD_DEFAULT doesn't find it.
+     */
+    void *android = dlopen("libandroid.so", RTLD_NOW);
+    int (*create)(const char *, size_t) = android == NULL ? NULL : (int (*)(const char *, size_t))dlsym(android, "ASharedMemory_create");
+    if (create != NULL) {
+        int fd = create("flatdroid-frame", size);
+        dlclose(android);
+        return fd;
+    }
+    if (android != NULL) dlclose(android);
     int fd = open("/dev/ashmem", O_RDWR | O_CLOEXEC);
     if (fd < 0) return -1;
     if (ioctl(fd, ASHMEM_SET_NAME, "flatdroid-frame") < 0 || ioctl(fd, ASHMEM_SET_SIZE, size) < 0) {

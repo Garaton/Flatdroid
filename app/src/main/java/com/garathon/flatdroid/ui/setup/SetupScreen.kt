@@ -112,7 +112,7 @@ fun SetupScreen(
         },
     ) {
         val showCommand = command != null && !ui.running
-        // One field, moved between the layouts: what is typed stays when the phone turns (verify).
+        // One field, moved between the layouts: what is typed stays when the phone turns.
         val currentCommand by rememberUpdatedState(command)
         val commandField = remember {
             movableContentOf { running: Boolean ->

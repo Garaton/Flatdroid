@@ -227,6 +227,7 @@ class LaunchPlannerTest {
         assertTrue(forced.binds.x11Sockets!!.endsWith("/x11"))
         assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, forced.environment["DISPLAY"])
         assertFalse(forced.scales)
+        assertTrue(forced.xwaylandApp)
         // With a standalone X server: Xvnc.
         val standalone = plan("org.example.ForcedXvnc", "x11;wayland;", force = true, standaloneX = true)
         assertFalse(standalone.wayland)
@@ -261,11 +262,14 @@ class LaunchPlannerTest {
             assertEquals(null, app.environment["WAYLAND_DISPLAY"])
             assertFalse(app.scales)
             assertFalse(app.glx)
+            // Only its first window is maximised by the compositor, later main ones by the viewer.
+            assertTrue(app.xwaylandApp)
         }
         // A standalone X server: Xvnc.
         val standalone = plan("org.example.Standalone", "x11;", standaloneX = true)
         assertFalse(standalone.wayland)
         assertFalse(standalone.xwayland)
+        assertFalse(standalone.xwaylandApp)
         assertEquals(":1", standalone.environment["DISPLAY"])
         // An app that takes Wayland too stays on it, and offers Xwayland only with its setting, keeping
         // the Interface size (its X11 windows are stretched).
@@ -275,11 +279,14 @@ class LaunchPlannerTest {
         assertEquals(wayland.path, both.binds.waylandSockets)
         assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, both.environment["DISPLAY"])
         assertTrue(both.scales)
+        // Every normal window of a Wayland app is maximised, also when it offers X11.
+        assertFalse(both.xwaylandApp)
         // A terminal app that takes X11 gets Xwayland's display with the setting; its terminal still scales.
         assertEquals(null, plan("org.example.TerminalOff", "x11;", terminal = true).environment["DISPLAY"])
         val terminal = plan("org.example.Terminal", "x11;", xwayland = true, terminal = true)
         assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, terminal.environment["DISPLAY"])
         assertTrue(terminal.scales)
+        assertFalse(terminal.xwaylandApp)
     }
 
     @Test

@@ -63,6 +63,8 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
         /** wayvnc asks an external viewer to log in. */
         val wayvncLogin: Boolean = false,
         val titleBars: Boolean = true,
+        /** labwc maximises only the first window: an X11 app on Xwayland ([com.garathon.flatdroid.launcher.LaunchPlan.xwaylandApp]). */
+        val firstWindowOnly: Boolean = false,
         val darkDecorations: Boolean = false,
         /** PulseAudio's script ([com.garathon.flatdroid.session.helpers.PulseScript]); null without sound. */
         val pulseScript: String? = null,
@@ -108,7 +110,7 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
         val themerc = GuestFiles.themerc(files.darkDecorations)
         File(sessionDir, OPENBOX_THEMERC).writeTextAtomically(themerc, durable = false)
         val labwcDir = File(vncDir, File(SessionScript.GUEST_LABWC_DIR).name).apply { mkdirs() }
-        File(labwcDir, "rc.xml").writeTextAtomically(GuestFiles.labwcRc(files.titleBars), durable = false)
+        File(labwcDir, "rc.xml").writeTextAtomically(GuestFiles.labwcRc(files.titleBars, files.firstWindowOnly), durable = false)
         File(labwcDir, GuestFiles.LABWC_THEME_OVERRIDE).writeTextAtomically(themerc, durable = false)
         if (files.terminalTitle != null) {
             File(vncDir, File(SessionScript.GUEST_FOOT_CONFIG).name).writeTextAtomically(GuestFiles.footIni(files.terminalTitle, files.clipboard), durable = false)

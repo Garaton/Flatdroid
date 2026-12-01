@@ -88,8 +88,8 @@ class AlpineSetup(
         requireApkWorked(run)
         var summary = run.summary
         // apk ends with "OK: …" or "N errors; …". The count is kept in apk's database, so a later
-        // run still reports packages whose install scripts failed; `apk fix` runs those again
-        // (verify that it re-runs triggers too).
+        // run still reports packages whose install scripts failed; `apk fix` reinstalls those, which
+        // runs their scripts and triggers again.
         if (!summary.ok) {
             reporter.progress(null, context.getString(R.string.setup_progress_fix))
             run = apk(listOf("fix"), cache, reporter)

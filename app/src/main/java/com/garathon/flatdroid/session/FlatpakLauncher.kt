@@ -185,6 +185,7 @@ class FlatpakLauncher(private val context: Context) {
         val record = SetupController.settings(context).load()?.security?.checkFilesBeforeLaunch == true
         if (record) SessionController.preparing(appId, context.getString(R.string.task_recording_baseline), null)
         IntegrityGuard(context).swapBuilt(appId, record)
+        swapBaselined = record
     }
 
     /**
@@ -347,6 +348,7 @@ class FlatpakLauncher(private val context: Context) {
         helpers.writeFiles(
             SessionHelpers.Files(
                 password, wayvncLogin = plan.wayland && externalViewer, titleBars = userSettings?.windowTitleBars ?: true,
+                firstWindowOnly = plan.xwaylandApp,
                 darkDecorations = isDarkTheme(userSettings),
                 pulseScript = if (audio) PulseScript.text(outputRate, microphone, micRate) else null,
                 busArgs = SessionBus.proxyArgs(
@@ -542,6 +544,7 @@ class FlatpakLauncher(private val context: Context) {
                         shareClipboard = settings.sharesClipboard,
                         outputRefresh = frameRate.takeIf { plan.wayland && it <= SessionScript.MAX_OUTPUT_REFRESH },
                         directFrames = plan.wayland && userSettings?.wayvncFrames != true,
+                        maximizeNewWindows = plan.xwaylandApp,
                     ),
                 )
                 val code = app.waitFor()
@@ -715,6 +718,8 @@ class FlatpakLauncher(private val context: Context) {
      * Never reset: a second check (after extra data) finds no swap, and must not hide the first's.
      */
     private var swapRemoved = false
+    /** [prepareElectron] built the swap and recorded its baseline just now: this launch's check skips it. */
+    private var swapBaselined = false
 
     /** Asks before preparing the Electron swap [result] needs, or says why none can work. [changed]: the earlier one was removed by the file check. */
     private fun offerElectron(appId: String, result: PlanResult.ElectronSwapNeeded, changed: Boolean = false) = SessionController.offerElectron(
@@ -780,7 +785,7 @@ class FlatpakLauncher(private val context: Context) {
         val swapName = "Electron ($appId)"
         val (problems, swapDiff) = try {
             val problems = guard.verify(appId, onProgress = { ref, done, total -> progress(ref.name, done, total) }, cancelled = stop)
-            problems to if (stop()) null else guard.verifySwap(appId, onProgress = { done, total -> progress(swapName, done, total) }, cancelled = stop)
+            problems to if (stop() || swapBaselined) null else guard.verifySwap(appId, onProgress = { done, total -> progress(swapName, done, total) }, cancelled = stop)
         } finally {
             checking.set(false)
             SessionController.onSkipFileCheck = null

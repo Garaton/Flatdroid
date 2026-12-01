@@ -399,11 +399,13 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
         // that also takes Wayland is X11 only with Force X11: shown, off until then.
         if (!app.terminal && (app.waylandAndX11 || !app.wayland)) {
             SwitchRow(
-                s.settings.standaloneX(s.env.externalViewer), { v -> s.editSettings { copy(standaloneXChoice = v) } },
+                s.settings.standaloneX(s.env.externalViewer),
+                { v -> s.editSettings { copy(standaloneXChoice = v.takeIf { it != s.env.externalViewer }) } },
                 stringResource(R.string.app_settings_standalone_x),
                 stringResource(R.string.app_settings_standalone_x_hint),
                 enabled = forcedX11 || !app.wayland,
                 developer = true,
+                onReset = if (s.settings.standaloneXChoice != null) ({ s.editSettings { copy(standaloneXChoice = null) } }) else null,
             )
         }
         // A Wayland session's own X11, for programs the app starts that take only X11.

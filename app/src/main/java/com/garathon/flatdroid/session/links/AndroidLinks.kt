@@ -10,7 +10,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.provider.DocumentsContract
 import android.system.Os
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
@@ -74,12 +73,11 @@ class AndroidLinks(private val context: Context, private val log: (String) -> Un
             log("[flatdroid] the app asked to show a folder Android's Files app can't open")
             return false
         }
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(DocumentsContract.buildDocumentUri(authority, document), DocumentsContract.Document.MIME_TYPE_DIR)
-        return show(intent, "a folder")
+        return show(FolderDocuments.view(authority, document), "a folder")
     }
 
-    // Os.fcntlInt: present (hidden) from Android 7.0, public from 11. Android 9 and 10 may refuse
-    // hidden calls (verify): then it fails, and the file counts as not opened for writing.
+    // Os.fcntlInt: present (hidden) from Android 7.0, public from 11. Android 9 and 10 refuse the
+    // hidden call (NoSuchMethodError, caught): the file then counts as not opened for writing.
     @SuppressLint("NewApi")
     private fun openedForWriting(fd: FileDescriptor): Boolean {
         val flags = runCatching { Os.fcntlInt(fd, OsConstants.F_GETFL, 0) }.getOrNull() ?: return false

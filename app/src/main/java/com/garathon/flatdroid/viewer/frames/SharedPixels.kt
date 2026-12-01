@@ -8,7 +8,7 @@ import java.io.IOException
 /**
  * The shared frame before Android 10 (native/fdshare/fdshare.c): mapped here, and each changed area
  * copied into the framebuffer's pixels, blue and red swapped for an XRGB8888 frame, which
- * [TileFrames] then draws as it does an RFB update's. (verify: prototype.)
+ * [TileFrames] then draws as it does an RFB update's.
  */
 class SharedPixels private constructor() : SharedFrame {
     private var pixels = 0L
@@ -58,7 +58,6 @@ class SharedPixels private constructor() : SharedFrame {
         }
 
         fun unmap(pixels: Long, size: Long) = release(pixels, size)
-
 
         @JvmStatic private external fun create(size: Long, memfd: Boolean, out: LongArray): Boolean
         @JvmStatic private external fun release(pixels: Long, size: Long)

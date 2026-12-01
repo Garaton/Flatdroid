@@ -115,8 +115,12 @@ class GuestFilesTest {
         assertTrue("<maximizedDecoration>none</maximizedDecoration>" in rc)
         assertFalse("serverDecoration" in rc)
         assertFalse("maximizedDecoration" in GuestFiles.labwcRc(titleBars = true))
-        // Only the first window is maximised.
-        assertTrue("<windowRule identifier=\"*\" type=\"normal\" matchOnce=\"true\"><action name=\"Maximize\"/></windowRule>" in rc)
+        // Every normal window is maximised; for an X11 app on Xwayland only the first.
+        assertTrue("<windowRule identifier=\"*\" type=\"normal\"><action name=\"Maximize\"/></windowRule>" in rc)
+        assertTrue(
+            "<windowRule identifier=\"*\" type=\"normal\" matchOnce=\"true\"><action name=\"Maximize\"/></windowRule>" in
+                GuestFiles.labwcRc(titleBars = false, firstWindowOnly = true),
+        )
         // The empty desktop only brings minimised windows back: no window list with its desktops, no default menu.
         assertFalse("client-list-combined-menu" in rc)
         assertTrue("<context name=\"Root\"><mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/><then><action name=\"Focus\"/>" in rc)

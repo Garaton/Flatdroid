@@ -89,4 +89,16 @@ class WaylandWireTest {
         assertEquals(codes.size, codes.toSet().size)
         assert(codes.none { it in listOf(44, 29, 57) } && codes.all { it in 1..247 })
     }
+
+    @Test
+    fun aCutCopyEndsWithWholeCharacters() {
+        val text = "a€😀".toByteArray()
+        assertEquals(text.size, WaylandWire.wholeUtf8(text))
+        // € (3 bytes) cut after 1 or 2 of them; 😀 (4 bytes) after 1 to 3.
+        assertEquals(1, WaylandWire.wholeUtf8(text.copyOf(2)))
+        assertEquals(1, WaylandWire.wholeUtf8(text.copyOf(3)))
+        for (cut in 5..7) assertEquals(4, WaylandWire.wholeUtf8(text.copyOf(cut)))
+        assertEquals(0, WaylandWire.wholeUtf8(ByteArray(0)))
+        assertEquals(3, WaylandWire.wholeUtf8("abc".toByteArray()))
+    }
 }

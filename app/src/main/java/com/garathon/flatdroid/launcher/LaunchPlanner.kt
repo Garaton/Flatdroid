@@ -161,6 +161,12 @@ data class LaunchPlan(
     val wayland: Boolean = false,
     /** The Wayland session also offers X11 through Xwayland ([LaunchOptions.xwayland]). */
     val xwayland: Boolean = false,
+    /**
+     * An X11 app (only X11, or Force X11) on the Wayland session's Xwayland: the compositor maximises
+     * only its first window, and the viewer its later main windows, since the compositor takes an X11
+     * child window that says it is normal for a main one. Wayland apps have every normal window maximised.
+     */
+    val xwaylandApp: Boolean = false,
     /** The session takes the Interface size: false for an app whose only window system is Xwayland. */
     val scales: Boolean = true,
     /**
@@ -408,6 +414,7 @@ class LaunchPlanner(
                 zypakStandIn = zypakStandIn,
                 wayland = waylandSession,
                 xwayland = xwayland,
+                xwaylandApp = x11App && waylandSession,
                 // The compositor can't scale X11 windows, only stretch them (blurred), and its scale is
                 // one for every window: an X11 app on Xwayland is drawn at 100%, a Wayland app that
                 // offers Xwayland keeps the Interface size for its own windows.

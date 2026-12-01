@@ -77,7 +77,7 @@ object ViewerConnection {
     private var path: String? = null
     private var socket: LocalSocket? = null
     @Volatile private var client: RfbClient? = null
-    /** Frames straight from the compositor, without wayvnc (debug builds' prototype: [ViewerDebug.frameSource]). */
+    /** Frames straight from the compositor, without wayvnc. */
     @Volatile private var direct: WaylandFrames? = null
     /** [client] or [direct]: what frames and input go through. */
     @Volatile private var display: Display? = null
@@ -98,13 +98,14 @@ object ViewerConnection {
      * [waylandSocket]) a [WaylandClient] there also carries Android's text, if [shareClipboard],
      * and keeps the output at [outputRefresh] (per second; null to leave it). With [directFrames]
      * the frames come straight from the compositor there ([WaylandFrames]) and [socketPath] is only
-     * the session's name. [appId]'s touch scroll speed as last measured ([ScrollSpeed]) is read from
-     * [cacheDir]. Main thread.
+     * the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose later main windows
+     * the [WaylandClient] maximises. [appId]'s touch scroll speed as last measured ([ScrollSpeed]) is
+     * read from [cacheDir]. Main thread.
      */
     fun open(
         socketPath: String, cacheDir: File, waylandSocket: String? = null,
         shareClipboard: Boolean = false, outputRefresh: Int? = null, appId: String? = null,
-        directFrames: Boolean = false,
+        directFrames: Boolean = false, maximizeNewWindows: Boolean = false,
     ) {
         if (path == socketPath && display != null) return
         close()
@@ -123,6 +124,7 @@ object ViewerConnection {
             WaylandClient(
                 socket, ::androidText.takeIf { shareClipboard }, outputRefresh?.let { it * 1000 }, cacheDir,
                 onWindows = HiddenPause::windows.takeIf { HiddenPause.attached }, typesAll = direct,
+                maximizeNewWindows = maximizeNewWindows,
                 // Without wayvnc the app's copies come through this client too.
                 onCopied = { text: String -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboard(text) }; Unit }.takeIf { direct && shareClipboard },
             ).apply { start() }
@@ -130,7 +132,7 @@ object ViewerConnection {
         copiesFrom = input
         waylandClient = input
         sender = Executors.newSingleThreadExecutor()
-        if (direct && waylandSocket != null && input != null) {
+        if (direct && input != null) {
             // memfd unless a debug build is told otherwise; ashmem where the kernel has no memfd.
             val memfd = ViewerDebug.memfdFrames(cacheDir)
             Thread({ readDirect(waylandSocket, memfd, cacheDir, input) }, "viewer-reader").start()
@@ -247,7 +249,6 @@ object ViewerConnection {
                         main.post { frameArrived(client) }
                     }
                 }
-
 
                 override fun pointerMoved(x: Int, y: Int) {
                     pointerX = x

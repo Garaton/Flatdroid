@@ -27,6 +27,7 @@ import com.garathon.flatdroid.flatpak.InstalledApps
 import com.garathon.flatdroid.settings.HomeMode
 import com.garathon.flatdroid.settings.UserSettingsStore
 import com.garathon.flatdroid.setup.SetupController
+import com.garathon.flatdroid.storage.FolderDocuments
 import com.garathon.flatdroid.storage.HomesProvider
 import com.garathon.flatdroid.storage.Names
 import com.garathon.flatdroid.storage.tasks.ImportTarget
@@ -369,8 +370,7 @@ class StorageFlows(
     /** Opens [appId]'s app home in Android's Files app, through Flatdroid's documents provider. */
     fun openHomeInFiles(appId: String) {
         if (runningApp(appId)) return
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(DocumentsContract.buildDocumentUri(HomesProvider.AUTHORITY, appId), DocumentsContract.Document.MIME_TYPE_DIR)
+        val intent = FolderDocuments.view(HomesProvider.AUTHORITY, appId)
         try {
             activity.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
@@ -627,7 +627,10 @@ class StorageFlows(
         }
     }
 
-    /** Whether [appId] runs: then says so, and the caller does nothing (verify: not seen on a phone). */
+    /**
+     * Whether [appId] runs: then says so, and the caller does nothing. A backstop: a running app's
+     * settings can't be opened, so the screens never reach it.
+     */
     private fun runningApp(appId: String): Boolean {
         if (SessionController.ui.value.state.appIdOrNull != appId) return false
         Toast.makeText(activity, R.string.storage_app_running, Toast.LENGTH_LONG).show()
@@ -638,8 +641,8 @@ class StorageFlows(
         /** The actions that read an app's files, which a running app could swap for links meanwhile. */
         val READS_FILES = setOf(StorageAction.DOWNLOAD_FROM_HOME, StorageAction.EXPORT_HOME, StorageAction.EXPORT_SETTINGS)
 
-        /** Internal storage's Download folder, where the save picker opens (verify: a zip export's picker opening there). */
-        val DOWNLOAD: Uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download")
+        /** Internal storage's Download folder, where the save picker opens (Android 8 and later). */
+        val DOWNLOAD: Uri = DocumentsContract.buildDocumentUri(FolderDocuments.EXTERNAL_STORAGE_AUTHORITY, "primary:Download")
         const val KEY_EXPORT_QUESTION = "exportQuestion."
         const val KEY_EXPORT_TARGET = "exportTarget."
         const val KEY_EXPORT_SOURCES = "exportSources"

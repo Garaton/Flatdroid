@@ -16,7 +16,7 @@ TALLOC_SHA256=912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007
 API=24
 PAGE_SIZE=16384
 # proot falls back to <this>/loader when PROOT_LOADER is unset; the app always sets it.
-# No 32-bit loader is shipped, so 32-bit executables fail to start (verify).
+# No 32-bit loader is shipped, so 32-bit executables fail to start (SIGBUS).
 NO_LOADER_DIR=/proc/self/flatdroid-no-loader
 
 [ $# -eq 4 ] || { echo "usage: $0 <abi> <ndk dir> <work dir> <output dir>" >&2; exit 2; }

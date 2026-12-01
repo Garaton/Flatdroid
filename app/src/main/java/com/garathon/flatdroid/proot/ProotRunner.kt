@@ -94,7 +94,7 @@ object ProotRunner {
     /**
      * Starts [invocation]; [stdin] is written and closed. Without [stdin] the input is /dev/null, as
      * a desktop starts apps: some read a pipe on their input as data to work on (a QR scanner
-     * decoding an image from it, say). Android 7 can't redirect, so there it is an empty pipe (verify).
+     * decoding an image from it, say). Android 7 can't redirect, so there it is an empty pipe.
      */
     @SuppressLint("NewApi") // The redirects run only from Android 8 (the SDK_INT checks below), which lint doesn't follow.
     fun start(

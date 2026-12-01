@@ -38,8 +38,8 @@ enum class AlpineShellUser(val key: String) {
  * ([SessionHelpers]), and a login shell in Alpine's root on foot's terminal, as [AlpineShellUser]
  * says. The shell sees all of Alpine, Flatpak's installation included. fdsec hands it the
  * terminal, behind its filter unless the developer setting turns it off. The session's Wayland
- * socket is in its root too, so a graphical Alpine program started from it shows in the session
- * (verify). Blocking; interrupting the thread ends the shell and the helpers.
+ * socket is in its root too, so a graphical Alpine program started from it shows in the session.
+ * Blocking; interrupting the thread ends the shell and the helpers.
  */
 class AlpineShell(private val context: Context) {
     private val env = AlpineEnvironment.get(context)

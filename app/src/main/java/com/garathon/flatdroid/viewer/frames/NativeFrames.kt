@@ -108,13 +108,14 @@ class NativeFrames private constructor(private val descriptor: ParcelFileDescrip
         postMeter?.invoke(System.nanoTime() - start)
     }
 
+    /** The pixels stay in the shared frame, shown from there: no framebuffer copy. */
+    override val keepsPixels get() = false
+
     /**
      * The frame becomes [width]×[height] of shared memory, all black: the descriptor the compositor
      * copies frames into ([memfd], else ashmem), as RGBX or, with [bgra], as XRGB8888's bytes (blue
      * first). The caller closes it once sent. Reading thread.
      */
-    override val keepsPixels get() = false
-
     override fun share(width: Int, height: Int, memfd: Boolean, bgra: Boolean): ParcelFileDescriptor {
         val fd = share(frame, width, height, memfd, bgra)
         if (fd < 0) throw IOException("no shared memory for a ${width}x$height screen")
@@ -142,7 +143,7 @@ class NativeFrames private constructor(private val descriptor: ParcelFileDescrip
     override fun useSurface(surface: SurfaceView?): Boolean {
         control?.let { old ->
             // Off screen first: the compositor lets go of the queue's buffers, so a post waiting
-            // for one returns and the window can be let go (verify under heavy updates).
+            // for one returns and the window can be let go (checked at 8 full frames a second; verify under heavier updates).
             SurfaceControl.Transaction().reparent(old, null).apply()
             attach(frame, null)
             old.release()

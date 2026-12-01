@@ -54,7 +54,7 @@
  * Android refuses every app, so the program can't start ("cannot enable executable stack").
  * That one call (mprotect with read, write, exec and grows-down, which only the loader asks for)
  * succeeds without doing anything: the stack stays as it was, not executable. Code that really
- * runs on the stack then crashes there (verify).
+ * runs on the stack then crashes there (SIGSEGV).
  *
  * The check: a rule only this filter has answers getpriority(CHECK_WHICH, 0) with CHECK_ERRNO
  * (the kernel itself would say EINVAL); where the kernel reports Seccomp_filters (5.9 and

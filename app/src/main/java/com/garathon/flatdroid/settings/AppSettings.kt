@@ -205,14 +205,15 @@ data class AppSettings(
     /**
      * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
      * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting; null
-     * follows [defaults] ([offersX11]; a missing key, as before it had a default, is null). X11 programs can ask for the clipboard at any time, not only
-     * when pasting.
+     * follows [defaults] ([offersX11]; a missing key, as before it had a default, is null). X11
+     * programs can ask for the clipboard at any time, not only when pasting.
      */
     val xwayland: Boolean? = null,
     /**
      * An X11 app (one that takes only X11, or set to Force X11) runs on its own X server (Xvnc and
      * Openbox) instead of Xwayland in a Wayland session. A developer setting. Null, until the user
-     * sets it: on while an external VNC viewer is ([standaloneX]), as it is without developer options.
+     * sets it, or set back to what it follows: on while an external VNC viewer is ([standaloneX]),
+     * as it is without developer options.
      */
     val standaloneXChoice: Boolean? = null,
     /** On Wayland, how large the app draws everything, in percent ([INTERFACE_SIZES]); X11 apps keep their size. Null follows [defaults] ([interfaceSize]). */
