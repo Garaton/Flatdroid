@@ -44,6 +44,35 @@ class AppSettingsTest {
     }
 
     @Test
+    fun x11OnWaylandFollowsTheLevelUntilSet() {
+        val file = File(tmp.root, "w.properties")
+        val hardened = SecurityLevel.HARDENED.settings.appDefaults
+        // Never set (also the old files, which kept only "true"): on, but off where permissions wait for the user.
+        assertTrue(AppSettingsStore(file).load().offersX11)
+        assertFalse(AppSettingsStore(file, hardened).load().offersX11)
+        file.writeText("display.xwayland=true\n")
+        assertTrue(AppSettingsStore(file, hardened).load().offersX11)
+        AppSettingsStore(file).save(AppSettings(xwayland = false))
+        assertEquals(false, AppSettingsStore(file).load().xwayland)
+        assertFalse(AppSettingsStore(file).load().offersX11)
+    }
+
+    @Test
+    fun x11IsOfferedUnlessPermissionsWaitForTheUserUntilSet() {
+        val file = File(tmp.root, "xw.properties")
+        val hardened = SecurityLevel.HARDENED.settings.appDefaults
+        // Never set, as on installs from before it had a default: the security level decides.
+        assertTrue(AppSettingsStore(file).load().offersX11)
+        assertFalse(AppSettingsStore(file, hardened).load().offersX11)
+        // Set either way, it stays so whatever the level.
+        for (choice in listOf(true, false)) {
+            AppSettingsStore(file).save(AppSettings(xwayland = choice))
+            assertEquals(choice, AppSettingsStore(file).load().offersX11)
+            assertEquals(choice, AppSettingsStore(file, hardened).load().offersX11)
+        }
+    }
+
+    @Test
     fun standaloneXFollowsTheExternalViewerUntilSet() {
         val store = AppSettingsStore(File(tmp.root, "x.properties"))
         val unset = store.load()

@@ -64,6 +64,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private val addedModifiers = HashMap<Int, List<Int>>()
     var onClipboard: ((String) -> Unit)? = null
     var onClipboardRequested: (() -> String?)? = null
+    var onBeforePaste: (() -> Unit)? = null
     /** A keyboard committed more text than is typed as keys ([MAX_TYPED]). */
     var onLongText: ((String) -> Unit)? = null
     /** Three fingers tapped (the soft keyboard opens or closes). */
@@ -494,6 +495,10 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     override fun clipboardText(): String? = onClipboardRequested?.invoke()
+
+    override fun beforePaste() {
+        onBeforePaste?.invoke()
+    }
 
     override fun zoomTo(zoom: Float) {
         if (frameWidth == 0) return

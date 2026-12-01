@@ -54,22 +54,44 @@ object WaylandWire {
     private fun int(value: Int) = ByteBuffer.allocate(4).order(ORDER).putInt(value).array()
 
     /**
-     * An XKB keymap with [keysyms], each on its own key: key code 9 (Wayland's 1) for the first.
-     * Shift, Control, Alt and Super keys among them also set their modifier.
+     * A virtual keyboard's keys. A US keyboard's keysyms are on their own keys (Linux's key codes,
+     * with Shift's level), so apps that go by the key rather than the character get the right one:
+     * shortcuts matched by key (Electron apps' Ctrl+Z), games that steer by key position. Any other
+     * keysym is [add]ed on a free code, until those run out.
      */
-    fun keymap(keysyms: List<Int>): String {
-        val codes = keysyms.indices.joinToString("") { "<K${it + 1}> = ${it + 9}; " }
-        val symbols = keysyms.withIndex().joinToString("") { (i, keysym) -> "key <K${i + 1}> {[ 0x${keysym.toString(16)} ]}; " }
-        val modifiers = MODIFIERS.entries.joinToString("") { (modifier, keys) ->
-            val on = keysyms.withIndex().filter { it.value in keys }.joinToString(", ") { "<K${it.index + 1}>" }
-            if (on.isEmpty()) "" else "modifier_map $modifier { $on }; "
+    class Keymap {
+        private val extras = ArrayList<Int>()
+
+        /** [keysym]'s key code (Wayland's, Linux's) and level (1: with Shift), or null without one yet. */
+        fun key(keysym: Int): Pair<Int, Int>? =
+            US[keysym] ?: extras.indexOf(keysym).takeIf { it >= 0 }?.let { FREE_CODES[it] to 0 }
+
+        /** Puts [keysym] on a free code; with none left the others added before are dropped. */
+        fun add(keysym: Int) {
+            if (extras.size >= FREE_CODES.size) extras.clear()
+            extras += keysym
         }
-        return "xkb_keymap {\n" +
-            "xkb_keycodes \"flatdroid\" { minimum = 8; maximum = 255; $codes};\n" +
-            "xkb_types \"flatdroid\" { include \"complete\" };\n" +
-            "xkb_compatibility \"flatdroid\" { include \"complete\" };\n" +
-            "xkb_symbols \"flatdroid\" { $symbols$modifiers};\n" +
-            "};\n"
+
+        /** The keymap in XKB's text, each key named by its code; modifier keys set their modifier. */
+        fun text(): String {
+            val keys = US_KEYS.map { (code, levels) -> code to levels } + extras.mapIndexed { i, keysym -> FREE_CODES[i] to listOf(keysym) }
+            val codes = keys.joinToString("") { (code, _) -> "<K$code> = ${code + 8}; " }
+            // TWO_LEVEL, not the alphabetic type Caps Lock would turn: Android already applied it.
+            val symbols = keys.joinToString("") { (code, levels) ->
+                val type = if (levels.size == 2) "type = \"TWO_LEVEL\", " else ""
+                "key <K$code> { $type[ ${levels.joinToString(", ") { "0x" + it.toString(16) }} ] }; "
+            }
+            val modifiers = MODIFIERS.entries.joinToString("") { (modifier, keysyms) ->
+                val on = keys.filter { (_, levels) -> levels[0] in keysyms }.joinToString(", ") { "<K${it.first}>" }
+                if (on.isEmpty()) "" else "modifier_map $modifier { $on }; "
+            }
+            return "xkb_keymap {\n" +
+                "xkb_keycodes \"flatdroid\" { minimum = 8; maximum = 255; $codes};\n" +
+                "xkb_types \"flatdroid\" { include \"complete\" };\n" +
+                "xkb_compatibility \"flatdroid\" { include \"complete\" };\n" +
+                "xkb_symbols \"flatdroid\" { $symbols$modifiers};\n" +
+                "};\n"
+        }
     }
 
     /** The modifier keys' keysyms: Shift, Control, Alt (and Meta), Super. */
@@ -78,14 +100,41 @@ object WaylandWire {
         "Mod1" to setOf(0xffe9, 0xffea, 0xffe7, 0xffe8), "Mod4" to setOf(0xffeb, 0xffec),
     )
 
+    /** A US keyboard: Linux's key code, and the keysyms without and with Shift. */
+    private val US_KEYS: List<Pair<Int, List<Int>>> = buildList {
+        fun row(firstCode: Int, plain: String, shifted: String) =
+            plain.forEachIndexed { i, c -> add(firstCode + i to listOf(c.code, shifted[i].code)) }
+        row(2, "1234567890-=", "!@#$%^&*()_+")
+        row(16, "qwertyuiop[]", "QWERTYUIOP{}")
+        row(30, "asdfghjkl;'`", "ASDFGHJKL:\"~")
+        row(43, "\\zxcvbnm,./", "|ZXCVBNM<>?")
+        add(57 to listOf(0x20))
+        for ((code, keysym) in listOf(
+            1 to 0xff1b, 14 to 0xff08, 15 to 0xff09, 28 to 0xff0d, // Escape, BackSpace, Tab, Return
+            29 to 0xffe3, 42 to 0xffe1, 54 to 0xffe2, 56 to 0xffe9, // Control_L, Shift_L, Shift_R, Alt_L
+            97 to 0xffe4, 100 to 0xffea, 125 to 0xffeb, 126 to 0xffec, // Control_R, Alt_R, Super_L, Super_R
+            102 to 0xff50, 103 to 0xff52, 104 to 0xff55, 105 to 0xff51, // Home, Up, Prior, Left
+            106 to 0xff53, 107 to 0xff57, 108 to 0xff54, 109 to 0xff56, // Right, End, Down, Next
+            110 to 0xff63, 111 to 0xffff, 99 to 0xff61, 119 to 0xff13, 127 to 0xff67, // Insert, Delete, Print, Pause, Menu
+        )) add(code to listOf(keysym))
+        for (i in 0 until 10) add(59 + i to listOf(0xffbe + i)) // F1 to F10
+        add(87 to listOf(0xffc8)) // F11
+        add(88 to listOf(0xffc9)) // F12
+    }
+
+    /** Each US keysym's key code and level. */
+    private val US: Map<Int, Pair<Int, Int>> = buildMap {
+        for ((code, levels) in US_KEYS) levels.forEachIndexed { level, keysym -> put(keysym, code to level) }
+    }
+
     /**
-     * What a keyboard that types everything starts with ([WaylandClient]'s `typesAll`): printable
-     * ASCII, the modifiers, editing and movement keys, F1 to F12. Others are added as typed, which
-     * resets the modifiers held.
+     * Codes no US key has, for other keysyms: F13 to F24 and codes Linux leaves unused first, keys
+     * with an action of their own (media, power) last (verify that no app acts on the code alone).
      */
-    val COMMON_KEYSYMS: List<Int> = (0x20..0x7e).toList() + MODIFIERS.values.flatten() +
-        listOf(0xff08, 0xff09, 0xff0d, 0xff1b, 0xffff, 0xff50, 0xff51, 0xff52, 0xff53, 0xff54, 0xff55, 0xff56, 0xff57, 0xff63) +
-        (0xffbe..0xffc9).toList()
+    private val FREE_CODES: List<Int> = run {
+        val taken = US_KEYS.map { it.first }.toSet()
+        ((183..194) + (195..199) + 84 + (120..182) + (1..247)).distinct().filter { it !in taken }
+    }
 
     /** A received message: its [body] holds the arguments. */
     class Event(val target: Int, val opcode: Int, val body: ByteBuffer) {
@@ -98,6 +147,13 @@ object WaylandWire {
             val bytes = ByteArray(length - 1).also(body::get)
             body.position(body.position() + 1 + (4 - length % 4) % 4)
             return String(bytes)
+        }
+
+        /** An array argument, as its 32-bit values. */
+        fun ints(): List<Int> {
+            val length = body.getInt()
+            if (length < 0 || length > body.remaining() || length % 4 != 0) throw IOException("bad Wayland array")
+            return List(length / 4) { body.getInt() }
         }
     }
 
@@ -136,7 +192,7 @@ object WaylandWire {
  *   after one, [outputResized] sets [refresh] (mHz) again. While nobody looks ([hidden]) it is 1 Hz:
  *   apps that draw when the compositor asks then draw about once a second.
  * - **Characters outside wayvnc's keymap:** it drops those. [key] presses them on a virtual keyboard
- *   of its own, whose keymap holds what has been typed so far.
+ *   of its own ([WaylandWire.Keymap]: a US keyboard, and what else has been typed so far).
  * - **Touch scrolling in small steps:** RFB has only wheel notches. [scroll] moves a virtual pointer of
  *   its own and scrolls as a touchpad does (axis source finger), in steps of [SCROLL_STEP] of the
  *   app's pixels, [scrollEnd] when the scroll stops. What a step does is up to the app (GTK 4 moves
@@ -144,6 +200,12 @@ object WaylandWire {
  * - **How many windows are open:** the compositor's list of toplevels (`ext_foreign_toplevel_list_v1`)
  *   is followed, and [onWindows] gets the count once the windows already there were listed, then at
  *   each change. Windows are counted, not seen: one minimised or off screen counts.
+ * - **Main windows maximised and in front:** a window that opens later with no parent (not one
+ *   already open when this client connects) is maximised and activated through the compositor's
+ *   window management (`zwlr_foreign_toplevel_manager_v1`): the compositor's rule maximises only
+ *   the first window, as it takes an X11 child window that says it is normal for a main one, and a
+ *   window opened by another (a launcher's game) could open behind it. A window with no parent
+ *   that is a dialog or a splash screen is maximised too (verify how often apps open those).
  */
 class WaylandClient(
     private val socketPath: String,
@@ -151,11 +213,7 @@ class WaylandClient(
     private val refresh: Int?,
     private val keymapDir: File,
     private val onWindows: ((Int) -> Unit)? = null,
-    /**
-     * Every key and the pointer go through this client: no VNC server takes them (frames straight
-     * from the compositor). The keyboard starts with [WaylandWire.COMMON_KEYSYMS] mapped, so a
-     * modifier held isn't reset by a new keymap.
-     */
+    /** Every key and the pointer go through this client: no VNC server takes them (frames straight from the compositor). */
     private val typesAll: Boolean = false,
     /**
      * Where no VNC server takes the app's copies ([typesAll]): the text an app copied, read here
@@ -221,8 +279,7 @@ class WaylandClient(
     private var pointerButtons = 0
     /** The output's scale (Interface size), from its head. */
     @Volatile private var outputScale = 1f
-    /** The keymap's keysyms: each on the key code of its index + 1. */
-    private var mapped = emptyList<Int>()
+    private val keymap = WaylandWire.Keymap()
     /** The modifier keys held: the compositor keeps no state for a virtual keyboard, the client sends it. */
     private val held = HashSet<Int>()
 
@@ -233,6 +290,22 @@ class WaylandClient(
     private val windows = HashSet<Int>()
     /** The windows that were there at the start have been listed: [onWindows] now follows every change. */
     private var windowsKnown = false
+
+    private var managerName = 0
+    private var managerVersion = 0
+    private var manager = 0
+    private var managerSync = 0
+    /** The windows open when the manager was bound have been listed: later ones are new. */
+    private var managerListed = false
+    /** The compositor's handles of the windows now open, and what it said of each. */
+    private val handles = HashMap<Int, Handle>()
+
+    private class Handle(val new: Boolean) {
+        var parent = 0
+        var maximized = false
+        var fullscreen = false
+        var placed = false
+    }
 
     fun start() {
         Thread({ run() }, "wayland-client").apply { isDaemon = true }.start()
@@ -273,27 +346,34 @@ class WaylandClient(
 
     /** [keysym] is pressed or released on the virtual keyboard. */
     fun key(down: Boolean, keysym: Int) = post {
-        if (keyboards == 0 || (!down && keysym !in mapped)) return@post
-        if (keyboard == 0) {
-            keyboard = id()
-            send(WaylandWire.message(keyboards, KEYBOARDS_CREATE, seat, keyboard))
-        }
-        if (keysym !in mapped) {
-            // Full: start again, with the common keys where every key goes through here.
-            mapped = (if (mapped.size < MAX_KEYS) mapped else if (typesAll) WaylandWire.COMMON_KEYSYMS else emptyList()) + keysym
+        if (keyboards == 0 || (!down && keymap.key(keysym) == null)) return@post
+        ensureKeyboard()
+        val (code, level) = keymap.key(keysym) ?: run {
+            keymap.add(keysym)
             sendKeymap()
+            keymap.key(keysym) ?: return@post
         }
-        val code = mapped.indexOf(keysym) + 1
+        // A character on Shift's level typed without Shift (a soft keyboard's capital): Shift for this press alone.
+        val shift = down && level == 1 && held.none { it in SHIFTS }
+        if (shift) sendModifiers(MODIFIER_MASKS.getValue("Shift"))
         send(WaylandWire.message(keyboard, KEYBOARD_KEY, SystemClock.uptimeMillis().toInt(), code, if (down) 1 else 0))
+        if (shift) sendModifiers()
         if (WaylandWire.MODIFIERS.values.any { keysym in it }) {
             if (down) held += keysym else held -= keysym
             sendModifiers()
         }
     }
 
-    /** The modifiers [held], as XKB's real modifier mask (Shift 1, Control 4, Mod1 8, Mod4 64). */
-    private fun sendModifiers() {
-        var mask = 0
+    private fun ensureKeyboard() {
+        if (keyboard != 0) return
+        keyboard = id()
+        send(WaylandWire.message(keyboards, KEYBOARDS_CREATE, seat, keyboard))
+        sendKeymap()
+    }
+
+    /** The modifiers [held] and [extra], as XKB's real modifier mask (Shift 1, Control 4, Mod1 8, Mod4 64). */
+    private fun sendModifiers(extra: Int = 0) {
+        var mask = extra
         for ((modifier, keys) in WaylandWire.MODIFIERS) if (held.any { it in keys }) mask = mask or (MODIFIER_MASKS[modifier] ?: 0)
         send(WaylandWire.message(keyboard, KEYBOARD_MODIFIERS, mask, 0, 0, 0))
     }
@@ -465,6 +545,10 @@ class WaylandClient(
                     type == KEYBOARD_MANAGER -> keyboardName = name
                     type == POINTER_MANAGER -> pointerName = name
                     type == TOPLEVEL_LIST -> toplevelsName = name
+                    type == TOPLEVEL_MANAGER -> {
+                        managerName = name
+                        managerVersion = event.int()
+                    }
                     type in CLIPBOARD_MANAGERS && (clipboardName == 0 || type == CLIPBOARD_MANAGERS[0]) -> {
                         clipboardName = name
                         clipboardInterface = type
@@ -472,6 +556,13 @@ class WaylandClient(
                 }
             }
             event.target == syncCallback -> bind()
+            event.target == managerSync && managerSync != 0 -> managerListed = true
+            event.target == manager && manager != 0 && event.opcode == MANAGER_TOPLEVEL -> {
+                val handle = event.int()
+                if (handles.size >= MAX_WINDOWS) throw IOException("too many windows")
+                handles[handle] = Handle(new = managerListed)
+            }
+            event.target in handles -> handleEvent(event)
             event.target == toplevelsSync && toplevelsSync != 0 -> {
                 windowsKnown = true
                 reportWindows()
@@ -585,6 +676,31 @@ class WaylandClient(
         }
     }
 
+    /** What the compositor says of one of its windows ([handles]); a new main window is placed once it has said all. */
+    private fun handleEvent(event: WaylandWire.Event) {
+        val handle = handles[event.target] ?: return
+        when (event.opcode) {
+            HANDLE_STATE -> {
+                val states = event.ints()
+                handle.maximized = STATE_MAXIMIZED in states
+                handle.fullscreen = STATE_FULLSCREEN in states
+            }
+            HANDLE_PARENT -> handle.parent = event.int()
+            HANDLE_DONE -> if (handle.new && !handle.placed) {
+                handle.placed = true
+                if (handle.parent == 0) {
+                    DebugLog.i("Wayland client: a new main window, maximised and activated")
+                    if (!handle.maximized && !handle.fullscreen) send(WaylandWire.message(event.target, HANDLE_SET_MAXIMIZED))
+                    send(WaylandWire.message(event.target, HANDLE_ACTIVATE, seat))
+                }
+            }
+            HANDLE_CLOSED -> {
+                handles -= event.target
+                send(WaylandWire.message(event.target, HANDLE_DESTROY))
+            }
+        }
+    }
+
     private fun reportWindows() {
         DebugLog.i { "Wayland client: ${windows.size} windows" }
         onWindows?.invoke(windows.size)
@@ -611,12 +727,7 @@ class WaylandClient(
             keyboards = id()
             bind(keyboardName, KEYBOARD_MANAGER, keyboards)
             canType = true
-            if (typesAll) {
-                keyboard = id()
-                send(WaylandWire.message(keyboards, KEYBOARDS_CREATE, seat, keyboard))
-                mapped = WaylandWire.COMMON_KEYSYMS
-                sendKeymap()
-            }
+            if (typesAll) ensureKeyboard()
         }
         if (seat != 0 && pointerName != 0) {
             pointers = id()
@@ -633,13 +744,21 @@ class WaylandClient(
             toplevelsSync = id()
             send(WaylandWire.message(DISPLAY, DISPLAY_SYNC, toplevelsSync))
         }
+        if (seat != 0 && managerName != 0 && managerVersion >= MANAGER_VERSION) {
+            manager = id()
+            bind(managerName, TOPLEVEL_MANAGER, manager, MANAGER_VERSION)
+            // The windows already open come first, then this answer: those after it are new.
+            managerSync = id()
+            send(WaylandWire.message(DISPLAY, DISPLAY_SYNC, managerSync))
+        }
         if (pending) {
             pending = false
             offer()
         }
     }
 
-    private fun bind(name: Int, type: String, id: Int) = send(WaylandWire.message(REGISTRY, REGISTRY_BIND, name, type, 1, id))
+    private fun bind(name: Int, type: String, id: Int, version: Int = 1) =
+        send(WaylandWire.message(REGISTRY, REGISTRY_BIND, name, type, version, id))
 
     /** An app asks for the text of [from], on the next descriptor received; from an old source it gets none. */
     private fun paste(from: Int) {
@@ -677,10 +796,9 @@ class WaylandClient(
         send(WaylandWire.message(configuration, CONFIGURATION_APPLY))
     }
 
+    /** The [keymap], then the modifiers [held] again: a new keymap starts the compositor's from none. */
     private fun sendKeymap() {
-        // A new keymap resets the compositor's view of the keys: nothing is held any more.
-        held.clear()
-        val bytes = WaylandWire.keymap(mapped).toByteArray() + 0
+        val bytes = keymap.text().toByteArray() + 0
         val file = File.createTempFile("keymap", null, keymapDir)
         try {
             file.writeBytes(bytes)
@@ -693,6 +811,7 @@ class WaylandClient(
         } finally {
             file.delete()
         }
+        if (held.isNotEmpty()) sendModifiers()
     }
 
     private fun id() = nextId++
@@ -713,8 +832,6 @@ class WaylandClient(
         /** No paste needs more; beyond these the other end is misbehaving. */
         const val MAX_FDS = 16
         const val MAX_PASTES = 4
-        /** Key codes the keymap can hold; a full one starts again. */
-        const val MAX_KEYS = 240
         const val MAX_ATTEMPTS = 3
         /** More windows than this are not counted: far past what any app needs, and a misbehaving one's. */
         const val MAX_WINDOWS = 4096
@@ -748,6 +865,9 @@ class WaylandClient(
         const val KEYBOARD_MANAGER = "zwp_virtual_keyboard_manager_v1"
         const val POINTER_MANAGER = "zwlr_virtual_pointer_manager_v1"
         const val TOPLEVEL_LIST = "ext_foreign_toplevel_list_v1"
+        const val TOPLEVEL_MANAGER = "zwlr_foreign_toplevel_manager_v1"
+        /** The first with a window's parent. */
+        const val MANAGER_VERSION = 3
 
         const val DISPLAY_SYNC = 0
         const val DISPLAY_GET_REGISTRY = 1
@@ -780,6 +900,7 @@ class WaylandClient(
         const val KEYBOARD_KEY = 1
         const val KEYBOARD_MODIFIERS = 2
         val MODIFIER_MASKS = mapOf("Shift" to 1, "Control" to 4, "Mod1" to 8, "Mod4" to 64)
+        val SHIFTS = WaylandWire.MODIFIERS.getValue("Shift")
         /** The keymap format: XKB's text. */
         const val XKB_V1 = 1
         const val HEAD_SCALE = 8
@@ -803,5 +924,15 @@ class WaylandClient(
         const val TOPLEVEL_LIST_TOPLEVEL = 0
         const val TOPLEVEL_CLOSED = 0
         const val TOPLEVEL_DESTROY = 0
+        const val MANAGER_TOPLEVEL = 0
+        const val HANDLE_STATE = 4
+        const val HANDLE_DONE = 5
+        const val HANDLE_CLOSED = 6
+        const val HANDLE_PARENT = 7
+        const val HANDLE_SET_MAXIMIZED = 0
+        const val HANDLE_ACTIVATE = 4
+        const val HANDLE_DESTROY = 7
+        const val STATE_MAXIMIZED = 0
+        const val STATE_FULLSCREEN = 3
     }
 }

@@ -123,7 +123,7 @@
     <string name="storage_part_apps">Apps</string>
     <string name="storage_part_app_data">App data</string>
     <string name="app_settings_xwayland">Also offer X11</string>
-    <string name="app_settings_xwayland_hint" formatted="false">Offers X11 through Xwayland while the app runs on Wayland, for apps that start X11 programs. Their windows look blurry at an Interface size other than 100%, and use more memory.</string>
+    <string name="app_settings_xwayland_hint" formatted="false">Offers X11 through Xwayland while the app runs on Wayland, for apps that start X11 programs. X11 programs can read the clipboard without pasting, and their windows look blurry at an Interface size other than 100%.</string>
     <string name="app_settings_standalone_x">Standalone X server</string>
     <string name="app_settings_standalone_x_hint">Runs the app on its own X server (Xvnc) instead of Xwayland, which may help an app that still misbehaves on X11. Uses more CPU in Flatdroid\'s viewer, but less with an external VNC viewer.</string>
     <string name="app_settings_terminal">Terminal</string>

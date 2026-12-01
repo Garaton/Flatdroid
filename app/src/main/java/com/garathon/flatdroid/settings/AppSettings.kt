@@ -202,9 +202,11 @@ data class AppSettings(
     val forceX11: Boolean = false,
     /**
      * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
-     * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting.
+     * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting; null
+     * follows [defaults] ([offersX11]). X11 programs can ask for the clipboard at any time, not only
+     * when pasting.
      */
-    val xwayland: Boolean = false,
+    val xwayland: Boolean? = null,
     /**
      * An X11 app (one that takes only X11, or set to Force X11) runs on its own X server (Xvnc and
      * Openbox) instead of Xwayland in a Wayland session. A developer setting. Null, until the user
@@ -245,6 +247,8 @@ data class AppSettings(
     /** [standaloneXChoice], or with none, whether an external VNC viewer is on ([externalViewer]): Xwayland would need wayvnc then, which costs more than Xvnc. */
     fun standaloneX(externalViewer: Boolean): Boolean = standaloneXChoice ?: externalViewer
     val rendering: Rendering get() = renderingChoice ?: defaults.rendering
+    /** [xwayland], or with none, on unless permissions wait for the user ([AppDefaults.permissionsFromMetadata], off in Hardened). */
+    val offersX11: Boolean get() = xwayland ?: defaults.permissionsFromMetadata
     val sharesClipboard: Boolean get() = clipboard ?: defaults.clipboard
     val sendsNotifications: Boolean get() = notifications ?: defaults.notifications
     val blocksExtraSyscalls: Boolean get() = blockExtraSyscalls ?: defaults.blockExtraSyscalls
@@ -416,7 +420,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
                 .associateWith { props.getProperty(KEY_ENV_PREFIX + it) },
             launchArgs = LaunchArgs.parse(props.getProperty(KEY_LAUNCH_ARGS).orEmpty()),
             forceX11 = props.getProperty(KEY_FORCE_X11) == "true",
-            xwayland = props.getProperty(KEY_XWAYLAND) == "true",
+            xwayland = props.getProperty(KEY_XWAYLAND)?.toBooleanStrictOrNull(),
             standaloneXChoice = props.getProperty(KEY_STANDALONE_X)?.toBooleanStrictOrNull(),
             continueWhileHidden = props.getProperty(KEY_CONTINUE_HIDDEN) == "true",
             interfaceSizeChoice = props.getProperty(KEY_INTERFACE_SIZE)?.toIntOrNull()?.takeIf { it in AppSettings.INTERFACE_SIZES && it != appDefaults.interfaceSize },
@@ -459,7 +463,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         for ((name, value) in settings.environment) props.setProperty(KEY_ENV_PREFIX + name, value)
         if (settings.launchArgs.isNotEmpty()) props.setProperty(KEY_LAUNCH_ARGS, LaunchArgs.format(settings.launchArgs))
         if (settings.forceX11) props.setProperty(KEY_FORCE_X11, "true")
-        if (settings.xwayland) props.setProperty(KEY_XWAYLAND, "true")
+        settings.xwayland?.let { props.setProperty(KEY_XWAYLAND, it.toString()) }
         settings.standaloneXChoice?.let { props.setProperty(KEY_STANDALONE_X, it.toString()) }
         settings.interfaceSizeChoice?.let { props.setProperty(KEY_INTERFACE_SIZE, it.toString()) }
         settings.renderingChoice?.let { props.setProperty(KEY_RENDERING, it.key) }

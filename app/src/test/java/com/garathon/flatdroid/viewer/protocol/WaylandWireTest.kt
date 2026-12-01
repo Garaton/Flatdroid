@@ -2,6 +2,8 @@ package com.garathon.flatdroid.viewer.protocol
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,9 +56,37 @@ class WaylandWireTest {
     }
 
     @Test
-    fun theKeymapHasEachKeysymOnItsOwnKey() {
-        val keymap = WaylandWire.keymap(listOf(0xe9, 0x0101f600))
-        assert("<K1> = 9;" in keymap && "<K2> = 10;" in keymap)
-        assert("key <K1> {[ 0xe9 ]};" in keymap && "key <K2> {[ 0x101f600 ]};" in keymap)
+    fun usKeysAreOnTheirOwnKeyCodesWithShiftsLevel() {
+        val keymap = WaylandWire.Keymap()
+        // Linux's KEY_Z is 44, KEY_S 31, KEY_LEFTCTRL 29.
+        assertEquals(44 to 0, keymap.key('z'.code))
+        assertEquals(44 to 1, keymap.key('Z'.code))
+        assertEquals(31 to 0, keymap.key('s'.code))
+        assertEquals(29 to 0, keymap.key(0xffe3))
+        assertEquals(43 to 1, keymap.key('|'.code))
+        val text = keymap.text()
+        assert("<K44> = 52;" in text)
+        assert("key <K44> { type = \"TWO_LEVEL\", [ 0x7a, 0x5a ] };" in text)
+        assert("modifier_map Control { <K29>, <K97> };" in text)
+    }
+
+    @Test
+    fun otherKeysymsGetFreeCodesUntilTheyRunOut() {
+        val keymap = WaylandWire.Keymap()
+        assertNull(keymap.key(0xe9))
+        keymap.add(0xe9)
+        keymap.add(0x0101f600)
+        val (e, level) = keymap.key(0xe9)!!
+        assertEquals(0, level)
+        assertEquals(183, e) // F13 first
+        assertNotEquals(e, keymap.key(0x0101f600)!!.first)
+        assert("key <K183> { [ 0xe9 ] };" in keymap.text())
+        // Full: the earlier ones go, the US keys stay.
+        repeat(1000) { keymap.add(0x01000100 + it) }
+        assertNull(keymap.key(0xe9))
+        assertEquals(44 to 0, keymap.key('z'.code))
+        val codes = (0x01000100 until 0x01000100 + 1000).mapNotNull { keymap.key(it)?.first }
+        assertEquals(codes.size, codes.toSet().size)
+        assert(codes.none { it in listOf(44, 29, 57) } && codes.all { it in 1..247 })
     }
 }

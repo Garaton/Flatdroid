@@ -38,6 +38,8 @@ interface ViewerSink {
     fun clipboard(text: String)
     /** Android's clipboard text for an app pasting, or null (none, or Android won't give it now). */
     fun clipboardText(): String?
+    /** A paste key is about to reach the app: newer text on Android's clipboard than the app's own copy goes to it first. */
+    fun beforePaste() {}
     /** Zooms in by [zoom] (1 = fitted), around the screen's centre. */
     fun zoomTo(zoom: Float) {}
     /**
@@ -447,8 +449,22 @@ object ViewerConnection {
 
     fun key(down: Boolean, keysym: Int) {
         input()
+        if (keysym in PASTE_MODIFIERS) {
+            if (down) modifiersHeld += keysym else modifiersHeld -= keysym
+        } else if (down && isPaste(keysym)) {
+            sink?.beforePaste()
+        }
         if (Keysyms.outsideKeymap(keysym)) typed(down, keysym) else display?.let { c -> send { c.key(down, keysym) } }
     }
+
+    /** Control and Shift keys now held, for [isPaste]. */
+    private val modifiersHeld = HashSet<Int>()
+    private val PASTE_MODIFIERS = setOf(Keysyms.CONTROL_L, Keysyms.CONTROL_R, Keysyms.SHIFT_L, Keysyms.SHIFT_R)
+
+    /** [keysym] pressed now pastes: Ctrl+V (Ctrl+Shift+V in terminals) or Shift+Insert. */
+    private fun isPaste(keysym: Int): Boolean =
+        (keysym == 'v'.code || keysym == 'V'.code) && (Keysyms.CONTROL_L in modifiersHeld || Keysyms.CONTROL_R in modifiersHeld) ||
+            keysym == Keysyms.INSERT && (Keysyms.SHIFT_L in modifiersHeld || Keysyms.SHIFT_R in modifiersHeld)
 
     /**
      * [keysym] as typed text: on Wayland, on [WaylandClient]'s keyboard, which wayvnc's would drop
@@ -593,6 +609,7 @@ object ViewerConnection {
         path = null
         region = null
         clipboardOffered = false
+        modifiersHeld.clear()
         waylandClient?.close()
         waylandClient = null
         wayland = false

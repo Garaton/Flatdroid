@@ -111,6 +111,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.garathon.flatdroid.ui.common.BusySpinner
 import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
+import com.garathon.flatdroid.util.debug.DebugLog
 
 /**
  * The running session's screen, full screen under a slim bar (back to the app list, the soft
@@ -175,6 +176,7 @@ class ViewerActivity : ComponentActivity() {
             if (session.shareClipboard) {
                 onClipboard = ::copiedInApp
                 onClipboardRequested = ::androidClipboardText
+                onBeforePaste = ::offerNewerClipboard
             }
             // A keyboard pasting what is on Android's clipboard: the app pastes it itself, at once.
             onLongText = { text ->
@@ -535,6 +537,10 @@ class ViewerActivity : ComponentActivity() {
     private var ownClip = NO_CLIP
     /** When the clip last offered to the app was made, so it is offered once. */
     private var offeredClip = NO_CLIP
+    /** The text the app copied last, while its copy is what it pastes: null once Android's text was offered since. */
+    private var appCopy: String? = null
+    /** The app's copy didn't fit on Android's clipboard: the clip Android had then, which is older. */
+    private var clipBeforeLostCopy = NO_CLIP
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -550,6 +556,25 @@ class ViewerActivity : ComponentActivity() {
         val made = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) description.timestamp else NO_CLIP
         if (made != NO_CLIP && (made == ownClip || made == offeredClip)) return
         offeredClip = made
+        appCopy = null
+        ViewerConnection.announceClipboard()
+    }
+
+    /**
+     * The app pastes by key while its own copy is what it would get: Android's text, read now, goes
+     * to it first if it isn't that copy. Android doesn't always say its clipboard changed (a clip
+     * from outside Android, as a host's clipboard, can come only when read).
+     */
+    private fun offerNewerClipboard() {
+        val copy = appCopy ?: return
+        if (!shareClipboard) return
+        val made = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipboard.primaryClipDescription?.timestamp ?: NO_CLIP else NO_CLIP
+        if (clipBeforeLostCopy != NO_CLIP && made == clipBeforeLostCopy) return
+        val text = androidClipboardText() ?: return
+        if (text == copy) return
+        appCopy = null
+        offeredClip = made
+        DebugLog.i("Viewer: Android's newer text offered before a paste")
         ViewerConnection.announceClipboard()
     }
 
@@ -558,11 +583,14 @@ class ViewerActivity : ComponentActivity() {
         clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
 
     private fun copiedInApp(text: String) {
+        appCopy = text
+        clipBeforeLostCopy = NO_CLIP
         try {
             clipboard.setPrimaryClip(ClipData.newPlainText(appLabel, text))
         } catch (_: RuntimeException) {
             // Android takes about 1 MB at most through its clipboard.
             Toast.makeText(this, R.string.viewer_copy_too_large, Toast.LENGTH_LONG).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipBeforeLostCopy = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ownClip = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
