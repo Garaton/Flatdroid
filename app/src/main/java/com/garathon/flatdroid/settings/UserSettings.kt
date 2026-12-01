@@ -72,7 +72,7 @@ data class UserSettings(
     /**
      * Apps are shown in an external VNC viewer app, which connects to a local port with a
      * password; off (the default), only Flatdroid's own viewer shows them, through a socket in
-     * private storage.
+     * private storage. A developer setting that holds with developer options off.
      */
     val externalViewer: Boolean = false,
     /** The external VNC viewer's package; null when none is chosen yet. */

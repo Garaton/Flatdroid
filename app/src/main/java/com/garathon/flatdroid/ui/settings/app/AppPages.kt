@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -37,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,6 +57,7 @@ import com.garathon.flatdroid.ui.settings.PermissionAsk
 import com.garathon.flatdroid.ui.settings.CameraRows
 import com.garathon.flatdroid.ui.settings.ScreenScaleRow
 import com.garathon.flatdroid.ui.settings.SettingsPageColumn
+import com.garathon.flatdroid.ui.settings.global.Stat
 import com.garathon.flatdroid.ui.settings.global.durationText
 import com.garathon.flatdroid.ui.settings.homeModeNames
 import com.garathon.flatdroid.ui.storage.ConfirmDialog
@@ -102,23 +103,21 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
             onDismiss = { confirm = null },
         )
     }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        AppIcon(s.app.icon, Modifier.size(96.dp))
-        Text(s.app.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-        Text(appSubtitle(s.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        s.env.onAddShortcut?.let { add ->
-            OutlinedButton(onClick = add, modifier = Modifier.padding(top = 12.dp)) {
-                Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.shortcut_add))
+    // Side by side where there is room (a phone held sideways, a tablet): what the app is beside
+    // what it gets, so the permissions are on the first screen.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= TWO_COLUMNS) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.row)) {
+                AppHeader(s, Modifier.weight(2f))
+                Column(Modifier.weight(3f), verticalArrangement = Arrangement.spacedBy(Spacing.row)) { AppAccess(s) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.row)) {
+                AppHeader(s, Modifier.fillMaxWidth())
+                AppAccess(s)
             }
         }
     }
-    if (s.env.showsWebContent) {
-        Text(stringResource(R.string.app_settings_web_content), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    }
-    PermissionChips(s)
-    UsageAndDetails(s)
 
     SettingsCard {
         SwitchRow(
@@ -174,17 +173,49 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
     }
 }
 
-/** How long the app was used, and what its metadata says about it. */
+/** The Overview's content width from which the header and the cards sit side by side. */
+private val TWO_COLUMNS = 480.dp
+
+/** The app's icon, name and ID, how much it was used (as the global Overview shows all apps'), its shortcut button, and the web content warning. */
 @Composable
-private fun UsageAndDetails(s: AppPageState) {
-    val app = s.app
-    SettingsCard(title = stringResource(R.string.app_overview_used)) {
-        Text(
-            if (app.launches == 0) stringResource(R.string.app_overview_not_used)
-            else pluralStringResource(R.plurals.app_overview_used_value, app.launches, durationText(app.usedMillis), app.launches),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+private fun AppHeader(s: AppPageState, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        AppIcon(s.app.icon, Modifier.size(96.dp))
+        Text(s.app.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+        Text(appSubtitle(s.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(Spacing.small),
+            modifier = Modifier.fillMaxWidth().padding(top = Spacing.row),
+        ) {
+            Stat(durationText(s.app.usedMillis), stringResource(R.string.app_overview_time_used))
+            Stat(s.app.launches.toString(), stringResource(R.string.overview_launches))
+        }
+        s.env.onAddShortcut?.let { add ->
+            OutlinedButton(onClick = add, modifier = Modifier.padding(top = 12.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.shortcut_add))
+            }
+        }
+        if (s.env.showsWebContent) {
+            Text(
+                stringResource(R.string.app_settings_web_content), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = Spacing.row),
+            )
+        }
     }
+}
+
+/** What the app gets: its permissions, and what its metadata says. */
+@Composable
+private fun AppAccess(s: AppPageState) {
+    PermissionChips(s)
+    AppDetailsCard(s)
+}
+
+/** What the app's metadata says about it. */
+@Composable
+private fun AppDetailsCard(s: AppPageState) {
     val details = s.env.details ?: return
     SettingsCard(title = stringResource(R.string.app_overview_details)) {
         val display = stringResource(
@@ -196,6 +227,7 @@ private fun UsageAndDetails(s: AppPageState) {
             }
         )
         val rows = listOfNotNull(
+            details.version?.let { R.string.app_detail_version to it },
             details.runtime?.let { R.string.app_detail_runtime to it },
             R.string.app_detail_display to display,
             details.installed?.let { R.string.app_detail_installed to DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) },

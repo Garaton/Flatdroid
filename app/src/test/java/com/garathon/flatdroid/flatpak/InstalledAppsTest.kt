@@ -40,14 +40,14 @@ class InstalledAppsTest {
             FlatpakCommands.install(listOf("org.kde.kcalc", "org.xfce.mousepad")),
         )
         assertEquals(
-            listOf(FlatpakCommands.FLATPAK, "--user", "uninstall", "-y", "--no-related", "org.kde.kcalc", "runtime/org.kde.Platform/aarch64/6.9"),
-            FlatpakCommands.uninstall(listOf("org.kde.kcalc"), listOf(FlatpakRef("org.kde.Platform", "aarch64", "6.9"))),
+            listOf(FlatpakCommands.FLATPAK, "--user", "uninstall", "-y", "--no-related", "app/org.kde.kcalc/aarch64/stable", "runtime/org.kde.Platform/aarch64/6.9"),
+            FlatpakCommands.uninstall(listOf(FlatpakRef("org.kde.kcalc", "aarch64", "stable")), listOf(FlatpakRef("org.kde.Platform", "aarch64", "6.9"))),
         )
         assertEquals(
             listOf(FlatpakCommands.FLATPAK, "--user", "install", "--reinstall", "-y", "flatpark", "app/org.ladybird.Ladybird/aarch64/stable"),
             FlatpakCommands.reinstall("flatpark", listOf("app/org.ladybird.Ladybird/aarch64/stable")),
         )
-        for (refused in listOf({ FlatpakCommands.uninstall("--all") }, { FlatpakCommands.reinstall("--system", listOf("org.kde.kcalc")) })) {
+        for (refused in listOf({ FlatpakCommands.uninstall(listOf(FlatpakRef("--all", "aarch64", "stable")), emptyList()) }, { FlatpakCommands.reinstall("--system", listOf("org.kde.kcalc")) })) {
             try {
                 refused()
                 throw AssertionError("expected a refusal")

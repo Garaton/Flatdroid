@@ -87,17 +87,13 @@
     <string name="settings_logline">Install, update, and launch Flatpaks on Android.</string>
     <string name="overview_time_used">Time in apps</string>
     <string name="overview_launches">Launches</string>
+    <string name="app_overview_time_used">Time used</string>
     <string name="overview_most_used">Most used</string>
     <string name="duration_minutes">%1$d min</string>
     <string name="duration_hours_minutes">%1$d h %2$d min</string>
     <string name="duration_days_hours">%1$d d %2$d h</string>
-    <string name="app_overview_used">Used</string>
-    <plurals name="app_overview_used_value">
-        <item quantity="one">%1$s, opened %2$d time</item>
-        <item quantity="other">%1$s, opened %2$d times</item>
-    </plurals>
-    <string name="app_overview_not_used">Not used yet</string>
     <string name="app_overview_details">Details</string>
+    <string name="app_detail_version">Version</string>
     <string name="app_detail_runtime">Runtime</string>
     <string name="app_detail_display">Display</string>
     <string name="app_detail_installed">Installed</string>

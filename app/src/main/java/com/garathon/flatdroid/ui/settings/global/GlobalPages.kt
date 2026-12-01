@@ -59,6 +59,7 @@ import com.garathon.flatdroid.ui.settings.homeModeNames
 import com.garathon.flatdroid.ui.storage.ConfirmDialog
 import com.garathon.flatdroid.ui.common.DropdownRow
 import com.garathon.flatdroid.ui.common.FlatdroidIcon
+import com.garathon.flatdroid.ui.common.LocalDeveloperOptions
 import com.garathon.flatdroid.ui.dialogs.ResetDialog
 import com.garathon.flatdroid.ui.common.SettingsCard
 import com.garathon.flatdroid.ui.common.SwitchRow
@@ -67,9 +68,9 @@ import com.garathon.flatdroid.ui.common.TextRow
 import com.garathon.flatdroid.ui.common.rememberFlathubLinksAllowed
 import com.garathon.flatdroid.ui.theme.Spacing
 
-/** A number or name with what it is below it. */
+/** A number or name with what it is below it (the Overview pages' usage). */
 @Composable
-private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
+fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -282,6 +283,7 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
         // Only the saved choice can be missing: the list holds installed viewers.
         val missingViewer = stringResource(R.string.settings_viewer_missing, s.settings.vncViewer.orEmpty())
         // Flatdroid's own viewer ("") or a viewer app (its package, which turns the external viewer on).
+        // A developer setting that holds without developer options, as the X11 app default does.
         DropdownRow(
             selected = if (s.settings.externalViewer) s.settings.vncViewer else OWN_VIEWER,
             options = listOf(OWN_VIEWER) + s.env.viewers.map { it.packageName },
@@ -297,8 +299,9 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
             },
             title = stringResource(R.string.settings_viewer),
             hint = stringResource(R.string.settings_viewer_hint),
+            developer = true,
         )
-        if (s.settings.externalViewer) {
+        if (s.settings.externalViewer && LocalDeveloperOptions.current) {
             Text(stringResource(R.string.settings_viewer_external_warning, SessionScript.VNC_PORT), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.settings_viewer_external_x11), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

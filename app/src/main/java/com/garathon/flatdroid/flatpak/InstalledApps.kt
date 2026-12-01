@@ -66,6 +66,8 @@ data class AppDetails(
     val shared: List<String>,
     /** When it was installed; null if unknown. */
     val installed: Long?,
+    /** Its version: as `flatpak info` shows it, or an Alpine program's package's as apk does; null when it lists none. */
+    val version: String? = null,
 ) {
     /** Which display protocols the app asks for. */
     enum class Display { WAYLAND_AND_X11, WAYLAND, X11, NONE }
@@ -159,6 +161,7 @@ class InstalledApps(private val context: Context) {
                 display = if (context.waylandAndX11) AppDetails.Display.WAYLAND_AND_X11 else AppDetails.Display.X11,
                 sockets = context.sockets, devices = context.devices, filesystems = context.filesystems, shared = context.shared,
                 installed = program.installed,
+                version = program.version,
             )
         }
         val app = installation.app(id) ?: return null
@@ -177,6 +180,7 @@ class InstalledApps(private val context: Context) {
             filesystems = context.filesystems,
             shared = context.shared,
             installed = installation.installed(id),
+            version = installation.version(id),
         )
     }
 

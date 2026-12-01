@@ -28,7 +28,7 @@ class AlpineProgramsTest {
             listOf(
                 "P:.flatdroid-terminal\nD:foot\n",
                 "P:foot\no:foot\nF:usr/share/applications\nR:foot.desktop\nR:foot-server.desktop\n",
-                "P:mousepad\no:mousepad\nD:so:libgtk-3.so.0\nF:usr/bin\nR:mousepad\nF:usr/share/applications\nR:org.xfce.mousepad.desktop\n",
+                "P:mousepad\nV:0.7.0-r0\no:mousepad\nD:so:libgtk-3.so.0\nF:usr/bin\nR:mousepad\nF:usr/share/applications\nR:org.xfce.mousepad.desktop\n",
                 "P:xeyes\no:xeyes\nD:so:libX11.so.6\nF:usr/share/applications\nR:xeyes.desktop\n",
                 "P:hidden-app\no:hidden-app\nF:usr/share/applications\nR:hidden.desktop\n",
                 "P:dep-only\no:dep-only\nF:usr/share/applications\nR:dep.desktop\n",
@@ -57,6 +57,7 @@ class AlpineProgramsTest {
         val mousepad = programs[0]
         assertEquals("Mousepad", mousepad.name)
         assertEquals("mousepad", mousepad.packageName)
+        assertEquals("0.7.0-r0", mousepad.version)
         assertEquals(listOf("/usr/bin/mousepad"), mousepad.command)
         assertEquals(File(root, "usr/share/icons/hicolor/128x128/apps/org.xfce.mousepad.png"), mousepad.icon)
         assertEquals(AlpinePackages.Display.WAYLAND_AND_X11, mousepad.display)
@@ -64,6 +65,7 @@ class AlpineProgramsTest {
         assertEquals(listOf("/usr/bin/xeyes", "-geometry", "100x100"), xeyes.command)
         assertEquals(AlpinePackages.Display.X11, xeyes.display)
         assertNull(xeyes.icon)
+        assertNull(xeyes.version)
         assertEquals("xeyes", AlpinePrograms(root).program("alpine+xeyes")?.packageName)
     }
 

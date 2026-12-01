@@ -481,7 +481,9 @@ class FlatpakTaskService : Service() {
                 val installation = FlatpakInstallation(env.flatpakDir, env.arch)
                 val freeing = task.apps.filterNot { it.keepRuntimes }.map { it.appId }
                 val refs = (task.appIds.flatMap(installation::ownExtensionRefs) + installation.freedRuntimeRefs(freeing)).distinct()
-                run(env, FlatpakCommands.uninstall(task.appIds, refs))
+                // This architecture's deployment: an app not deployed for it is gone already.
+                val apps = task.appIds.mapNotNull { installation.app(it)?.ref }
+                if (apps.isNotEmpty() || refs.isNotEmpty()) run(env, FlatpakCommands.uninstall(apps, refs))
                 PendingReinstall.update(applicationContext) { record -> PendingReinstall.withoutApps(record, task.appIds, refs.map { "runtime/$it" }) }
                 for (app in task.apps) removeAppFiles(app.appId, app.deleteData)
                 IntegrityGuard(applicationContext).cleanOrphans()

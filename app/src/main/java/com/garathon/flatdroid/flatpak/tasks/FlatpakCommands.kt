@@ -58,18 +58,16 @@ object FlatpakCommands {
 
     // Each ID must pass InstalledApps.isFlatpakId, so it can't be read as an option.
     fun install(ids: List<String>) = listOf(FLATPAK, "--user", "install", "-y", "flathub") + ids.map(::checked)
-    fun uninstall(id: String) = uninstall(listOf(id))
-    /** Several apps in one transaction. */
-    fun uninstall(ids: List<String>) = listOf(FLATPAK, "--user", "uninstall", "-y") + ids.map(::checked)
 
     /**
-     * Apps and [runtimes] (branches of this architecture) in one transaction, without the refs
+     * [apps] and [runtimes] (branches of this architecture) in one transaction, without the refs
      * Flatpak would add as related: those of a runtime include extensions other runtimes still use
      * (a runtime's `autodelete` codecs went with it), so [runtimes] lists every one to remove,
-     * the apps' own extensions too.
+     * the apps' own extensions too. Apps go by their full ref: by ID alone, the same app installed
+     * for another architecture or branch makes Flatpak ask which to remove, and the task fails.
      */
-    fun uninstall(ids: List<String>, runtimes: List<FlatpakRef>) =
-        listOf(FLATPAK, "--user", "uninstall", "-y", "--no-related") + ids.map(::checked) +
+    fun uninstall(apps: List<FlatpakRef>, runtimes: List<FlatpakRef>) =
+        listOf(FLATPAK, "--user", "uninstall", "-y", "--no-related") + apps.map { "app/${checked(it.name)}/${it.arch}/${it.branch}" } +
             runtimes.map { "runtime/${checked(it.name)}/${it.arch}/${it.branch}" }
     /** Every installed branch of the runtime [id] (its ID is matched exactly: IDs have no glob characters). */
     fun uninstallRuntime(id: String) = uninstallMatching(listOf(checked(id)))

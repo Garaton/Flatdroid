@@ -42,6 +42,8 @@ data class AlpineProgram(
      * in apk's world needs ([AlpinePackages.freedBy]). Programs of one package each have it.
      */
     val freedBytes: Long = 0,
+    /** [packageName]'s version as apk shows it (`0.7.0-r0`); null if unknown. */
+    val version: String? = null,
 ) {
     /**
      * What a Flatpak's metadata would say, as a typical app asks: the network, sound, Wayland or X11
@@ -170,6 +172,7 @@ class AlpinePrograms(
             terminal = InstalledApps.runsInTerminal(desktop),
             icon = value("Icon")?.let(::icon),
             display = AlpinePackages.display(packageName, packages),
+            version = packages.firstOrNull { it.name == packageName }?.version,
         )
     }
 
