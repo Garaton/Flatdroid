@@ -29,7 +29,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -109,8 +112,15 @@ fun SetupScreen(
         },
     ) {
         val showCommand = command != null && !ui.running
+        // One field, moved between the layouts: what is typed stays when the phone turns (verify).
+        val currentCommand by rememberUpdatedState(command)
+        val commandField = remember {
+            movableContentOf { running: Boolean ->
+                CommandInput(running, { currentCommand?.onRun?.invoke(it) }, { currentCommand?.onCancel?.invoke() }, Modifier.fillMaxWidth())
+            }
+        }
         val commandInput = @Composable {
-            if (command != null && showCommand) CommandInput(command.running, command.onRun, command.onCancel, Modifier.fillMaxWidth())
+            if (command != null && showCommand) commandField(command.running)
         }
         // In landscape the command and the log share the right half, at its top.
         val sideBySide = landscape && (log.isNotEmpty() || showCommand)

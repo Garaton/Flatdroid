@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,21 +46,30 @@ fun <T> rememberListQuery(spec: ListSpec<T>) = rememberSaveable(
 ) { mutableStateOf(spec.newQuery()) }
 
 /**
+ * What is typed in a list's search field ([ListSearchBar]'s `text`), kept beside the list's
+ * [query]: one text whichever layout shows the bar. Saved at the bar's own place instead, each
+ * layout (portrait and landscape) would keep its own, and the other's would come back.
+ */
+@Composable
+fun rememberSearchText(query: MutableState<ListQuery>): MutableState<String> = rememberSaveable { mutableStateOf(query.value.text) }
+
+/**
  * The search bar every searchable list shares: the search field with the sort menu and the
  * direction beside it, and under it the filters of [spec] as chips (unless [showFilters] is false:
  * a list that shows them in a row of its own, [FilterChips]). [query] is applied with [ListSpec.apply].
  * Typed text reaches [onQuery] once typing pauses, so a list isn't searched for each letter of a
- * word not finished yet; a cleared search reaches it at once. The bar owns the text: [query]'s is
- * what was last searched.
+ * word not finished yet; a cleared search reaches it at once. [text] is what is typed ([rememberSearchText]
+ * for a bar shown in more than one place); [query]'s is what was last searched.
  */
 @Composable
 fun <T> ListSearchBar(
     spec: ListSpec<T>, query: ListQuery, onQuery: (ListQuery) -> Unit, modifier: Modifier = Modifier,
     @StringRes placeholder: Int = R.string.list_search,
     showFilters: Boolean = true,
+    text: MutableState<String> = rememberSaveable { mutableStateOf(query.text) },
 ) {
     var sortMenu by remember { mutableStateOf(false) }
-    var typed by rememberSaveable { mutableStateOf(query.text) }
+    var typed by text
     val latest by rememberUpdatedState(query)
     val report by rememberUpdatedState(onQuery)
     LaunchedEffect(typed) {

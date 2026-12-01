@@ -114,15 +114,18 @@ object ViewerConnection {
         speed = ScrollSpeed(speedKey?.let { saved?.getProperty(it) })
         speedAcross = ScrollSpeed(speedKey?.let { saved?.getProperty("$it$ACROSS") })
         val direct = directFrames && waylandSocket != null
+        // The client a copy came through, so a copy from a connection already closed is dropped.
+        var copiesFrom: WaylandClient? = null
         val input = waylandSocket?.let { socket ->
             // The windows are counted for the app HiddenPause was attached to (every app, not only those that pause while hidden).
             WaylandClient(
                 socket, ::androidText.takeIf { shareClipboard }, outputRefresh?.let { it * 1000 }, cacheDir,
                 onWindows = HiddenPause::windows.takeIf { HiddenPause.attached }, typesAll = direct,
                 // Without wayvnc the app's copies come through this client too.
-                onCopied = { text: String -> main.post { if (waylandClient != null) sink?.clipboard(text) }; Unit }.takeIf { direct && shareClipboard },
+                onCopied = { text: String -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboard(text) }; Unit }.takeIf { direct && shareClipboard },
             ).apply { start() }
         }
+        copiesFrom = input
         waylandClient = input
         sender = Executors.newSingleThreadExecutor()
         if (direct && waylandSocket != null && input != null) {
@@ -357,7 +360,9 @@ object ViewerConnection {
         shown = visible
         SessionController.viewerVisible(visible)
         // Nobody sees the output while hidden: the apps needn't draw more than about once a second.
-        display?.framebuffer?.let { fb -> waylandClient?.hidden(!visible, fb.width, fb.height) }
+        // Only with the output's real size: the refresh goes with a mode, and a direct display's 1×1
+        // stand-in before its first frame would become the output's size (an app's window maximized to it).
+        display?.takeIf { it.hasSize }?.framebuffer?.let { fb -> waylandClient?.hidden(!visible, fb.width, fb.height) }
         if (visible) {
             val frames = frames
             if (frames != null) display?.let { sink.frame(it, frames) } // what arrived while hidden

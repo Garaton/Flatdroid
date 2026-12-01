@@ -27,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.VerticalDivider
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
+import com.garathon.flatdroid.ui.common.SearchHeader
 import com.garathon.flatdroid.ui.list.FilterChips
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +59,7 @@ import com.garathon.flatdroid.ui.list.ListQuery
 import com.garathon.flatdroid.ui.list.ListSearchBar
 import com.garathon.flatdroid.ui.list.ScrollToTopOnNewOrder
 import com.garathon.flatdroid.ui.list.rememberListQuery
+import com.garathon.flatdroid.ui.list.rememberSearchText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -75,6 +77,8 @@ class BrowseListState(
     private val queryState: androidx.compose.runtime.MutableState<ListQuery>,
     private val categoryState: androidx.compose.runtime.MutableState<String?>,
     private val seedState: androidx.compose.runtime.MutableIntState,
+    /** What is typed in the search field ([rememberSearchText]). */
+    val searchText: androidx.compose.runtime.MutableState<String>,
 ) {
     var query: ListQuery
         get() = queryState.value
@@ -101,7 +105,8 @@ fun rememberBrowseListState(): BrowseListState {
     val query = rememberListQuery(browseListSpec(FlathubLists()))
     val category = rememberSaveable { mutableStateOf<String?>(null) }
     val seed = rememberSaveable { androidx.compose.runtime.mutableIntStateOf(kotlin.random.Random.nextInt()) }
-    return remember(list, query, category, seed) { BrowseListState(list, query, category, seed) }
+    val text = rememberSearchText(query)
+    return remember(list, query, category, seed, text) { BrowseListState(list, query, category, seed, text) }
 }
 
 /**
@@ -153,24 +158,21 @@ fun BrowseScreen(
             IconButton(onClick = onAlpineInstall) { Icon(Icons.Filled.Terminal, contentDescription = stringResource(R.string.alpine_install_title)) }
             IconButton(onClick = onRefresh, enabled = canRefresh) { Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.browse_refresh)) }
         }
-        val search = @Composable { mod: Modifier ->
-            ListSearchBar(spec, listState.query, { listState.query = it }, mod, placeholder = R.string.browse_search, showFilters = false)
-        }
         // As Home: in landscape one row (back, search, actions); in portrait the title row, then the search.
-        if (landscape) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                back()
-                search(Modifier.weight(1f).padding(start = 4.dp))
-                actions()
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                back()
-                Text(stringResource(R.string.browse_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                actions()
-            }
-            search(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
-        }
+        SearchHeader(
+            landscape,
+            rowPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = if (landscape) 4.dp else 0.dp),
+            lead = back,
+            title = { Text(stringResource(R.string.browse_title), style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.padding(start = 4.dp)) },
+            actions = { Row(verticalAlignment = Alignment.CenterVertically) { actions() } },
+            search = {
+                ListSearchBar(
+                    spec, listState.query, { listState.query = it },
+                    if (landscape) Modifier.padding(start = 4.dp) else Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    placeholder = R.string.browse_search, showFilters = false, text = listState.searchText,
+                )
+            },
+        )
         // The filters and the categories in one scrolling row, a line between them.
         val shownCategories = items?.categories.orEmpty()
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

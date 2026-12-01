@@ -124,6 +124,24 @@ static void release_pixels(struct frame *f) {
     f->mapped = 0;
 }
 
+/*
+ * The frame's pixels become [pixels] ([mapped] bytes of shared memory, or 0 when allocated) of a
+ * new size and format. Under [posting]: a post on the main thread (a new surface shows the whole
+ * frame) may be copying from the old pixels, whose size its copy follows.
+ */
+static void swap_pixels(struct frame *f, uint8_t *pixels, size_t mapped, int width, int height, int format) {
+    pthread_mutex_lock(&f->posting);
+    pthread_mutex_lock(&f->lock);
+    release_pixels(f);
+    f->pixels = pixels;
+    f->mapped = mapped;
+    f->width = width;
+    f->height = height;
+    f->format = format;
+    pthread_mutex_unlock(&f->lock);
+    pthread_mutex_unlock(&f->posting);
+}
+
 /* The connection ended and the window is gone. */
 JNIEXPORT void JNICALL FN(destroy)(JNIEnv *env, jclass cls, jlong handle) {
     (void)env; (void)cls;
@@ -141,11 +159,7 @@ JNIEXPORT jboolean JNICALL FN(resize)(JNIEnv *env, jclass cls, jlong handle, jin
     struct frame *f = FRAME(handle);
     uint8_t *pixels = calloc((size_t)width * (size_t)height, BYTES_PER_PIXEL);
     if (pixels == NULL) return JNI_FALSE;
-    release_pixels(f);
-    f->pixels = pixels;
-    f->width = width;
-    f->height = height;
-    f->format = AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+    swap_pixels(f, pixels, 0, width, height, AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
     return JNI_TRUE;
 }
 
@@ -176,12 +190,7 @@ JNIEXPORT jint JNICALL FN(share)(JNIEnv *env, jclass cls, jlong handle, jint wid
         close(fd);
         return -1;
     }
-    release_pixels(f);
-    f->pixels = pixels;
-    f->mapped = size;
-    f->width = width;
-    f->height = height;
-    f->format = bgra ? FORMAT_BGRA_8888 : AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+    swap_pixels(f, pixels, size, width, height, bgra ? FORMAT_BGRA_8888 : AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
     return fd;
 }
 

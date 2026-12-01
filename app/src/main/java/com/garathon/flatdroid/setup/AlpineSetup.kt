@@ -337,10 +337,11 @@ class AlpineSetup(
         /**
          * Free space setup needs: the minirootfs, and the package cache plus installed packages, both
          * there at once until the cache is deleted (Alpine 3.24: about 130 MiB downloaded, 370 MiB
-         * installed, on either architecture).
+         * installed, on either architecture). A whole setup peaked at 531 MiB more in use (about
+         * 404 MiB once done), so the check leaves a little over that.
          */
         private const val ROOTFS_BYTES = 20L shl 20
-        private const val PACKAGES_BYTES = 500L shl 20
+        private const val PACKAGES_BYTES = 520L shl 20
         private const val REMOTE_ADD_ATTEMPTS = 3
         /** Per attempt: remote-add takes under a second when the network answers. */
         private const val REMOTE_ADD_TIMEOUT_SECONDS = 2 * 60L

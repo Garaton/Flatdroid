@@ -3,7 +3,10 @@ package com.garathon.flatdroid.viewer.protocol
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.SystemClock
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import com.garathon.flatdroid.util.debug.DebugLog
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -16,6 +19,10 @@ import java.nio.ByteOrder
 import java.util.ArrayDeque
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
@@ -158,6 +165,13 @@ class WaylandClient(
 ) {
     private val socket = LocalSocket()
     private val sender: ExecutorService = Executors.newSingleThreadExecutor()
+    /**
+     * Reads the app's copies ([onCopied]), one at a time: a thread only while there is one to read,
+     * ended 10 s after the last.
+     */
+    private val copyReader = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "wayland-copy").apply { isDaemon = true } }
+    /** Raised by each copy and by [close]: a read still going for an older one stops. */
+    private val copies = AtomicInteger()
     @Volatile private var closed = false
     /** A virtual keyboard can be had. */
     @Volatile var canType = false
@@ -265,7 +279,8 @@ class WaylandClient(
             send(WaylandWire.message(keyboards, KEYBOARDS_CREATE, seat, keyboard))
         }
         if (keysym !in mapped) {
-            mapped = (if (mapped.size == MAX_KEYS) emptyList() else mapped) + keysym
+            // Full: start again, with the common keys where every key goes through here.
+            mapped = (if (mapped.size < MAX_KEYS) mapped else if (typesAll) WaylandWire.COMMON_KEYSYMS else emptyList()) + keysym
             sendKeymap()
         }
         val code = mapped.indexOf(keysym) + 1
@@ -316,19 +331,7 @@ class WaylandClient(
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         send(WaylandWire.message(pointer, POINTER_MOTION_ABSOLUTE, time, x.coerceIn(0, width - 1), y.coerceIn(0, height - 1), width, height))
-        val changed = buttons xor pointerButtons
-        BUTTONS.forEachIndexed { bit, code ->
-            if (changed and (1 shl bit) != 0) send(WaylandWire.message(pointer, POINTER_BUTTON, time, code, if (buttons and (1 shl bit) != 0) 1 else 0))
-        }
-        WHEEL.forEachIndexed { i, (axis, notch) ->
-            val bit = 1 shl (BUTTONS.size + i)
-            if (changed and buttons and bit != 0) {
-                send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_WHEEL))
-                send(WaylandWire.message(pointer, POINTER_AXIS, time, axis, fixed(notch)))
-            }
-        }
-        send(WaylandWire.message(pointer, POINTER_FRAME))
-        pointerButtons = buttons
+        buttonsChanged(buttons, time)
     }
 
     /**
@@ -342,6 +345,15 @@ class WaylandClient(
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         if (dx != 0 || dy != 0) send(WaylandWire.message(pointer, POINTER_MOTION, time, fixed(dx.toFloat()), fixed(dy.toFloat())))
+        buttonsChanged(buttons, time)
+    }
+
+    /**
+     * The buttons of RFB's [buttons] mask that changed since the last, and a wheel notch for each
+     * wheel bit newly set, then the pointer's frame. A notch is a discrete step, as wayvnc sends
+     * it: without one, apps take the distance as smooth scrolling (Xwayland makes 1.5 clicks of it).
+     */
+    private fun buttonsChanged(buttons: Int, time: Int) {
         val changed = buttons xor pointerButtons
         BUTTONS.forEachIndexed { bit, code ->
             if (changed and (1 shl bit) != 0) send(WaylandWire.message(pointer, POINTER_BUTTON, time, code, if (buttons and (1 shl bit) != 0) 1 else 0))
@@ -350,7 +362,7 @@ class WaylandClient(
             val bit = 1 shl (BUTTONS.size + i)
             if (changed and buttons and bit != 0) {
                 send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_WHEEL))
-                send(WaylandWire.message(pointer, POINTER_AXIS, time, axis, fixed(notch)))
+                send(WaylandWire.message(pointer, POINTER_AXIS_DISCRETE, time, axis, fixed(notch), if (notch < 0) -1 else 1))
             }
         }
         send(WaylandWire.message(pointer, POINTER_FRAME))
@@ -377,6 +389,8 @@ class WaylandClient(
         closed = true
         post { while (true) closeFd(fds.poll() ?: break) }
         sender.shutdown()
+        copies.incrementAndGet()
+        copyReader.shutdown()
         runCatching { socket.shutdownInput() }
         runCatching { socket.shutdownOutput() }
         runCatching { socket.close() }
@@ -511,7 +525,7 @@ class WaylandClient(
 
     /** An app copied [offer]: its text, in the first type it has of [COPY_TYPES], goes to [onCopied]. */
     private fun copied(offer: Int, types: Set<String>) {
-        val copied = onCopied ?: return
+        val deliver = onCopied ?: return
         val type = COPY_TYPES.firstOrNull { it in types } ?: return
         val (read, write) = Os.pipe()
         try {
@@ -521,27 +535,54 @@ class WaylandClient(
         } finally {
             closeFd(write)
         }
-        // Its own thread: the app may be slow to write, and this one has events to follow.
-        Thread({
-            try {
-                val bytes = java.io.FileInputStream(read).use { input ->
-                    val out = ByteArrayOutputStream()
-                    val chunk = ByteArray(8192)
-                    while (out.size() < MAX_COPY) {
-                        val got = input.read(chunk)
-                        if (got < 0) break
-                        out.write(chunk, 0, minOf(got, MAX_COPY - out.size()))
-                    }
-                    out.toByteArray()
+        // Read on [copyReader]: the app may be slow to write, and this thread has events to follow.
+        val copy = copies.incrementAndGet()
+        try {
+            copyReader.execute { readCopy(read, copy, deliver) }
+        } catch (_: RejectedExecutionException) {
+            closeFd(read) // the connection is closing
+        }
+    }
+
+    /**
+     * Reads copy number [copy] from [fd] (closed here) for [deliver]. Dropped when a newer copy
+     * comes or the connection ends, and after [COPY_TIMEOUT_MS]: an app that never closes its end
+     * holds the reader that long at most.
+     */
+    private fun readCopy(fd: FileDescriptor, copy: Int, deliver: (String) -> Unit) {
+        try {
+            val deadline = SystemClock.uptimeMillis() + COPY_TIMEOUT_MS
+            val out = ByteArrayOutputStream()
+            val chunk = ByteArray(8192)
+            val poll = arrayOf(StructPollfd().apply { this.fd = fd; events = OsConstants.POLLIN.toShort() })
+            while (out.size() < MAX_COPY) {
+                if (closed || copies.get() != copy) return
+                val left = deadline - SystemClock.uptimeMillis()
+                if (left <= 0) {
+                    DebugLog.w("Wayland client: an app's copy took too long, dropped")
+                    return
                 }
-                DebugLog.i("Wayland client: an app copies")
-                copied(String(bytes, Charsets.UTF_8))
-            } catch (e: IOException) {
-                DebugLog.w { "Wayland client: ${e.message}" }
-            } finally {
-                closeFd(read)
+                poll[0].revents = 0
+                val ready = try {
+                    Os.poll(poll, minOf(left, COPY_CHECK_MS).toInt())
+                } catch (e: ErrnoException) {
+                    if (e.errno == OsConstants.EINTR) 0 else throw e
+                }
+                if (ready == 0) continue
+                val got = Os.read(fd, chunk, 0, chunk.size)
+                if (got <= 0) break // the app closed its end: that is all of it
+                out.write(chunk, 0, minOf(got, MAX_COPY - out.size()))
             }
-        }, "wayland-copy").apply { isDaemon = true }.start()
+            if (closed || copies.get() != copy) return
+            DebugLog.i("Wayland client: an app copies")
+            deliver(String(out.toByteArray(), Charsets.UTF_8))
+        } catch (e: ErrnoException) {
+            DebugLog.w { "Wayland client: ${e.message}" }
+        } catch (e: java.io.InterruptedIOException) {
+            DebugLog.w { "Wayland client: ${e.message}" }
+        } finally {
+            closeFd(fd)
+        }
     }
 
     private fun reportWindows() {
@@ -692,6 +733,10 @@ class WaylandClient(
         val COPY_TYPES = listOf("text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT")
         /** A copy longer than this is cut there: Android's clipboard isn't for files. */
         const val MAX_COPY = 1 shl 20
+        /** How long an app's copy may take to arrive. */
+        const val COPY_TIMEOUT_MS = 2_000L
+        /** How often a copy being read checks whether a newer one replaced it. */
+        const val COPY_CHECK_MS = 100L
         /** More offers or types than this is a misbehaving compositor. */
         const val MAX_OFFERS = 64
         const val MAX_TYPES = 64
@@ -742,6 +787,7 @@ class WaylandClient(
         const val POINTER_FRAME = 4
         const val POINTER_AXIS_SOURCE = 5
         const val POINTER_AXIS_STOP = 6
+        const val POINTER_AXIS_DISCRETE = 7
         const val AXIS_VERTICAL = 0
         const val AXIS_HORIZONTAL = 1
         const val AXIS_SOURCE_WHEEL = 0

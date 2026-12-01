@@ -2,6 +2,7 @@ package com.garathon.flatdroid.viewer.protocol
 
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.frames.SharedFrame
 import com.garathon.flatdroid.viewer.frames.SharedPixels
@@ -50,6 +51,8 @@ class WaylandFrames(
     override val frameLock = Any()
     @Volatile override var framebuffer = Framebuffer(1, 1, keepPixels = false)
         private set
+    @Volatile override var hasSize = false
+        private set
 
     private val socket = LocalSocket()
     /** Every write and the state they depend on. */
@@ -58,6 +61,11 @@ class WaylandFrames(
 
     // Under [lock].
     private var nextId = FIRST_ID
+    /**
+     * IDs the compositor deleted ([DISPLAY_DELETE_ID]), used again as libwayland does: each frame
+     * takes one, and the compositor's table of a client's objects grows with every new ID.
+     */
+    private val freeIds = ArrayDeque<Int>()
     private var sync = 0
     private var shmName = 0
     private var outputName = 0
@@ -148,10 +156,14 @@ class WaylandFrames(
 
     private fun handle(event: WaylandWire.Event) = synchronized(lock) {
         when (event.target) {
-            DISPLAY -> if (event.opcode == DISPLAY_ERROR) {
-                val target = event.int()
-                val code = event.int()
-                throw IOException("Wayland error $code on $target: ${event.string()}")
+            DISPLAY -> when (event.opcode) {
+                DISPLAY_ERROR -> {
+                    val target = event.int()
+                    val code = event.int()
+                    throw IOException("Wayland error $code on $target: ${event.string()}")
+                }
+                // Only IDs this client handed out, and only once each.
+                DISPLAY_DELETE_ID -> event.int().takeIf { it in FIRST_ID until nextId && it !in freeIds }?.let(freeIds::addLast)
             }
             REGISTRY -> if (event.opcode == REGISTRY_GLOBAL) {
                 val name = event.int()
@@ -300,6 +312,7 @@ class WaylandFrames(
             bufferHeight = height
             bufferFormat = format
             framebuffer = Framebuffer(width, height, keepPixels = frames.keepsPixels)
+            hasSize = true
         }
         fresh = true
         DebugLog.i { "Wayland frames: ${width}x$height" }
@@ -372,7 +385,7 @@ class WaylandFrames(
                     if (cursor.inside) reportCursor(hidden = true)
                     return
                 }
-                if (width != cursor.width || height != cursor.height || cursor.buffer == 0) makeCursorBuffer(width, height)
+                if (width != cursor.width || height != cursor.height || cursor.buffer == 0 || cursor.pixels == 0L) makeCursorBuffer(width, height)
                 if (cursor.frame == 0) startCursorFrame()
             }
             SESSION_STOPPED -> {
@@ -421,8 +434,14 @@ class WaylandFrames(
             FRAME_FAILED -> {
                 send(WaylandWire.message(cursor.frame, FRAME_DESTROY))
                 cursor.frame = 0
-                // Stopped, or new constraints: the capture session's done asks again.
-                if (event.int() == FAILED_STOPPED) cursor.release()
+                if (event.int() == FAILED_STOPPED) {
+                    cursor.release()
+                    return
+                }
+                // A new image size: the session's done came first (wlroots fails the waiting frame
+                // only at the next image), so the buffer already has it and the next frame starts
+                // now; otherwise the done that follows starts it.
+                if (cursor.capture != 0 && cursor.pixels != 0L) startCursorFrame()
             }
         }
     }
@@ -436,7 +455,7 @@ class WaylandFrames(
     private fun bind(name: Int, type: String, version: Int, id: Int) =
         send(WaylandWire.message(REGISTRY, REGISTRY_BIND, name, type, version, id))
 
-    private fun id() = nextId++
+    private fun id() = freeIds.removeLastOrNull() ?: nextId++
 
     /**
      * A write that fails (the compositor closed the connection) is left to the reading, which then
@@ -460,8 +479,8 @@ class WaylandFrames(
     private companion object {
         const val BUFFER = 64 * 1024
         const val BYTES_PER_PIXEL = 4
-        /** Wider or taller than this isn't a screen. */
-        const val MAX_SCREEN = 8192
+        /** Wider or taller than this isn't a screen: the largest size the app's settings offer, as for RFB. */
+        const val MAX_SCREEN = AppSettings.MAX_SIZE
         /** Larger than this isn't a pointer. */
         const val MAX_CURSOR = 512
         /** wl_shm's formats: XBGR8888 (bytes red, green, blue, unused, as the surface's buffers are) by its DRM code. */
@@ -476,6 +495,7 @@ class WaylandFrames(
         const val DISPLAY_SYNC = 0
         const val DISPLAY_GET_REGISTRY = 1
         const val DISPLAY_ERROR = 0
+        const val DISPLAY_DELETE_ID = 1
         const val REGISTRY_BIND = 0
         const val REGISTRY_GLOBAL = 0
         const val SEAT_GET_POINTER = 0

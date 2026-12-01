@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,10 +62,12 @@ import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.session.SessionState
 import com.garathon.flatdroid.session.SessionUi
 import com.garathon.flatdroid.ui.common.FlatdroidIcon
+import com.garathon.flatdroid.ui.common.SearchHeader
 import com.garathon.flatdroid.ui.list.ListQuery
 import com.garathon.flatdroid.ui.list.ListSearchBar
 import com.garathon.flatdroid.ui.list.ScrollToTopOnNewOrder
 import com.garathon.flatdroid.ui.list.rememberListQuery
+import com.garathon.flatdroid.ui.list.rememberSearchText
 import com.garathon.flatdroid.ui.settings.global.durationText
 import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 import java.text.DateFormat
@@ -89,7 +92,7 @@ private const val DISABLED_ALPHA = 0.6f
  * Settings: the list comes back where it was, with the same search and order.
  */
 @Stable
-class HomeListState(val list: LazyListState, private val queryState: MutableState<ListQuery>) {
+class HomeListState(val list: LazyListState, private val queryState: MutableState<ListQuery>, val searchText: MutableState<String>) {
     var query: ListQuery
         get() = queryState.value
         set(value) { queryState.value = value }
@@ -108,7 +111,8 @@ class HomeListState(val list: LazyListState, private val queryState: MutableStat
 fun rememberHomeListState(): HomeListState {
     val list = rememberLazyListState()
     val query = rememberListQuery(homeListSpec)
-    return remember(list, query) { HomeListState(list, query) }
+    val text = rememberSearchText(query)
+    return remember(list, query, text) { HomeListState(list, query, text) }
 }
 
 /**
@@ -216,20 +220,21 @@ fun HomeScreen(
     val pinnedShown by remember { derivedStateOf { pinned.value > 0f } }
 
     Column(modifier.fillMaxSize()) {
-        if (landscape) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FlatdroidIcon(Modifier.padding(end = 12.dp))
-                ListSearchBar(homeListSpec, query, { listState.query = it }, Modifier.weight(1f), placeholder = R.string.home_search)
-                TopIcons(canInstall, canUpdate, onInstall, onUpdateAll, onSettings, onImportFiles, onImportZip)
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FlatdroidIcon(Modifier.padding(end = 12.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TopIcons(canInstall, canUpdate, onInstall, onUpdateAll, onSettings, onImportFiles, onImportZip)
-            }
-            ListSearchBar(homeListSpec, query, { listState.query = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), placeholder = R.string.home_search)
-        }
+        // Held sideways one row: the icon, the search and the actions.
+        SearchHeader(
+            landscape,
+            rowPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = if (landscape) 8.dp else 0.dp),
+            lead = { FlatdroidIcon(Modifier.padding(end = 12.dp)) },
+            title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, maxLines = 1) },
+            actions = { Row(verticalAlignment = Alignment.CenterVertically) { TopIcons(canInstall, canUpdate, onInstall, onUpdateAll, onSettings, onImportFiles, onImportZip) } },
+            search = {
+                ListSearchBar(
+                    homeListSpec, query, { listState.query = it },
+                    if (landscape) Modifier else Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    placeholder = R.string.home_search, text = listState.searchText,
+                )
+            },
+        )
         val pinnedNow = pinnedState
         if (pinnedShown && pinnedNow != null) {
             Box(

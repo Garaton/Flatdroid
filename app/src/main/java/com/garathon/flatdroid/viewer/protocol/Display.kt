@@ -10,6 +10,9 @@ interface Display {
 
     val framebuffer: Framebuffer
 
+    /** [framebuffer] has the display's size: false while a [WaylandFrames] waits for its first buffer (a 1×1 stand-in). */
+    val hasSize: Boolean get() = true
+
     fun key(down: Boolean, keysym: Int)
 
     /** The pointer at ([x], [y]) with RFB's [buttons] mask held. */

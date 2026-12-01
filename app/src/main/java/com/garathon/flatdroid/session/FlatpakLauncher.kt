@@ -710,7 +710,10 @@ class FlatpakLauncher(private val context: Context) {
 
     /** Whether the last [checkFiles] was skipped by the user. */
     private var fileCheckSkipped = false
-    /** Whether the last [checkFiles] removed the app's Electron swap, whose files had changed. */
+    /**
+     * Whether a [checkFiles] of this launch removed the app's Electron swap, whose files had changed.
+     * Never reset: a second check (after extra data) finds no swap, and must not hide the first's.
+     */
     private var swapRemoved = false
 
     /** Asks before preparing the Electron swap [result] needs, or says why none can work. [changed]: the earlier one was removed by the file check. */
@@ -756,7 +759,6 @@ class FlatpakLauncher(private val context: Context) {
      * offer in [SessionController].
      */
     private fun checkFiles(appId: String): Boolean {
-        swapRemoved = false
         val cancelled = AtomicBoolean(false)
         // False once the check is over (done, skipped or stopped): workers still finishing a file
         // must not put "Checking files" back over the launch or the ended session.
