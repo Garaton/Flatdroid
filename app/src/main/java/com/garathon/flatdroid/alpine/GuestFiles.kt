@@ -139,10 +139,12 @@ object GuestFiles {
     fun group(gid: Int): String = "root:x:0:\nuser:x:$gid:\n"
 
     /**
-     * labwc's configuration, as [openboxRc]'s: normal windows maximised, the same keys, no
-     * minimise button. Without [titleBars] windows have none, and apps are asked not to draw
-     * their own. Only these key bindings. A tap on the empty desktop brings back minimised windows
-     * (apps can still minimise themselves) and does nothing else: labwc's defaults open a menu
+     * labwc's configuration, as [openboxRc]'s: the same keys, no minimise button. A normal window
+     * is maximised when no other is open: labwc takes an X11 window that has a parent but says it
+     * is normal (as many child windows do) for a main window, where Openbox takes it for a dialog.
+     * Without [titleBars] normal windows have none, and apps are asked not to draw their own. Only
+     * these key bindings. A tap on the empty desktop brings back minimised windows (apps can still
+     * minimise themselves) and does nothing else: labwc's defaults open a menu
      * that starts a terminal and offers to exit, and its window list always shows a desktop and
      * "Go there...", which a tap before the app's window is up would open. Primary selection off:
      * only copies are a clipboard here, as with X11.
@@ -163,7 +165,10 @@ object GuestFiles {
             |<keybind key="A-Tab"><action name="NextWindow"/></keybind>
             |</keyboard>
             |<mouse><default/><context name="Root">$restore${none("Right")}${none("Middle")}</context></mouse>
-            |<windowRules><windowRule identifier="*" type="normal"${if (titleBars) "" else " serverDecoration=\"no\""}><action name="Maximize"/></windowRule></windowRules>
+            |<windowRules>
+            |<windowRule identifier="*" type="normal" matchOnce="true"><action name="Maximize"/></windowRule>
+            |${if (titleBars) "" else "<windowRule identifier=\"*\" type=\"normal\" serverDecoration=\"no\"/>"}
+            |</windowRules>
             |</labwc_config>
             |""".trimMargin()
     }

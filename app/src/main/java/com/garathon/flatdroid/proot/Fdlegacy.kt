@@ -4,8 +4,9 @@ package com.garathon.flatdroid.proot
  * `epoll_wait`, `poll` and `select` made with the calls Android allows apps (`native/fdshm/fdlegacy.c`,
  * shipped as [LIBRARY] for x86_64 only). From Android 8 the app filter traps x86_64's older calls
  * with `SIGSYS`, and proot restarts each as its newer form: a hundred times the cost, in calls an
- * event loop makes on every turn. Also `epoll_create` and `inotify_init`, which proot answers with
- * `ENOSYS` (Java 8's selector and file watcher fail on them). arm64 never had these calls. Preloaded into an app's processes
+ * event loop makes on every turn. Also `epoll_create`, `inotify_init`, `alarm`, `pause`, `creat`
+ * and `mknod`, which proot answers with `ENOSYS` (Java 8's selector and file watcher fail on the
+ * first two). arm64 never had these calls. Preloaded into an app's processes
  * ([AppPreload]) only where [needed].
  */
 object Fdlegacy {
