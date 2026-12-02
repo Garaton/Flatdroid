@@ -118,10 +118,10 @@
     <string name="storage_part_runtimes">Runtimes</string>
     <string name="storage_part_apps">Apps</string>
     <string name="storage_part_app_data">App data</string>
-    <string name="app_settings_xwayland">Also offer X11</string>
-    <string name="app_settings_xwayland_hint" formatted="false">Offers X11 through Xwayland while the app runs on Wayland, for apps that start X11 programs. X11 programs can read the clipboard without pasting, and their windows look blurry at an Interface size other than 100%.</string>
+    <string name="app_settings_xwayland">Offer X11</string>
+    <string name="app_settings_xwayland_hint" formatted="false">Offers X11 through Xwayland while the app runs on Wayland, for apps that start X11 programs. Their windows look blurry at an Interface size other than 100%.</string>
     <string name="app_settings_standalone_x">Standalone X server</string>
-    <string name="app_settings_standalone_x_hint">Runs the app on its own X server (Xvnc) instead of Xwayland, which may help an app that still misbehaves on X11. Uses more CPU in Flatdroid\'s viewer, but less with an external VNC viewer.</string>
+    <string name="app_settings_standalone_x_hint">Runs the app on its own X server (Xvnc) instead of Xwayland, which may help an app that still misbehaves on X11. Uses more CPU.</string>
     <string name="app_settings_terminal">Terminal</string>
     <string name="app_settings_terminal_hint">Shell access to the app home under the same permissions as the app.</string>
     <string name="app_settings_open_terminal">Open app shell</string>
@@ -445,7 +445,7 @@
     <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides any other FPS setting. Clear this field to go back to 30/60 FPS.</string>
     <string name="settings_uncapped_frame_rate">Uncapped frame rate</string>
     <string name="settings_uncapped_frame_rate_hint">As many frames as the display can send.</string>
-    <string name="settings_wayvnc_frames">Show Wayland apps through wayvnc</string>
+    <string name="settings_wayvnc_frames">Wayland with wayvnc</string>
     <string name="settings_wayvnc_frames_hint">Their frames go through a VNC server instead of straight from the compositor. Costs more processor time and memory.</string>
     <string name="settings_gpu_runtimes">Install GPU runtimes</string>
     <string name="settings_gpu_runtimes_hint">Lets Flatpak install vendor GPU and video decoding runtimes (NVIDIA, VAAPI) with apps. Flatdroid renders in software and doesn\'t use them, off saves space. Turning this off removes these runtimes.</string>
@@ -509,7 +509,7 @@
     <string name="viewer_extra_keys">Show or hide the extra keys</string>
     <string name="viewer_close_window">Close window</string>
     <string name="viewer_stop_title">Stop %1$s?</string>
-    <string name="viewer_stop_text">The app closes at once. Anything unsaved in it is lost.</string>
+    <string name="viewer_stop_text">Are you sure you want to close the app? Anything unsaved will be lost.</string>
     <string name="viewer_disconnected">Display disconnected: %1$s</string>
     <string name="viewer_text_too_long">That\'s too much text to type. Copy it on Android and paste it in the app instead.</string>
     <string name="viewer_copy_too_large">That\'s too much text for Android\'s clipboard, so it wasn\'t copied</string>
@@ -574,11 +574,11 @@
     <string name="settings_alpine_shell_root">Root</string>
     <string name="settings_alpine_shell_app_user">App user</string>
     <string name="packages_x11_title">Download the standalone X server?</string>
-    <string name="packages_x11_text">%1$s runs on its own X server (Xvnc), which Flatdroid downloads the first time an app needs it (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_x11_text">%1$s runs on its own X server (Xvnc), which Flatdroid downloads the first time an app needs it (about %2$d MB).</string>
     <string name="packages_terminal_title">Download a terminal?</string>
-    <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB).</string>
     <string name="packages_vnc_title">Download the VNC server?</string>
-    <string name="packages_vnc_text">%1$s goes through a VNC server, for your VNC viewer or the developer setting. Flatdroid downloads it the first time it\'s needed (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_vnc_text">%1$s goes through a VNC server, for your VNC viewer or the developer setting. Flatdroid downloads it the first time it\'s needed (about %2$d MB).</string>
     <string name="packages_metered">You\'re on mobile data.</string>
     <string name="packages_adding_x11">Downloading the X server</string>
     <string name="packages_adding_terminal">Downloading the terminal</string>
@@ -880,7 +880,7 @@
     <string name="security_android_fonts">Share Android\'s fonts</string>
     <string name="security_share_clipboard">App default: share Android clipboard</string>
     <string name="security_app_notifications">App default: notifications</string>
-    <string name="security_offer_x11">App default: also offer X11</string>
+    <string name="security_offer_x11">App default: offer X11</string>
     <string name="security_check_files">Safe launch</string>
     <string name="security_check_files_hint">When an app starts, Flatdroid compares its files to a known baseline in order to check for tampering. Baselines are updated on install/update. This causes launches to take a few seconds longer. Turning this off drops all baselines.</string>
     <string name="baseline_choice_title">Record a baseline?</string>

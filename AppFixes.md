@@ -28,7 +28,7 @@ Settings:
 # Gear Lever (it.mijorus.gearlever)
 Settings:
 - App home
-- Force X11, for apps that need X11. Xwayland, for supporting both.
+- Offer X11 (on by default except for Hardened where its a developer setting), or Force X11 to support X11 apps
 
 Environment variables:
 ```

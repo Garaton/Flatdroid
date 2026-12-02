@@ -3,6 +3,7 @@ package com.garathon.flatdroid.ui.settings.app
 import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -179,6 +180,14 @@ private val TWO_COLUMNS = 480.dp
 /** The app's icon, name and ID, how much it was used (as the global Overview shows all apps'), its shortcut button, and the web content warning. */
 @Composable
 private fun AppHeader(s: AppPageState, modifier: Modifier) {
+    val storage = s.env.storage
+    val context = LocalContext.current
+    val measuring = stringResource(R.string.app_settings_measuring)
+    val measuringSize = stringResource(R.string.storage_measuring_size)
+    // The last measured size stays shown while a new measurement runs.
+    fun size(bytes: Long?) = bytes?.let { Formatter.formatShortFileSize(context, it) }
+        ?.let { if (storage?.measuring == true) measuringSize.format(it) else it } ?: measuring
+
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         AppIcon(s.app.icon, Modifier.size(96.dp))
         Text(s.app.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
@@ -187,6 +196,7 @@ private fun AppHeader(s: AppPageState, modifier: Modifier) {
             horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(Spacing.small),
             modifier = Modifier.fillMaxWidth().padding(top = Spacing.row),
         ) {
+            Stat(size(storage?.total), stringResource(R.string.settings_page_storage))
             Stat(durationText(s.app.usedMillis), stringResource(R.string.app_overview_time_used))
             Stat(s.app.launches.toString(), stringResource(R.string.overview_launches))
         }
