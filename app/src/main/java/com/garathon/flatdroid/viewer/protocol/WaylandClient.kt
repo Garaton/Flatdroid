@@ -7,12 +7,15 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import com.garathon.flatdroid.util.PipeOutputStream
 import com.garathon.flatdroid.util.debug.DebugLog
+import com.garathon.flatdroid.viewer.clipboard.ImageTypes
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -193,6 +196,16 @@ object WaylandWire {
     }
 }
 
+/** Images on the clipboard for [WaylandClient]: where an app's copies are kept and Android's images come from. */
+interface ImageClipboard {
+    /** A new file to write an app's copied image to. */
+    fun newCopy(): File
+    /** An app's copied image of [type] was written to [file]: whole, or cut at the limit ([complete] false). On the reading thread. */
+    fun copied(file: File, type: String, complete: Boolean)
+    /** Android's image as [type], written to [fd] (closed by the caller). On a paste's thread. */
+    fun paste(type: String, fd: FileDescriptor)
+}
+
 /**
  * Flatdroid's own client of the session's compositor, for everything but the frames ([WaylandFrames]).
  * All of this runs on [sender], so nothing here is shared between threads; the reading thread only
@@ -204,6 +217,9 @@ object WaylandWire {
  *   protocol owns the clipboard ([offer]) and is told when an app asks for it, whether by a key or
  *   from its own menu. [text] gives the text when asked, on a thread of its own; null for none. The
  *   app's own copies are read from the clipboard's offer ([onCopied]).
+ * - **Images both ways** ([images], with [text]): Android's image is offered in the types [offer]
+ *   is given and goes to the app when it pastes; an app's copy with no text is read in the first of
+ *   [ImageTypes.ALL] it offers, at most [ImageTypes.MAX_BYTES].
  * - **The output's mode and refresh:** [outputResized] sets the output's size with [refresh] (mHz),
  *   or the compositor's own refresh without one. While nobody looks ([hidden]) it is 1 Hz: apps that
  *   draw when the compositor asks then draw about once a second.
@@ -235,6 +251,8 @@ class WaylandClient(
     private val onCopied: ((String) -> Unit)? = null,
     /** An X11 app on Xwayland: its later main windows are maximised here, not by the compositor's rule. */
     private val maximizeNewWindows: Boolean = false,
+    /** Images on the clipboard, both ways (with [text] only). Null for text only. */
+    private val images: ImageClipboard? = null,
 ) {
     private val socket = LocalSocket()
     private val sender: ExecutorService = Executors.newSingleThreadExecutor()
@@ -266,13 +284,16 @@ class WaylandClient(
     private var clipboard = 0
     private var device = 0
     private var source = 0
+    /** The image types [source] offers; null when it offers text. */
+    private var sourceImages: List<String>? = null
     /** Every source made: the compositor's messages about an old one may still be on their way. */
     private val sources = HashSet<Int>()
     /** Offers the compositor made for the clipboard's content, with their types: read only for [onCopied]. */
     private val offers = LinkedHashMap<Int, MutableSet<String>>()
     private val fds = ArrayDeque<FileDescriptor>()
-    /** [offer] came before the connection was ready. */
+    /** [offer] came before the connection was ready, with these image types (null: text). */
     private var pending = false
+    private var pendingImages: List<String>? = null
 
     private var output = 0
     private var head = 0
@@ -326,18 +347,25 @@ class WaylandClient(
         Thread({ run() }, "wayland-client").apply { isDaemon = true }.start()
     }
 
-    /** Android has new text: this client now owns the clipboard. Nothing is read until an app pastes. */
-    fun offer() = post {
+    /**
+     * Android has new text, or an image in [imageTypes] (of [ImageTypes.ALL]): this client now owns
+     * the clipboard. Nothing is read until an app pastes. An image without [images] isn't offered.
+     */
+    fun offer(imageTypes: List<String>? = null) = post {
         if (text == null) return@post
+        val offered = imageTypes?.filter { it in ImageTypes.ALL }
+        if (offered != null && (images == null || offered.isEmpty())) return@post
         if (device == 0) {
             pending = true
+            pendingImages = offered
             return@post
         }
         if (source != 0) send(WaylandWire.message(source, SOURCE_DESTROY))
         source = id()
         sources += source
+        sourceImages = offered
         send(WaylandWire.message(clipboard, MANAGER_CREATE_SOURCE, source))
-        MIME_TYPES.forEach { send(WaylandWire.message(source, SOURCE_OFFER, it)) }
+        (offered ?: MIME_TYPES).forEach { send(WaylandWire.message(source, SOURCE_OFFER, it)) }
         if (onCopied != null) send(WaylandWire.message(source, SOURCE_OFFER, OWN_TYPE))
         send(WaylandWire.message(device, DEVICE_SET_SELECTION, source))
     }
@@ -605,11 +633,12 @@ class WaylandClient(
                 offers.keys.forEach { send(WaylandWire.message(it, OFFER_DESTROY)) }
                 offers.clear()
             }
-            event.target in sources && event.opcode == SOURCE_SEND -> paste(event.target)
+            event.target in sources && event.opcode == SOURCE_SEND -> paste(event.target, event.string())
             event.target == source && event.opcode == SOURCE_CANCELLED -> {
                 // Replaced: something else was copied.
                 send(WaylandWire.message(source, SOURCE_DESTROY))
                 source = 0
+                sourceImages = null
             }
             event.target == output && event.opcode == OUTPUT_HEAD -> if (head == 0) head = event.int()
             event.target == head && head != 0 && event.opcode == HEAD_SCALE -> outputScale = (event.int() / 256f).takeIf { it > 0f } ?: 1f
@@ -627,10 +656,15 @@ class WaylandClient(
         }
     }
 
-    /** An app copied [offer]: its text, in the first type it has of [COPY_TYPES], goes to [onCopied]. */
+    /**
+     * An app copied [offer]: its text, in the first type it has of [COPY_TYPES], goes to [onCopied].
+     * With no text, an image in the first of [ImageTypes.ALL] it has goes to [images].
+     */
     private fun copied(offer: Int, types: Set<String>) {
         val deliver = onCopied ?: return
-        val type = COPY_TYPES.firstOrNull { it in types } ?: return
+        val textType = COPY_TYPES.firstOrNull { it in types }
+        val imageType = if (textType == null) images?.let { ImageTypes.copyType(types) } else null
+        val type = textType ?: imageType ?: return
         val (read, write) = Os.pipe()
         try {
             socket.setFileDescriptorsForSend(arrayOf(write))
@@ -642,29 +676,64 @@ class WaylandClient(
         // Read on [copyReader]: the app may be slow to write, and this thread has events to follow.
         val copy = copies.incrementAndGet()
         try {
-            copyReader.execute { readCopy(read, copy, deliver) }
+            copyReader.execute { if (imageType != null) readImage(read, copy, imageType) else readCopy(read, copy, deliver) }
         } catch (_: RejectedExecutionException) {
             closeFd(read) // the connection is closing
         }
     }
 
-    /**
-     * Reads copy number [copy] from [fd] (closed here) for [deliver]. Dropped when a newer copy
-     * comes or the connection ends, and after [COPY_TIMEOUT_MS]: an app that never closes its end
-     * holds the reader that long at most.
-     */
+    /** Reads text copy number [copy] from [fd] (closed here) for [deliver], cut at [MAX_COPY]. */
     private fun readCopy(fd: FileDescriptor, copy: Int, deliver: (String) -> Unit) {
         try {
-            val deadline = SystemClock.uptimeMillis() + COPY_TIMEOUT_MS
             val out = ByteArrayOutputStream()
-            val chunk = ByteArray(8192)
+            readInto(fd, copy, out, MAX_COPY, COPY_TIMEOUT_MS) ?: return
+            DebugLog.i("Wayland client: an app copies")
+            val bytes = out.toByteArray()
+            // A copy cut at [MAX_COPY] ends with whole characters.
+            deliver(String(bytes, 0, WaylandWire.wholeUtf8(bytes), Charsets.UTF_8))
+        } finally {
+            closeFd(fd)
+        }
+    }
+
+    /** Reads image copy number [copy] of [type] from [fd] (closed here) into a file of [images]'. */
+    private fun readImage(fd: FileDescriptor, copy: Int, type: String) {
+        val images = images ?: return closeFd(fd)
+        val file = runCatching { images.newCopy() }.getOrNull() ?: return closeFd(fd)
+        try {
+            val cut = FileOutputStream(file).use { readInto(fd, copy, it, ImageTypes.MAX_BYTES, IMAGE_TIMEOUT_MS) }
+            if (cut == null) {
+                file.delete()
+                return
+            }
+            DebugLog.i { "Wayland client: an app copies an image (${file.length() / 1024} KiB)" }
+            images.copied(file, type, complete = !cut)
+        } catch (e: IOException) {
+            file.delete()
+            DebugLog.w { "Wayland client: ${e.message}" }
+        } finally {
+            closeFd(fd)
+        }
+    }
+
+    /**
+     * Reads copy number [copy] from [fd] into [out], at most [limit] bytes. Whether there was more
+     * (cut); null when dropped: a newer copy came, the connection ended, or [timeoutMs] passed (an
+     * app that never closes its end holds the reader that long at most).
+     */
+    private fun readInto(fd: FileDescriptor, copy: Int, out: OutputStream, limit: Int, timeoutMs: Long): Boolean? {
+        try {
+            val deadline = SystemClock.uptimeMillis() + timeoutMs
+            val chunk = ByteArray(64 * 1024)
             val poll = arrayOf(StructPollfd().apply { this.fd = fd; events = OsConstants.POLLIN.toShort() })
-            while (out.size() < MAX_COPY) {
-                if (closed || copies.get() != copy) return
+            var size = 0
+            var cut = false
+            while (true) {
+                if (closed || copies.get() != copy) return null
                 val left = deadline - SystemClock.uptimeMillis()
                 if (left <= 0) {
                     DebugLog.w("Wayland client: an app's copy took too long, dropped")
-                    return
+                    return null
                 }
                 poll[0].revents = 0
                 val ready = try {
@@ -675,20 +744,21 @@ class WaylandClient(
                 if (ready == 0) continue
                 val got = Os.read(fd, chunk, 0, chunk.size)
                 if (got <= 0) break // the app closed its end: that is all of it
-                out.write(chunk, 0, minOf(got, MAX_COPY - out.size()))
+                val kept = minOf(got, limit - size)
+                out.write(chunk, 0, kept)
+                size += kept
+                if (kept < got) {
+                    cut = true
+                    break
+                }
             }
-            if (closed || copies.get() != copy) return
-            DebugLog.i("Wayland client: an app copies")
-            val bytes = out.toByteArray()
-            // A copy cut at [MAX_COPY] ends with whole characters.
-            deliver(String(bytes, 0, WaylandWire.wholeUtf8(bytes), Charsets.UTF_8))
+            return if (closed || copies.get() != copy) null else cut
         } catch (e: ErrnoException) {
             DebugLog.w { "Wayland client: ${e.message}" }
         } catch (e: java.io.InterruptedIOException) {
             DebugLog.w { "Wayland client: ${e.message}" }
-        } finally {
-            closeFd(fd)
         }
+        return null
     }
 
     /** What the compositor says of one of its windows ([handles]); a new main window is placed once it has said all. */
@@ -768,27 +838,43 @@ class WaylandClient(
         }
         if (pending) {
             pending = false
-            offer()
+            offer(pendingImages)
         }
     }
 
     private fun bind(name: Int, type: String, id: Int, version: Int = 1) =
         send(WaylandWire.message(REGISTRY, REGISTRY_BIND, name, type, version, id))
 
-    /** An app asks for the text of [from], on the next descriptor received; from an old source it gets none. */
-    private fun paste(from: Int) {
+    /**
+     * An app asks for [from]'s content as [type], on the next descriptor received: Android's text,
+     * or its image in one of the types offered. From an old source it gets none.
+     */
+    private fun paste(from: Int, type: String) {
         val fd = fds.poll() ?: return
         val text = text
         if (text == null || from != source || pastes.get() >= MAX_PASTES) return closeFd(fd)
+        val image = sourceImages?.let { offered -> if (type in offered) images else return closeFd(fd) }
         pastes.incrementAndGet()
         // Its own thread: the app may be slow to read, and this one has events to follow.
-        Thread({ write(fd, text) }, "wayland-paste").apply { isDaemon = true }.start()
+        Thread({ if (image != null) writeImage(fd, image, type) else write(fd, text) }, "wayland-paste").apply { isDaemon = true }.start()
+    }
+
+    private fun writeImage(fd: FileDescriptor, images: ImageClipboard, type: String) {
+        try {
+            DebugLog.i { "Wayland client: an app pastes an image as $type" }
+            images.paste(type, fd)
+        } catch (e: Exception) {
+            DebugLog.w { "Wayland client: $e" }
+        } finally {
+            closeFd(fd)
+            pastes.decrementAndGet()
+        }
     }
 
     private fun write(fd: FileDescriptor, text: () -> String?) {
         try {
             DebugLog.i("Wayland client: an app pastes")
-            text()?.let { FileOutputStream(fd).write(it.toByteArray()) }
+            text()?.let { PipeOutputStream(fd).write(it.toByteArray()) }
         } catch (e: IOException) {
             DebugLog.w { "Wayland client: ${e.message}" }
         } finally {
@@ -871,6 +957,8 @@ class WaylandClient(
         const val MAX_COPY = 1 shl 20
         /** How long an app's copy may take to arrive. */
         const val COPY_TIMEOUT_MS = 2_000L
+        /** An image may be made only when asked for (encoded by the app), so it gets longer. */
+        const val IMAGE_TIMEOUT_MS = 10_000L
         /** How often a copy being read checks whether a newer one replaced it. */
         const val COPY_CHECK_MS = 100L
         /** More offers or types than this is a misbehaving compositor. */

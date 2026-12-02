@@ -2,6 +2,8 @@ package com.garathon.flatdroid
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -46,6 +48,13 @@ class FlatdroidApplication : Application() {
     }
 
     companion object {
+        /** Android's isolated users, per device user (`Process.FIRST_ISOLATED_UID` to `LAST_ISOLATED_UID`). */
+        private val ISOLATED_UIDS = 99000..99999
+        private const val PER_USER_RANGE = 100000
+
+        fun isolated(): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Process.isIsolated() else Process.myUid() % PER_USER_RANGE in ISOLATED_UIDS
+
         /** Whether this process is non-dumpable; launches refuse otherwise, as they do when fdsec's filter isn't in place. */
         @Volatile var nonDumpable = false
             private set
@@ -53,6 +62,8 @@ class FlatdroidApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The image converter's isolated process: none of Flatdroid's files or processes to see there.
+        if (isolated()) return
         DebugLog.init(cacheDir)
         DoneNotice.track(this)
         SetupController.settings(this).loadLive()

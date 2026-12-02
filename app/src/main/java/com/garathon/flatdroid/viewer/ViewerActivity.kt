@@ -2,6 +2,7 @@ package com.garathon.flatdroid.viewer
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -80,6 +81,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.garathon.flatdroid.session.bus.AndroidNotifications
 import com.garathon.flatdroid.session.AlpineShell
 import com.garathon.flatdroid.viewer.frames.NativeFrames
+import com.garathon.flatdroid.viewer.clipboard.ImageTypes
 import com.garathon.flatdroid.viewer.input.Keysyms
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
@@ -176,6 +178,8 @@ class ViewerActivity : ComponentActivity() {
             if (session.shareClipboard) {
                 onClipboard = ::copiedInApp
                 onClipboardRequested = ::androidClipboardText
+                onImageCopied = ::imageCopiedInApp
+                onImageRequested = ::androidClipboardImage
                 onBeforePaste = ::offerNewerClipboard
             }
             // A keyboard pasting what is on Android's clipboard: the app pastes it itself, at once.
@@ -253,7 +257,7 @@ class ViewerActivity : ComponentActivity() {
         })
         view.requestFocus()
         ViewerConnection.attach(view)
-        ViewerConnection.open(socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.maximizeNewWindows)
+        ViewerConnection.open(this, socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.maximizeNewWindows)
         appLabel = if (session.appId == AlpineShell.ID) getString(R.string.alpine_shell) else session.appId
         if (session.appId != AlpineShell.ID) lifecycleScope.launch(Dispatchers.IO) {
             InstalledApps(applicationContext).name(session.appId)?.let { name -> withContext(Dispatchers.Main) { appLabel = name } }
@@ -527,7 +531,7 @@ class ViewerActivity : ComponentActivity() {
         super.onStop()
     }
 
-    // ---- Clipboard: the app's copies go to Android's; Android's text goes to the app only when it pastes.
+    // ---- Clipboard: the app's copies go to Android's; Android's text or image goes to the app only when it pastes.
 
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     /** The session shares the clipboard ([SessionState.Running.shareClipboard]). */
@@ -548,16 +552,20 @@ class ViewerActivity : ComponentActivity() {
         if (hasFocus && ::view.isInitialized) offerClipboard()
     }
 
-    /** Tells the app there is new text on Android's clipboard, without reading it. */
+    /**
+     * Tells the app there is new text or an image on Android's clipboard (text first, when a clip
+     * has both), without reading it.
+     */
     private fun offerClipboard() {
         if (!shareClipboard) return
         val description = clipboard.primaryClipDescription ?: return
-        if (!description.hasMimeType("text/*")) return
+        val imageTypes = if (description.hasMimeType("text/*")) null
+        else ImageTypes.offered((0 until description.mimeTypeCount).map(description::getMimeType)) ?: return
         val made = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) description.timestamp else NO_CLIP
         if (made != NO_CLIP && (made == ownClip || made == offeredClip)) return
         offeredClip = made
         appCopy = null
-        ViewerConnection.announceClipboard()
+        ViewerConnection.announceClipboard(imageTypes)
     }
 
     /**
@@ -581,6 +589,30 @@ class ViewerActivity : ComponentActivity() {
     /** The app pastes: Android's clipboard is read now, and only now. */
     private fun androidClipboardText(): String? =
         clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+
+    /** The app pastes an image: the address of Android's, read now, and only now; null if the clip is no image. */
+    private fun androidClipboardImage(): Uri? {
+        val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 } ?: return null
+        if (clip.description.hasMimeType("text/*") || !clip.description.hasMimeType("image/*")) return null
+        return clip.getItemAt(0).uri
+    }
+
+    /** The app copied an image, kept at [uri]; null: it was too large. */
+    private fun imageCopiedInApp(uri: Uri?) {
+        appCopy = null
+        clipBeforeLostCopy = NO_CLIP
+        if (uri == null) {
+            Toast.makeText(this, R.string.viewer_image_too_large, Toast.LENGTH_LONG).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipBeforeLostCopy = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
+            return
+        }
+        try {
+            clipboard.setPrimaryClip(ClipData.newUri(contentResolver, appLabel, uri))
+        } catch (_: RuntimeException) {
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ownClip = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
+    }
 
     private fun copiedInApp(text: String) {
         appCopy = text

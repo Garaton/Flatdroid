@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.viewer
 
+import android.net.Uri
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -64,6 +65,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private val addedModifiers = HashMap<Int, List<Int>>()
     var onClipboard: ((String) -> Unit)? = null
     var onClipboardRequested: (() -> String?)? = null
+    var onImageCopied: ((Uri?) -> Unit)? = null
+    var onImageRequested: (() -> Uri?)? = null
     var onBeforePaste: (() -> Unit)? = null
     /** A keyboard committed more text than is typed as keys ([MAX_TYPED]). */
     var onLongText: ((String) -> Unit)? = null
@@ -495,6 +498,12 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     override fun clipboardText(): String? = onClipboardRequested?.invoke()
+
+    override fun clipboardImage(uri: Uri?) {
+        onImageCopied?.invoke(uri)
+    }
+
+    override fun clipboardImageUri(): Uri? = onImageRequested?.invoke()
 
     override fun beforePaste() {
         onBeforePaste?.invoke()

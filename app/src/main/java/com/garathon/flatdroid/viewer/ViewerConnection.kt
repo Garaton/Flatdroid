@@ -1,13 +1,17 @@
 package com.garathon.flatdroid.viewer
 
+import android.content.Context
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.net.Uri
 import android.os.Handler
 import android.os.Build
 import android.os.Looper
 import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.session.HiddenPause
 import com.garathon.flatdroid.util.debug.DebugLog
+import com.garathon.flatdroid.viewer.clipboard.ClipboardImageProvider
+import com.garathon.flatdroid.viewer.clipboard.ClipboardImages
 import com.garathon.flatdroid.viewer.frames.FrameDrawer
 import com.garathon.flatdroid.viewer.frames.NativeFrames
 import com.garathon.flatdroid.viewer.frames.SharedFrame
@@ -38,6 +42,10 @@ interface ViewerSink {
     fun clipboard(text: String)
     /** Android's clipboard text for an app pasting, or null (none, or Android won't give it now). */
     fun clipboardText(): String?
+    /** The app copied an image, kept at [uri] ([ClipboardImageProvider]): for Android's clipboard. Null: too large to keep. */
+    fun clipboardImage(uri: Uri?) {}
+    /** The address of Android's clipboard image for an app pasting, or null (none, or Android won't give it now). */
+    fun clipboardImageUri(): Uri? = null
     /** A paste key is about to reach the app: newer text on Android's clipboard than the app's own copy goes to it first. */
     fun beforePaste() {}
     /** Zooms in by [zoom] (1 = fitted), around the screen's centre. */
@@ -95,14 +103,15 @@ object ViewerConnection {
 
     /**
      * Connects to [socketPath] unless already connected there. In a Wayland session (a
-     * [waylandSocket]) a [WaylandClient] there also carries Android's text, if [shareClipboard],
+     * [waylandSocket]) a [WaylandClient] there also carries Android's text and images
+     * ([ClipboardImages], kept in [context]'s cache), if [shareClipboard],
      * and keeps the output at [outputRefresh] (per second; null to leave it), and the frames come
      * straight from the compositor there ([WaylandFrames]): [socketPath] is then only the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose later main windows
      * the [WaylandClient] maximises. [appId]'s touch scroll speed as last measured ([ScrollSpeed]) is
      * read from [cacheDir]. Main thread.
      */
     fun open(
-        socketPath: String, cacheDir: File, waylandSocket: String? = null,
+        context: Context, socketPath: String, cacheDir: File, waylandSocket: String? = null,
         shareClipboard: Boolean = false, outputRefresh: Int? = null, appId: String? = null,
         maximizeNewWindows: Boolean = false,
     ) {
@@ -124,6 +133,10 @@ object ViewerConnection {
                 onWindows = HiddenPause::windows.takeIf { HiddenPause.attached },
                 maximizeNewWindows = maximizeNewWindows,
                 onCopied = { text: String -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboard(text) }; Unit }.takeIf { shareClipboard },
+                images = ClipboardImages(
+                    context, ::androidImage,
+                    onCopied = { uri -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboardImage(uri) } },
+                ).takeIf { shareClipboard },
             ).apply { start() }
         }
         copiesFrom = input
@@ -569,23 +582,31 @@ object ViewerConnection {
     @Volatile private var waylandClient: WaylandClient? = null
     private const val CLIPBOARD_WAIT_MS = 2_000L
 
-    fun announceClipboard() {
+    /** Android's clipboard has new text, or an image in [imageTypes] (Wayland only: Xvnc's clipboard is text). */
+    fun announceClipboard(imageTypes: List<String>? = null) {
         // On Wayland [WaylandClient] owns the clipboard and reads Android's text only when an app pastes.
-        if (wayland) return waylandClient?.offer() ?: Unit
+        if (wayland) return waylandClient?.offer(imageTypes) ?: Unit
+        if (imageTypes != null) return
         clipboardOffered = true
         client?.let { c -> send { c.announceClipboard() } }
     }
 
     /** Android's text for an app pasting, from [WaylandClient]'s thread (Android gives it on the main one). */
-    private fun androidText(): String? {
+    private fun androidText(): String? = onMain { sink?.clipboardText() }
+
+    /** The address of Android's image for an app pasting, from a paste's thread. */
+    private fun androidImage(): Uri? = onMain { sink?.clipboardImageUri() }
+
+    /** [read] on the main thread, waited for at most [CLIPBOARD_WAIT_MS]. */
+    private fun <T> onMain(read: () -> T?): T? {
         val done = CountDownLatch(1)
-        var text: String? = null
+        var value: T? = null
         main.post {
-            text = sink?.clipboardText()
+            value = read()
             done.countDown()
         }
         done.await(CLIPBOARD_WAIT_MS, TimeUnit.MILLISECONDS)
-        return text
+        return value
     }
 
     /** [close] from any thread. */

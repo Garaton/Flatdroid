@@ -163,6 +163,19 @@
             android:authorities="com.garathon.flatdroid.opened"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- The image an app copied last, for Android's clipboard; reached only through the clipboard's grant. -->
+        <provider
+            android:name=".viewer.clipboard.ClipboardImageProvider"
+            android:authorities="com.garathon.flatdroid.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <!-- PNG from an image of Android's clipboard, made away from Flatdroid's process: no
+             permissions, none of Flatdroid's files. -->
+        <service
+            android:name=".viewer.clipboard.ImageConverterService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":images" />
         <!-- Private homes in the Files app. MANAGE_DOCUMENTS: only Android's own Files app and
              picker can browse it; other apps get only what the user picks. -->
         <provider
