@@ -157,7 +157,7 @@ data class LaunchPlan(
     val isElectron: Boolean,
     /** Flatdroid's zypak for [HostDirs.zypakStandIn] ([Electron.zypakStandIn]); null when the app starts by its binary. */
     val zypakStandIn: String? = null,
-    /** The session is Wayland (labwc and wayvnc) instead of Xvnc: the app takes Wayland, or runs in a terminal. */
+    /** The session is labwc's instead of Xvnc's: the app takes Wayland, runs in a terminal, or is an X11 app on Xwayland ([xwaylandApp]). */
     val wayland: Boolean = false,
     /** The Wayland session also offers X11 through Xwayland ([LaunchOptions.xwayland]). */
     val xwayland: Boolean = false,

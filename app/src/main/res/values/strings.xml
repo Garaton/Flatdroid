@@ -445,8 +445,6 @@
     <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides any other FPS setting. Clear this field to go back to 30/60 FPS.</string>
     <string name="settings_uncapped_frame_rate">Uncapped frame rate</string>
     <string name="settings_uncapped_frame_rate_hint">As many frames as the display can send.</string>
-    <string name="settings_wayvnc_frames">Wayland with wayvnc</string>
-    <string name="settings_wayvnc_frames_hint">Their frames go through a VNC server instead of straight from the compositor. Costs more processor time and memory.</string>
     <string name="settings_gpu_runtimes">Install GPU runtimes</string>
     <string name="settings_gpu_runtimes_hint">Lets Flatpak install vendor GPU and video decoding runtimes (NVIDIA, VAAPI) with apps. Flatdroid renders in software and doesn\'t use them, off saves space. Turning this off removes these runtimes.</string>
     <string name="developer_setting">Developer setting</string>
@@ -578,7 +576,7 @@
     <string name="packages_terminal_title">Download a terminal?</string>
     <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB).</string>
     <string name="packages_vnc_title">Download the VNC server?</string>
-    <string name="packages_vnc_text">%1$s goes through a VNC server, for your VNC viewer or the developer setting. Flatdroid downloads it the first time it\'s needed (about %2$d MB).</string>
+    <string name="packages_vnc_text">%1$s goes through a VNC server for your VNC viewer. Flatdroid downloads it the first time it\'s needed (about %2$d MB).</string>
     <string name="packages_metered">You\'re on mobile data.</string>
     <string name="packages_adding_x11">Downloading the X server</string>
     <string name="packages_adding_terminal">Downloading the terminal</string>

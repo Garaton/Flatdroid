@@ -81,7 +81,6 @@ class AlpineShell(private val context: Context) {
                     "${width}x$height", frameRate, sound = false, Resampler.FAST, sessionBus = false,
                     clipboard = app.sharesClipboard, wayland = true, externalViewer = externalViewer,
                     interfaceSize = app.interfaceSize, memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = true,
-                    directFrames = user?.wayvncFrames != true,
                 ),
                 sound = false,
                 Fdsec.Filter(extraSyscalls = security.extraSyscallFilter),
@@ -117,7 +116,6 @@ class AlpineShell(private val context: Context) {
                     waylandSocket = File(helpers.waylandDir, GuestPaths.WAYLAND_SOCKET).path,
                     shareClipboard = app.sharesClipboard,
                     outputRefresh = frameRate.takeIf { it <= SessionScript.MAX_OUTPUT_REFRESH },
-                    directFrames = user?.wayvncFrames != true,
                 ),
             )
             val code = shell.waitFor()

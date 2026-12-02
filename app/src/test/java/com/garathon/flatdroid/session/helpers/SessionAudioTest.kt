@@ -27,7 +27,7 @@ class SessionAudioTest {
     @Test
     fun helpersGetSoundAndResampler() {
         assertEquals(
-            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off", "off"),
+            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off"),
             SessionScript.command("1000x1400", 30, sound = true, Resampler.FAST, sessionBus = true, camera = true),
         )
         assertEquals(
@@ -80,34 +80,30 @@ class SessionAudioTest {
     }
 
     @Test
-    fun aWaylandSessionStartsLabwcAndWayvncInsteadOfXvnc() {
+    fun aWaylandSessionStartsLabwcInsteadOfXvnc() {
         assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true)[10])
+        // Xwayland is the last argument: frames straight from labwc need none of their own.
+        assertEquals(17, SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true).size)
         val text = SessionScript.TEXT
-        assertTrue("wayland=${'$'}9" in text.lines().map { it.trim() })
+        val lines = text.lines().map { it.trim() }
+        assertTrue("wayland=${'$'}9" in lines)
         assertTrue("LD_PRELOAD=/run/flatdroid/fdshm.so XDG_RUNTIME_DIR=/run/flatdroid/wayland" in text)
-        // wayvnc's control socket stays among the helpers, never in the app's Wayland directory.
-        assertTrue("exec /usr/bin/wayvnc -S /run/flatdroid/vnc/wayvncctl -f" in text)
-        // labwc ends with wayvnc (-S), its configuration among the helpers.
-        assertTrue("/usr/bin/labwc -C /run/flatdroid/vnc/labwc -S" in text)
         // The output refreshes at the frame rate sent, unless uncapped.
         assertTrue("[ \"${'$'}frame_rate\" -le 240 ] && mode=\"${'$'}geometry@${'$'}{frame_rate}Hz\"" in text)
-        // labwc always runs behind a filter without Internet sockets, whatever the viewer: it parses what the app sends.
-        val lines = text.lines().map { it.trim() }
+        // labwc starts once, behind a filter without Internet sockets, whatever the viewer: it parses what the app sends.
         val labwc = lines.filter { "/usr/bin/labwc" in it }
-        // Once with wayvnc under it, once for frames straight from it or an external viewer.
-        assertEquals(2, labwc.size)
-        assertTrue(labwc.all { " --no-inet -- /usr/bin/labwc" in it })
-        // Frames straight from labwc: labwc sets the output's mode, no wayvnc is waited for.
+        assertEquals(1, labwc.size)
+        assertTrue(labwc.single().endsWith(" --no-inet -- /usr/bin/labwc -C /run/flatdroid/vnc/labwc &"))
+        // labwc no longer starts wayvnc for Flatdroid's viewer, which takes labwc's frames itself.
+        assertTrue(" -S " !in labwc.single())
+        assertTrue("-u /run/flatdroid/vnc/vnc.sock" !in text)
+        // labwc's output gets its mode behind the filter, before the display is ready.
         assertTrue(lines.any { it.endsWith("--no-inet -- /usr/bin/wlr-randr ${'$'}wl_mode") })
-        assertTrue("[ \"${'$'}direct_frames\" = on ] || wait_socket /run/flatdroid/vnc/wayvncctl wayvnc" in lines)
-        assertEquals("on", SessionScript.command("1000x1400", 30, false, Resampler.FAST, true, wayland = true, directFrames = true)[17])
-        assertEquals("off", SessionScript.command("1000x1400", 30, false, Resampler.FAST, true, wayland = true, externalViewer = true, directFrames = true)[17])
-        // Flatdroid's viewer: wayvnc starts under labwc, on a Unix socket, with no login.
-        assertTrue("-f ${'$'}frame_rate -u /run/flatdroid/vnc/vnc.sock" in text)
-        // An external viewer: wayvnc listens on the port with the login, so the script starts it (after the output's mode is set), unfiltered.
-        assertTrue(lines.any { it.startsWith("/usr/bin/wayvnc -S") && "-C /run/flatdroid/vnc/wayvnc.conf 127.0.0.1 ${'$'}port" in it })
-        // The output's mode is set behind the filter either way.
         assertTrue(lines.none { it.startsWith("/usr/bin/wlr-randr ") })
+        // An external viewer: wayvnc listens on the port with the login, unfiltered, its control socket among the helpers.
+        assertTrue(lines.any { it.startsWith("/usr/bin/wayvnc -S /run/flatdroid/vnc/wayvncctl") && "-C /run/flatdroid/vnc/wayvnc.conf 127.0.0.1 ${'$'}port" in it })
+        assertEquals(1, lines.count { it.startsWith("/usr/bin/wayvnc") })
+        assertTrue("wait_socket /run/flatdroid/vnc/wayvncctl wayvnc" in lines)
     }
 
     @Test

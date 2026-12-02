@@ -194,7 +194,7 @@ object WaylandWire {
 }
 
 /**
- * Flatdroid's own client of the session's compositor, through which it does what wayvnc can't.
+ * Flatdroid's own client of the session's compositor, for everything but the frames ([WaylandFrames]).
  * All of this runs on [sender], so nothing here is shared between threads; the reading thread only
  * reads and waits for its events to be handled, which also keeps a flood of them from piling up.
  * What comes from the compositor isn't trusted (the socket's directory is the app's to change too):
@@ -202,15 +202,14 @@ object WaylandWire {
  *
  * - **Android's text, read only when an app pastes:** [text] set, a client of the data-control
  *   protocol owns the clipboard ([offer]) and is told when an app asks for it, whether by a key or
- *   from its own menu. wayvnc could only take the text ahead of any paste, and never says one
- *   happened. It offers no `text/plain;charset=utf-8`, the one type wayvnc reads, so wayvnc leaves it
- *   alone (apps take `text/plain` or `UTF8_STRING`). The app's own copies still reach Android through
- *   wayvnc. [text] gives the text when asked, on a thread of its own; null for none.
- * - **The output's refresh:** wayvnc's resize sets none, which the compositor takes as its 60 Hz;
- *   after one, [outputResized] sets [refresh] (mHz) again. While nobody looks ([hidden]) it is 1 Hz:
- *   apps that draw when the compositor asks then draw about once a second.
- * - **Characters outside wayvnc's keymap:** it drops those. [key] presses them on a virtual keyboard
- *   of its own ([WaylandWire.Keymap]: a US keyboard, and what else has been typed so far).
+ *   from its own menu. [text] gives the text when asked, on a thread of its own; null for none. The
+ *   app's own copies are read from the clipboard's offer ([onCopied]).
+ * - **The output's mode and refresh:** [outputResized] sets the output's size with [refresh] (mHz),
+ *   or the compositor's own refresh without one. While nobody looks ([hidden]) it is 1 Hz: apps that
+ *   draw when the compositor asks then draw about once a second.
+ * - **Keys and the pointer:** [key] presses keys on a virtual keyboard of its own
+ *   ([WaylandWire.Keymap]: a US keyboard, and what else has been typed so far); [pointer] and
+ *   [pointerBy] move a virtual pointer.
  * - **Touch scrolling in small steps:** RFB has only wheel notches. [scroll] moves a virtual pointer of
  *   its own and scrolls as a touchpad does (axis source finger), in steps of [SCROLL_STEP] of the
  *   app's pixels, [scrollEnd] when the scroll stops. What a step does is up to the app (GTK 4 moves
@@ -232,12 +231,7 @@ class WaylandClient(
     private val refresh: Int?,
     private val keymapDir: File,
     private val onWindows: ((Int) -> Unit)? = null,
-    /** Every key and the pointer go through this client: no VNC server takes them (frames straight from the compositor). */
-    private val typesAll: Boolean = false,
-    /**
-     * Where no VNC server takes the app's copies ([typesAll]): the text an app copied, read here
-     * from the clipboard's offer (on a thread of its own). Null to leave copies alone.
-     */
+    /** The text an app copied, read from the clipboard's offer (on a thread of its own). Null to leave copies alone. */
     private val onCopied: ((String) -> Unit)? = null,
     /** An X11 app on Xwayland: its later main windows are maximised here, not by the compositor's rule. */
     private val maximizeNewWindows: Boolean = false,
@@ -350,8 +344,8 @@ class WaylandClient(
 
     /** The output is now [width]×[height]: back to [rate]. */
     fun outputResized(width: Int, height: Int) = post {
-        // Without wayvnc ([typesAll]) this is the resize itself, also with no refresh to keep.
-        wanted = (width to height).takeIf { refresh != null || typesAll }
+        // This is the resize itself, also with no refresh to keep.
+        wanted = width to height
         attempts = 0
         applyMode()
     }
@@ -414,7 +408,7 @@ class WaylandClient(
         if (pointers == 0) return@post
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
-        // Every time: wayvnc moves the same pointer (a tap elsewhere), and the scroll goes where the pointer is.
+        // Every time: the pointer may have moved since (a tap elsewhere), and the scroll goes where it is.
         send(WaylandWire.message(pointer, POINTER_MOTION_ABSOLUTE, time, x, y, width, height))
         send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_FINGER))
         if (down != 0) send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_VERTICAL, fixed(down * SCROLL_STEP)))
@@ -424,8 +418,7 @@ class WaylandClient(
 
     /**
      * The pointer at ([x], [y]) of a [width]×[height] output with RFB's [buttons] mask held (bits 0
-     * to 2 the left, middle and right buttons, 3 to 6 a wheel notch up, down, left, right), where no
-     * VNC server takes it ([typesAll]).
+     * to 2 the left, middle and right buttons, 3 to 6 a wheel notch up, down, left, right).
      */
     fun pointer(buttons: Int, x: Int, y: Int, width: Int, height: Int) = post {
         if (pointers == 0 || width <= 0 || height <= 0) return@post
@@ -436,8 +429,7 @@ class WaylandClient(
     }
 
     /**
-     * The pointer moved by ([dx], [dy]) with RFB's [buttons] mask held, where no VNC server takes it
-     * ([typesAll]). Relative, unlike [pointer]: an app holding the pointer locked (a game steering the
+     * The pointer moved by ([dx], [dy]) with RFB's [buttons] mask held. Relative, unlike [pointer]: an app holding the pointer locked (a game steering the
      * view, X11 games through Xwayland) gets only relative motion; the compositor drops an absolute
      * move then, and sends no relative motion for one.
      */
@@ -750,15 +742,15 @@ class WaylandClient(
             keyboards = id()
             bind(keyboardName, KEYBOARD_MANAGER, keyboards)
             canType = true
-            if (typesAll) ensureKeyboard()
+            ensureKeyboard()
         }
         if (seat != 0 && pointerName != 0) {
             pointers = id()
             bind(pointerName, POINTER_MANAGER, pointers)
             canScroll = true
-            // At once where no VNC server runs: until a pointer exists the seat has none, and the
-            // compositor's pointer can't be followed ([WaylandFrames]).
-            if (typesAll) ensurePointer()
+            // At once: until a pointer exists the seat has none, and the compositor's pointer can't
+            // be followed ([WaylandFrames]).
+            ensurePointer()
         }
         if (onWindows != null && toplevelsName != 0) {
             toplevels = id()
@@ -809,7 +801,7 @@ class WaylandClient(
     private fun applyMode() {
         val (width, height) = wanted ?: return
         // 0: no refresh asked for, the compositor's own.
-        val refresh = rate ?: if (typesAll) 0 else return
+        val refresh = rate ?: 0
         if (configuration != 0 || head == 0 || serial == 0) return
         configuration = id()
         val headConfiguration = id()

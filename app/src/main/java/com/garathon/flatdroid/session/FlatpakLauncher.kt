@@ -118,8 +118,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class LaunchException(message: String) : IOException(message)
 
 /**
- * Runs one Flatpak session: a fresh display (labwc and wayvnc, or Xvnc and Openbox for an app that
- * only takes X11) and PulseAudio in Alpine, then the app in its own root, with the audio player
+ * Runs one Flatpak session: a fresh display (labwc, with Xwayland for an app that only takes X11,
+ * or Xvnc and Openbox on a standalone X server) and PulseAudio in Alpine, then the app in its own root, with the audio player
  * and, when the app may use it, the microphone. Blocking; interrupting the thread stops the app
  * and the helpers.
  */
@@ -395,7 +395,6 @@ class FlatpakLauncher(private val context: Context) {
                     externalViewer = externalViewer, interfaceSize = if (plan.scales) settings.interfaceSize else 100,
                     memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = plan.terminal, glx = plan.glx,
                     xwayland = plan.xwayland,
-                    directFrames = userSettings?.wayvncFrames != true,
                 ),
                 audio,
                 Fdsec.Filter(extraSyscalls = security.extraSyscallFilter),
@@ -543,7 +542,6 @@ class FlatpakLauncher(private val context: Context) {
                         waylandSocket = File(helpers.waylandDir, GuestPaths.WAYLAND_SOCKET).path.takeIf { plan.wayland },
                         shareClipboard = settings.sharesClipboard,
                         outputRefresh = frameRate.takeIf { plan.wayland && it <= SessionScript.MAX_OUTPUT_REFRESH },
-                        directFrames = plan.wayland && userSettings?.wayvncFrames != true,
                         maximizeNewWindows = plan.xwaylandApp,
                     ),
                 )

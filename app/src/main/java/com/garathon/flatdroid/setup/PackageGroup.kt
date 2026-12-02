@@ -39,9 +39,8 @@ enum class PackageGroup(
     ),
 
     /**
-     * wayvnc, a Wayland session's VNC server: for a VNC viewer outside Flatdroid, or with the
-     * developer setting that puts Wayland sessions back on it (Flatdroid's viewer takes labwc's
-     * frames itself). 51 packages on top of setup's (neatvnc brings ffmpeg's libraries), about 62
+     * wayvnc, a Wayland session's VNC server: for a VNC viewer outside Flatdroid (Flatdroid's viewer
+     * takes labwc's frames itself). 51 packages on top of setup's (neatvnc brings ffmpeg's libraries), about 62
      * MiB installed. An Alpine set up before it was left out of setup has it: [addedIn], no question.
      */
     VNC(
@@ -79,8 +78,7 @@ enum class PackageGroup(
 
         /**
          * The groups a session needs: X11 unless it is Wayland, the terminal for a terminal app, and
-         * wayvnc for a Wayland session that goes through it ([wayvnc]: an external viewer, or the
-         * developer setting).
+         * wayvnc for a Wayland session shown in an external viewer ([wayvnc]).
          */
         fun needed(waylandSession: Boolean, terminal: Boolean, wayvnc: Boolean = false): List<PackageGroup> =
             listOfNotNull(X11.takeIf { !waylandSession }, VNC.takeIf { waylandSession && wayvnc }, TERMINAL.takeIf { terminal })

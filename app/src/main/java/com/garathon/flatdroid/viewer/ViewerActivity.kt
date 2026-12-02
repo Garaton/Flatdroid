@@ -253,7 +253,7 @@ class ViewerActivity : ComponentActivity() {
         })
         view.requestFocus()
         ViewerConnection.attach(view)
-        ViewerConnection.open(socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.directFrames, session.maximizeNewWindows)
+        ViewerConnection.open(socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.maximizeNewWindows)
         appLabel = if (session.appId == AlpineShell.ID) getString(R.string.alpine_shell) else session.appId
         if (session.appId != AlpineShell.ID) lifecycleScope.launch(Dispatchers.IO) {
             InstalledApps(applicationContext).name(session.appId)?.let { name -> withContext(Dispatchers.Main) { appLabel = name } }

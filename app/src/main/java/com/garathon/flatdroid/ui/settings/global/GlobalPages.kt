@@ -325,11 +325,6 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
             stringResource(R.string.settings_uncapped_frame_rate), stringResource(R.string.settings_uncapped_frame_rate_hint),
             developer = true,
         )
-        SwitchRow(
-            s.settings.wayvncFramesSetting, { v -> s.editSettings { copy(wayvncFramesSetting = v) } },
-            stringResource(R.string.settings_wayvnc_frames), stringResource(R.string.settings_wayvnc_frames_hint),
-            developer = true,
-        )
     }
 }
 

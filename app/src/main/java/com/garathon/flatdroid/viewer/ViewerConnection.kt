@@ -77,7 +77,7 @@ object ViewerConnection {
     private var path: String? = null
     private var socket: LocalSocket? = null
     @Volatile private var client: RfbClient? = null
-    /** Frames straight from the compositor, without wayvnc. */
+    /** Frames straight from the compositor (Wayland). */
     @Volatile private var direct: WaylandFrames? = null
     /** [client] or [direct]: what frames and input go through. */
     @Volatile private var display: Display? = null
@@ -96,16 +96,15 @@ object ViewerConnection {
     /**
      * Connects to [socketPath] unless already connected there. In a Wayland session (a
      * [waylandSocket]) a [WaylandClient] there also carries Android's text, if [shareClipboard],
-     * and keeps the output at [outputRefresh] (per second; null to leave it). With [directFrames]
-     * the frames come straight from the compositor there ([WaylandFrames]) and [socketPath] is only
-     * the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose later main windows
+     * and keeps the output at [outputRefresh] (per second; null to leave it), and the frames come
+     * straight from the compositor there ([WaylandFrames]): [socketPath] is then only the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose later main windows
      * the [WaylandClient] maximises. [appId]'s touch scroll speed as last measured ([ScrollSpeed]) is
      * read from [cacheDir]. Main thread.
      */
     fun open(
         socketPath: String, cacheDir: File, waylandSocket: String? = null,
         shareClipboard: Boolean = false, outputRefresh: Int? = null, appId: String? = null,
-        directFrames: Boolean = false, maximizeNewWindows: Boolean = false,
+        maximizeNewWindows: Boolean = false,
     ) {
         if (path == socketPath && display != null) return
         close()
@@ -116,23 +115,21 @@ object ViewerConnection {
         val saved = speedKey?.let { speeds() }
         speed = ScrollSpeed(speedKey?.let { saved?.getProperty(it) })
         speedAcross = ScrollSpeed(speedKey?.let { saved?.getProperty("$it$ACROSS") })
-        val direct = directFrames && waylandSocket != null
         // The client a copy came through, so a copy from a connection already closed is dropped.
         var copiesFrom: WaylandClient? = null
         val input = waylandSocket?.let { socket ->
             // The windows are counted for the app HiddenPause was attached to (every app, not only those that pause while hidden).
             WaylandClient(
                 socket, ::androidText.takeIf { shareClipboard }, outputRefresh?.let { it * 1000 }, cacheDir,
-                onWindows = HiddenPause::windows.takeIf { HiddenPause.attached }, typesAll = direct,
+                onWindows = HiddenPause::windows.takeIf { HiddenPause.attached },
                 maximizeNewWindows = maximizeNewWindows,
-                // Without wayvnc the app's copies come through this client too.
-                onCopied = { text: String -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboard(text) }; Unit }.takeIf { direct && shareClipboard },
+                onCopied = { text: String -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboard(text) }; Unit }.takeIf { shareClipboard },
             ).apply { start() }
         }
         copiesFrom = input
         waylandClient = input
         sender = Executors.newSingleThreadExecutor()
-        if (direct && input != null) {
+        if (waylandSocket != null && input != null) {
             // memfd unless a debug build is told otherwise; ashmem where the kernel has no memfd.
             val memfd = ViewerDebug.memfdFrames(cacheDir)
             Thread({ readDirect(waylandSocket, memfd, cacheDir, input) }, "viewer-reader").start()
@@ -262,7 +259,6 @@ object ViewerConnection {
                 override fun resized(width: Int, height: Int) {
                     DebugLog.i { "Viewer: screen ${width}x$height" }
                     SessionController.onDisplayResized?.invoke(width, height)
-                    waylandClient?.outputResized(width, height)
                     // X keeps the pointer inside a smaller screen: follow it there, as above.
                     pointerX = pointerX.coerceAtMost(width - 1)
                     pointerY = pointerY.coerceAtMost(height - 1)
@@ -378,7 +374,7 @@ object ViewerConnection {
      * settles. Main thread.
      */
     fun visibleRegion(x: Int, y: Int, width: Int, height: Int, whole: Boolean) {
-        // wayvnc sends every change whatever part is asked for: nothing to narrow or catch up.
+        // Frames straight from the compositor come whole: nothing to narrow or catch up.
         if (wayland) return
         val old = region
         val new = if (whole) null else intArrayOf(x, y, width, height)
@@ -468,8 +464,7 @@ object ViewerConnection {
             keysym == Keysyms.INSERT && (Keysyms.SHIFT_L in modifiersHeld || Keysyms.SHIFT_R in modifiersHeld)
 
     /**
-     * [keysym] as typed text: on Wayland, on [WaylandClient]'s keyboard, which wayvnc's would drop
-     * if it isn't in its keymap. Text mixing the two all goes this way: the two paths could overtake each other.
+     * [keysym] as typed text: on Wayland on [WaylandClient]'s keyboard, else to the X server.
      */
     fun typed(down: Boolean, keysym: Int) {
         input()
@@ -575,7 +570,7 @@ object ViewerConnection {
     private const val CLIPBOARD_WAIT_MS = 2_000L
 
     fun announceClipboard() {
-        // wayvnc would take the text at once, not when an app pastes.
+        // On Wayland [WaylandClient] owns the clipboard and reads Android's text only when an app pastes.
         if (wayland) return waylandClient?.offer() ?: Unit
         clipboardOffered = true
         client?.let { c -> send { c.announceClipboard() } }

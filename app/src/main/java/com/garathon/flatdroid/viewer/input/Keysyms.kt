@@ -41,7 +41,7 @@ object Keysyms {
 
     fun isModifier(keysym: Int) = keysym in MODIFIERS
 
-    /** A character beyond ASCII: not in the plain keymap wayvnc looks keys up in, and Xvnc adds such keys itself. */
+    /** A character beyond ASCII, outside a plain keymap: Xvnc adds such keys itself, and Flatdroid's Wayland keyboard grows its keymap for them. */
     fun outsideKeymap(keysym: Int) = keysym in 0xa0..0xff || keysym >= UNICODE
 
 
