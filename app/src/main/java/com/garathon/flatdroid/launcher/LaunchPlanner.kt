@@ -98,8 +98,8 @@ data class LdCache(val dir: File, val conf: String, val generate: Boolean) {
 
 /** Per-app choices that change a launch. */
 data class LaunchOptions(
-    /** Add Electron's flags for newer versions (set after a "GPU process isn't usable" exit). */
-    val newerElectronFlags: Boolean = false,
+    /** Add Electron's fallback flags (set after a "GPU process isn't usable" exit). */
+    val fallbackElectronFlags: Boolean = false,
     /** A prepared arm64/x64 Electron for an app that ships the other architecture's, if any. */
     val electronSwap: File? = null,
     val extraArgs: List<String> = emptyList(),
@@ -313,13 +313,13 @@ class LaunchPlanner(
                 }
                 extraBinds += swap.path to appDir
             }
-            val flags = Electron.flags(options.newerElectronFlags, wayland, options.reduceMotion)
+            val flags = Electron.flags(options.fallbackElectronFlags, wayland, options.reduceMotion)
             // The app's own command, its zypak replaced by Flatdroid's: its launch script still runs.
             val standIn = dirs.zypakStandIn
             val zypak = if (standIn == null) emptyList() else Electron.ZYPAK_FILES.filter { zypakFileHere(app, it) }
             if (standIn != null && zypak.isNotEmpty()) {
                 for (name in zypak) extraBinds += standIn.path to "/app/bin/$name"
-                zypakStandIn = Electron.zypakStandIn(flags, nodeFlags = Electron.flags(newer = true, wayland, options.reduceMotion))
+                zypakStandIn = Electron.zypakStandIn(flags)
             } else {
                 command = listOf(electronBinary) + flags
             }
@@ -327,7 +327,7 @@ class LaunchPlanner(
             isElectron = true
             val binaryArch = (hostPath(app, cobaltBrowser)?.let(Executable::of) as? Executable.Elf)?.arch
             if (binaryArch != null && binaryArch != arch) return PlanResult.WrongArchitecture(cobaltBrowser, binaryArch)
-            command = listOf(cobaltBrowser) + Electron.flags(options.newerElectronFlags, wayland, options.reduceMotion)
+            command = listOf(cobaltBrowser) + Electron.flags(options.fallbackElectronFlags, wayland, options.reduceMotion)
         } else {
             val binaryArch = (hostPath(app, commandPath)?.let(Executable::of) as? Executable.Elf)?.arch
             if (binaryArch != null && binaryArch != arch) return PlanResult.WrongArchitecture(commandPath, binaryArch)

@@ -2,12 +2,12 @@
     <string name="app_name">Flatdroid</string>
 
     <string name="setup_title">Set up Flatdroid</string>
-    <string name="setup_intro">Flatdroid downloads Alpine Linux, then installs Flatpak, the display servers (Wayland\'s labwc, and Xvnc and Openbox for X11) and PulseAudio into it. Press Start when you are ready.</string>
+    <string name="setup_intro">Flatdroid downloads Alpine Linux, and from there it installs everything else that is needed. These installations come from Alpine, not Flatdroid. Press Start when you are ready.</string>
     <string name="setup_title_running">Setting up Flatdroid</string>
     <string name="setup_screen_count">Part %1$d of %2$d</string>
     <string name="setup_steps_done" tools:ignore="PluralsCandidate">%1$d of %2$d steps done</string>
     <string name="setup_running_note">Setup continues in the background, and you will be given a notification when it\'s complete.</string>
-    <string name="setup_estimate">Setup downloads Alpine Linux and its packages. It needs about 540 MB of free storage.</string>
+    <string name="setup_estimate">Setup downloads Alpine Linux and its packages, which needs 540 MB of free storage and settles to about 400 MB.</string>
     <string name="setup_start">Start setup</string>
     <string name="setup_resume">Resume setup</string>
     <string name="setup_retry">Retry</string>
@@ -534,7 +534,7 @@
     <string name="session_preparing_files">Preparing files…</string>
     <string name="session_unpacking_extra_data">Unpacking extra data…</string>
     <string name="session_starting_display">Starting…</string>
-    <string name="session_relaunching_newer_flags">Relaunching with newer Electron\'s flags</string>
+    <string name="session_relaunching_fallback_flags">Relaunching with fallback Electron flags</string>
     <string name="launch_not_installed">%1$s is not installed</string>
     <string name="launch_runtime_missing">Its runtime %1$s is not installed, update or reinstall the app</string>
     <string name="launch_no_command">%1$s has no command to run</string>
@@ -544,7 +544,7 @@
     <string name="launch_app_changed">The app changed while it was running</string>
     <string name="session_relaunching_without_flatpak_info">Relaunching without /.flatpak-info</string>
     <string name="session_relaunching_x11">Relaunching with X11</string>
-    <string name="launch_newer_flags_failed">The app failed with and without newer Electron\'s flags (exit %1$d)</string>
+    <string name="launch_fallback_flags_failed">The app failed with and without Electron\'s fallback flags (exit %1$d)</string>
 
     <string name="electron_title">Download Electron for this device?</string>
     <string name="electron_offer">%1$s comes with Electron %2$s built for %3$s, which can\'t run on this %4$s device. Flatdroid can download Electron %2$s for this device from GitHub and use it with the app\'s own files.</string>

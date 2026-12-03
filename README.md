@@ -291,7 +291,7 @@ If a Flatpak isn't listed here, and it supports your architecture, it likely als
 
 Notes:
 
-- The first build needs internet access to download proot, talloc, Gradle's dependencies and JDK 25.
+- The first build needs internet access to download proot, talloc, Gradle's dependencies and JDK 21.
 - You need to sign release builds with your own key in order to install them.
 
 ## Methodology

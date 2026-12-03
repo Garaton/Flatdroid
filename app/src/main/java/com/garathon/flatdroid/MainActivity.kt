@@ -346,7 +346,7 @@ class MainActivity : ComponentActivity() {
         // The viewer opened some other way (the notification's Open app): this window has nothing left to open.
         val viewerOpen by SessionController.viewerVisible.collectAsState()
         LaunchedEffect(viewerOpen) { if (viewerOpen) home.autoOpenApp = null }
-        // A relaunch (newer Electron's flags, or without /.flatpak-info) closes the viewer with the
+        // A relaunch (Electron's fallback flags, or without /.flatpak-info) closes the viewer with the
         // first process: the app it showed is opened again once it is back up.
         var viewedApp by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(sessionState, viewerOpen) {

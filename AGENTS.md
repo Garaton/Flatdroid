@@ -47,7 +47,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 ## Environment
 
-- Host: JDK 21 (`JAVA_HOME` set) for the build; the Gradle daemon runs on JDK 25 (`gradle/gradle-daemon-jvm.properties`, which Gradle downloads when missing). Android SDK (`ANDROID_HOME`): platform-tools, `platforms;android-37.1`, build-tools 36.0.0, NDK 30.0.16248370.
+- Host: JDK 21 (`JAVA_HOME` set) for the build and the Gradle daemon (`gradle/gradle-daemon-jvm.properties`, which Gradle downloads when missing), the JDK F-Droid builds with. Android SDK (`ANDROID_HOME`): platform-tools, `platforms;android-37.1`, build-tools 36.0.0, NDK 30.0.16248370.
 - Native builds run from Gradle and need make, git, curl, sha256sum, b2sum, gawk and readelf on the host. Native host tests need cc, the JDK's JNI headers, gcc's libasan and libubsan for `--sanitize`, and libseccomp for `fdv4l2/test.sh`'s run without `statx`.
 - App: compileSdk 37.1, targetSdk 37, minSdk 24 (Android 7.0). ABIs: arm64-v8a and x86_64 only (flavors `arm64`, `x86_64`, `universal`). Native libraries packaged with `useLegacyPackaging = true`, 16 KB page aligned.
 - Pins: proot (`PROOT_COMMIT`) and talloc (`TALLOC_VERSION`) in `native/build-proot.sh`, the Alpine minirootfs and its hashes in `native/alpine.properties`. proot's patches are in `native/proot/patches/`, their reasons in `native/proot/README.md`. Re-check every patch when `PROOT_COMMIT` changes.

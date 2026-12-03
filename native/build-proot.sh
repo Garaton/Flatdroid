@@ -36,8 +36,10 @@ for tool in make git curl sha256sum b2sum gawk readelf; do
     command -v $tool >/dev/null || { echo "missing host tool: $tool" >&2; exit 1; }
 done
 
-# Build hardening. The loader can't use most of it (see LOADER_* below).
-HARDEN_CFLAGS="-O2 -fPIE -fstack-protector-strong -D_FORTIFY_SOURCE=2 $ARCH_FLAGS"
+# Build hardening. The loader can't use most of it (see LOADER_* below). The prefix map keeps the
+# work folder's path out of the binary (talloc's __location__ is __FILE__), so the build is the
+# same wherever it runs (reproducible builds).
+HARDEN_CFLAGS="-O2 -ffile-prefix-map=$WORK=. -fPIE -fstack-protector-strong -D_FORTIFY_SOURCE=2 $ARCH_FLAGS"
 HARDEN_LDFLAGS="-pie -Wl,-z,relro,-z,now -Wl,-z,max-page-size=$PAGE_SIZE"
 
 rm -rf "$WORK"
@@ -81,7 +83,7 @@ cp "$T/talloc.h" "$WORK/talloc/include/"
 # ---- proot
 git init -q "$WORK/proot"
 cd "$WORK/proot"
-git fetch -q --depth 1 --tags "$PROOT_REPO" "$PROOT_COMMIT"
+git fetch -q --depth 1 "$PROOT_REPO" "$PROOT_COMMIT"
 git checkout -q FETCH_HEAD
 [ "$(git rev-parse HEAD)" = "$PROOT_COMMIT" ] || { echo "proot commit mismatch" >&2; exit 1; }
 # Our patches to the pinned proot, in name order (see native/proot/README.md).
@@ -91,6 +93,11 @@ for patch in "$HERE"/proot/patches/proot-*.patch; do
     echo "applied $(basename "$patch")"
 done
 cd src
+# proot's makefile puts `git describe` into its version string, and that answer depends on the
+# clone (its depth, tags added upstream later). A fixed answer, the pinned commit as a shallow
+# fetch gives it, keeps the build reproducible: make runs this in place of git.
+printf '#!/bin/sh\necho %s-dirty\n' "$(printf %s "$PROOT_COMMIT" | cut -c1-8)" >"$WORK/bin/proot-describe"
+chmod 0755 "$WORK/bin/proot-describe"
 # LOADER_CFLAGS/LOADER_LDFLAGS from the environment are prepended to the makefile's own (+=).
 # The loader runs before any libc or TLS exists: no stack protector, no FORTIFY, no PIE/RELRO.
 # extension/ashmem_memfd/ashmem_memfd.c calls strcmp/memset without <string.h>: keep that a
@@ -101,6 +108,7 @@ LOADER_CFLAGS="-fno-stack-protector -U_FORTIFY_SOURCE" \
 LOADER_LDFLAGS="-Wl,-z,max-page-size=$PAGE_SIZE" \
 make -j"$(nproc)" V=1 proot \
     CC="$CC" STRIP="$TC/bin/llvm-strip" OBJCOPY="$TC/bin/llvm-objcopy" OBJDUMP="$TC/bin/llvm-objdump" \
+    GIT="$WORK/bin/proot-describe" \
     PROOT_UNBUNDLE_LOADER="$NO_LOADER_DIR" HAS_LOADER_32BIT= >"$WORK/proot-make.log" 2>&1 \
     || { tail -30 "$WORK/proot-make.log"; exit 1; }
 

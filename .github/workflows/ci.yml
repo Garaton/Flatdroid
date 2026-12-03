@@ -26,13 +26,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # 21 for the build; 25 for the Gradle daemon (gradle/gradle-daemon-jvm.properties), listed last so it is the default.
+      # 21 for the build and the Gradle daemon (gradle/gradle-daemon-jvm.properties), as on F-Droid's build server.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: |
-            21
-            25
+          java-version: 21
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:

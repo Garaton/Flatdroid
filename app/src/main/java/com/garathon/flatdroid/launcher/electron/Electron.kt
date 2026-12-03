@@ -22,10 +22,10 @@ object Electron {
     val BASE_FLAGS = listOf("--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--in-process-gpu")
 
     /**
-     * Tried when an app still reports [GPU_FAILURE] with the base flags; they break Electron 9
-     * (no window).
+     * The fallback, tried when an app still reports [GPU_FAILURE] with the base flags (which work
+     * for old and new Electron alike). They break Electron 9 (no window).
      */
-    val NEWER_FLAGS = listOf("--no-zygote", "--disable-gpu-sandbox")
+    val FALLBACK_FLAGS = listOf("--no-zygote", "--disable-gpu-sandbox")
     const val OZONE_X11 = "--ozone-platform=x11"
     const val OZONE_WAYLAND = "--ozone-platform=wayland"
     /** Chromium's switch for pages that follow `prefers-reduced-motion`. */
@@ -33,13 +33,13 @@ object Electron {
 
     /**
      * The flags for a launch. On Wayland the session is named, as an Electron that defaults to X11
-     * finds none there; X11 is named only for newer Electron ([NEWER_FLAGS]), which needs it.
+     * finds none there; X11 is named only with [FALLBACK_FLAGS], which need it.
      */
-    fun flags(newer: Boolean, wayland: Boolean, reduceMotion: Boolean = false): List<String> =
-        BASE_FLAGS + (if (newer) NEWER_FLAGS else emptyList()) +
-            listOfNotNull(if (wayland) OZONE_WAYLAND else OZONE_X11.takeIf { newer }, REDUCED_MOTION.takeIf { reduceMotion })
+    fun flags(fallback: Boolean, wayland: Boolean, reduceMotion: Boolean = false): List<String> =
+        BASE_FLAGS + (if (fallback) FALLBACK_FLAGS else emptyList()) +
+            listOfNotNull(if (wayland) OZONE_WAYLAND else OZONE_X11.takeIf { fallback }, REDUCED_MOTION.takeIf { reduceMotion })
 
-    /** The log line that triggers a relaunch with [NEWER_FLAGS]. */
+    /** The log line that triggers a relaunch with [FALLBACK_FLAGS]. */
     const val GPU_FAILURE = "GPU process isn't usable"
 
     /** zypak's entry points: the wrapper script, and its helper, which IDE wrappers call directly. */
@@ -54,15 +54,14 @@ object Electron {
      * `zypak-wrapper[.sh] <binary> [args]` and `zypak-helper host|child [descriptors] - <binary> [args]`
      * (a child is started as it is), `host-latest`/`exec-latest <binary> [args]`, `version`;
      * `spawn-strategy-test` says no. Electron run as Node (`ELECTRON_RUN_AS_NODE`, an app's CLI
-     * script that starts the window itself with its own arguments) gets [nodeFlags] after the
+     * script that starts the window itself with its own arguments) gets [flags] after the
      * script instead: Node refuses them before it, and the script passes them on to the window.
      * That window's output is the script's to keep or drop (some drop it), so a failure
-     * Flatdroid would relaunch for can't be seen: [nodeFlags] are the newer Electron's from the start.
+     * Flatdroid would relaunch for can't be seen. The base flags open it (VS Code, T607).
      */
-    fun zypakStandIn(flags: List<String>, nodeFlags: List<String> = flags): String {
-        require((flags + nodeFlags).all { FLAG.matches(it) }) { "Unusable flag in $flags $nodeFlags" }
+    fun zypakStandIn(flags: List<String>): String {
+        require(flags.all { FLAG.matches(it) }) { "Unusable flag in $flags" }
         val quoted = flags.joinToString(" ") { "'$it'" }
-        val nodeQuoted = nodeFlags.joinToString(" ") { "'$it'" }
         return """
             |#!/bin/sh
             |# Flatdroid's zypak: starts the binary itself, without zypak's sandbox.
@@ -98,7 +97,7 @@ object Electron {
             |    n=${'$'}((n - 1))
             |    set -- "${'$'}@" "${'$'}a"
             |    if [ "${'$'}placed" = 0 ]; then
-            |      case ${'$'}a in -*) ;; *) set -- "${'$'}@" $nodeQuoted; placed=1;; esac
+            |      case ${'$'}a in -*) ;; *) set -- "${'$'}@" $quoted; placed=1;; esac
             |    fi
             |  done
             |  exec "${'$'}binary" "${'$'}@"

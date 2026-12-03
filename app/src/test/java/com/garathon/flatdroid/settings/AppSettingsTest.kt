@@ -19,7 +19,7 @@ class AppSettingsTest {
         assertEquals(AppSettings(), store.load())
         assertEquals(540 to 990, store.load().size(720, 1320))
         val saved = AppSettings(
-            Resolution.CUSTOM, 960, 640, newerElectronFlags = true, lastOpened = 1234L, wholeDev = true,
+            Resolution.CUSTOM, 960, 640, fallbackElectronFlags = true, lastOpened = 1234L, wholeDev = true,
             audio = false, microphone = true, alwaysAllowMicrophone = true, withoutFlatpakInfo = true,
             environment = mapOf("VLC_DATA_PATH" to "/app/share/vlc", "VLC_PLUGIN_PATH" to "/app/lib/vlc/plugins"),
             homeModeChoice = HomeMode.TEMPORARY, sdcard = true, videoModeChoice = VideoMode.PORTAL, camera = false, alwaysAllowCamera = true, screen = true,
@@ -38,9 +38,9 @@ class AppSettingsTest {
     @Test
     fun resetKeepsTheAppsUseAndWhatTheLauncherLearned() {
         val store = AppSettingsStore(File(tmp.root, "r.properties"))
-        store.save(AppSettings(Resolution.HALF, lastOpened = 5L, launches = 3, usedMillis = 7L, newerElectronFlags = true, withoutFlatpakInfo = true, forceX11 = true))
+        store.save(AppSettings(Resolution.HALF, lastOpened = 5L, launches = 3, usedMillis = 7L, fallbackElectronFlags = true, withoutFlatpakInfo = true, forceX11 = true))
         store.reset()
-        assertEquals(AppSettings(lastOpened = 5L, launches = 3, usedMillis = 7L, newerElectronFlags = true, withoutFlatpakInfo = true), store.load())
+        assertEquals(AppSettings(lastOpened = 5L, launches = 3, usedMillis = 7L, fallbackElectronFlags = true, withoutFlatpakInfo = true), store.load())
     }
 
     @Test

@@ -444,8 +444,8 @@ class LaunchPlannerTest {
         assertTrue(plan.isElectron)
         assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS + "--x", plan.command)
 
-        val newer = Ready(planner.plan("md.obsidian.Obsidian", dirs, LaunchOptions(newerElectronFlags = true)))
-        assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS + Electron.NEWER_FLAGS + Electron.OZONE_X11, newer.command)
+        val fallback = Ready(planner.plan("md.obsidian.Obsidian", dirs, LaunchOptions(fallbackElectronFlags = true)))
+        assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS + Electron.FALLBACK_FLAGS + Electron.OZONE_X11, fallback.command)
     }
 
     @Test
@@ -470,19 +470,19 @@ class LaunchPlannerTest {
             plan.binds.extra.filter { it.first == standIn.path },
         )
         assertTrue("exec \"\$binary\" '--no-sandbox' '--disable-gpu' '--disable-dev-shm-usage' '--in-process-gpu' \"\$@\"" in plan.zypakStandIn!!)
-        // Electron as Node: the newer flags from the start, its window's failure being out of sight.
-        assertTrue("'--disable-dev-shm-usage' '--in-process-gpu' '--no-zygote' '--disable-gpu-sandbox' '--ozone-platform=x11'; placed=1" in plan.zypakStandIn!!)
+        // Electron as Node: the same flags, after its script.
+        assertTrue("'--disable-dev-shm-usage' '--in-process-gpu'; placed=1" in plan.zypakStandIn!!)
         // Without a stand-in's place, the binary itself.
         assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS, Ready(planner.plan("md.obsidian.Obsidian", dirs)).command)
     }
 
     @Test
     fun electronFlagsNameTheSession() {
-        assertEquals(Electron.BASE_FLAGS, Electron.flags(newer = false, wayland = false))
-        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(newer = false, wayland = true))
-        assertEquals(Electron.BASE_FLAGS + Electron.NEWER_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(newer = true, wayland = true))
-        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND + Electron.REDUCED_MOTION, Electron.flags(newer = false, wayland = true, reduceMotion = true))
-        assertEquals(Electron.BASE_FLAGS + Electron.REDUCED_MOTION, Electron.flags(newer = false, wayland = false, reduceMotion = true))
+        assertEquals(Electron.BASE_FLAGS, Electron.flags(fallback = false, wayland = false))
+        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(fallback = false, wayland = true))
+        assertEquals(Electron.BASE_FLAGS + Electron.FALLBACK_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(fallback = true, wayland = true))
+        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND + Electron.REDUCED_MOTION, Electron.flags(fallback = false, wayland = true, reduceMotion = true))
+        assertEquals(Electron.BASE_FLAGS + Electron.REDUCED_MOTION, Electron.flags(fallback = false, wayland = false, reduceMotion = true))
     }
 
     @Test

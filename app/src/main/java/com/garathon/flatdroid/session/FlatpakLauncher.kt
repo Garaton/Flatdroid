@@ -496,7 +496,7 @@ class FlatpakLauncher(private val context: Context) {
             )
             plan = forSession(plan)
             SessionController.log("[flatdroid] " + describeFilter(plan.filter, hidden.size))
-            var triedNewerFlags = false
+            var triedFallbackFlags = false
             var triedWithoutFlatpakInfo = false
             while (true) {
                 hostRuns?.plan = plan
@@ -559,13 +559,13 @@ class FlatpakLauncher(private val context: Context) {
                     needsX11 = true
                     return true
                 }
-                if (plan.isElectron && !settings.newerElectronFlags && gpuFailed.get() && !triedNewerFlags) {
-                    // Newer Electron: relaunch once with its extra flags, and keep them if they help.
-                    triedNewerFlags = true
-                    settings = settings.copy(newerElectronFlags = true)
-                    store.update { it.copy(newerElectronFlags = true) }
-                    SessionController.log("[flatdroid] relaunching with ${Electron.NEWER_FLAGS.joinToString(" ")}")
-                    SessionController.starting(appId, context.getString(R.string.session_relaunching_newer_flags))
+                if (plan.isElectron && !settings.fallbackElectronFlags && gpuFailed.get() && !triedFallbackFlags) {
+                    // Relaunch once with Electron's fallback flags, and keep them if they help.
+                    triedFallbackFlags = true
+                    settings = settings.copy(fallbackElectronFlags = true)
+                    store.update { it.copy(fallbackElectronFlags = true) }
+                    SessionController.log("[flatdroid] relaunching with ${Electron.FALLBACK_FLAGS.joinToString(" ")}")
+                    SessionController.starting(appId, context.getString(R.string.session_relaunching_fallback_flags))
                     plan = (plan(appId, settings, userSettings) as? PlanResult.Ready)?.plan?.let(::forSession)
                         ?: throw LaunchException(context.getString(R.string.launch_app_changed))
                     // The app has run, so it may have replaced its own directories with links meanwhile.
@@ -592,11 +592,11 @@ class FlatpakLauncher(private val context: Context) {
                         continue
                     }
                 }
-                if (triedNewerFlags && (gpuFailed.get() || code != 0)) {
+                if (triedFallbackFlags && (gpuFailed.get() || code != 0)) {
                     // The flags didn't fix it; don't keep them for next time.
-                    store.update { it.copy(newerElectronFlags = false) }
-                    SessionController.log("[flatdroid] the newer Electron flags didn't help; turned them off again")
-                    throw LaunchException(context.getString(R.string.launch_newer_flags_failed, code))
+                    store.update { it.copy(fallbackElectronFlags = false) }
+                    SessionController.log("[flatdroid] the fallback Electron flags didn't help; turned them off again")
+                    throw LaunchException(context.getString(R.string.launch_fallback_flags_failed, code))
                 }
                 // Here the app ended by itself (a Stop cancels the session before this). proot exits 0
                 // when the app was killed by a signal, so its report decides; otherwise the exit code does.
@@ -961,7 +961,7 @@ class FlatpakLauncher(private val context: Context) {
         val developerOptions = user?.developerOptions == true
         return LaunchOptions(
             environment = if (developerOptions) settings.environment else emptyMap(),
-            newerElectronFlags = settings.newerElectronFlags,
+            fallbackElectronFlags = settings.fallbackElectronFlags,
             extraArgs = if (developerOptions) settings.launchArgs else emptyList(),
             forceX11 = settings.forceX11,
             // Without developer options the app default, which like the other security settings holds either way.

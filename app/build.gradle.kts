@@ -35,31 +35,39 @@ android {
             )
         }
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
 
-    // One APK per ABI plus a universal one; each carries its own proot.
+    // One APK per ABI plus a universal one; each carries its own proot. The ABI is the last digit
+    // of the version code. defaultConfig's code comes first in each line: F-Droid's update check
+    // reads the first number after `versionCode =` in a flavor.
     flavorDimensions += "abi"
     productFlavors {
         create("arm64") {
             dimension = "abi"
             ndk { abiFilters += "arm64-v8a" }
-            versionCode = 10 * defaultConfig.versionCode!! + 1
+            versionCode = defaultConfig.versionCode!! * 10 + 1
         }
         create("x86_64") {
             dimension = "abi"
             ndk { abiFilters += "x86_64" }
-            versionCode = 10 * defaultConfig.versionCode!! + 2
+            versionCode = defaultConfig.versionCode!! * 10 + 2
         }
         create("universal") {
             dimension = "abi"
             ndk { abiFilters += architectures.keys }
-            versionCode = 10 * defaultConfig.versionCode!!
+            versionCode = defaultConfig.versionCode!! * 10
         }
+    }
+
+    // AGP otherwise adds a dependency list to the APK's signing block, encrypted with a Google Play
+    // key. F-Droid's scanner rejects it, and it would differ from F-Droid's reproduced build.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     // The arm64 flavor leaves x86_64 out on purpose; the x86_64 and universal ones carry it.
@@ -190,8 +198,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.core)
-    // Icons the core set lacks (import). Large; only the icons used remain once release builds shrink code.
+    // Material icons, the core set included. Large; only the icons used remain once release builds shrink code.
     implementation(libs.androidx.compose.material.icons.extended)
     // Screenshots in the Flathub browser: Coil's core and Compose parts only (no network module; Flatdroid's own fetcher).
     implementation(libs.coil.core)
@@ -199,20 +206,12 @@ dependencies {
     // App icons that Flatpaks export only as SVG.
     implementation(libs.androidsvg)
     implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.lifecycle.viewmodel.ktx)
     testImplementation(libs.junit)
     // Android's own org.json is a stub in unit tests; this is the same API, for the tests that read Flathub's answers.
     testImplementation(libs.org.json)
     // The XmlPullParser Android itself uses, for the tests that read AppStream (Android's is a stub in unit tests).
     testImplementation(libs.kxml2)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.junit)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

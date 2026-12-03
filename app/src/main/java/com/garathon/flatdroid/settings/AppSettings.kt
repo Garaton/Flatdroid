@@ -101,8 +101,8 @@ data class AppSettings(
     /** Used with [Resolution.CUSTOM] only. */
     val customWidth: Int = CUSTOM_WIDTH,
     val customHeight: Int = CUSTOM_HEIGHT,
-    /** Electron needed the flags for newer versions ("GPU process isn't usable" without them). Managed by the launcher. */
-    val newerElectronFlags: Boolean = false,
+    /** Electron needed its fallback flags ("GPU process isn't usable" without them). Managed by the launcher. */
+    val fallbackElectronFlags: Boolean = false,
     /** The app asked for the camera portal in a session without it ([VideoMode.AUTOMATIC]). Managed by the launcher. */
     val cameraPortalSeen: Boolean = false,
     /** The app read a camera's or the screen's `/dev/video*`. Managed by the launcher. */
@@ -238,7 +238,7 @@ data class AppSettings(
         lastOpened = old.lastOpened,
         launches = old.launches,
         usedMillis = old.usedMillis,
-        newerElectronFlags = old.newerElectronFlags,
+        fallbackElectronFlags = old.fallbackElectronFlags,
         cameraPortalSeen = old.cameraPortalSeen,
         cameraDeviceUsed = old.cameraDeviceUsed,
         withoutFlatpakInfo = old.withoutFlatpakInfo,
@@ -387,7 +387,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
                 ?.takeIf { it != appDefaults.resolution },
             customWidth = size(KEY_WIDTH, defaults.customWidth),
             customHeight = size(KEY_HEIGHT, defaults.customHeight),
-            newerElectronFlags = props.getProperty(KEY_ELECTRON_NEWER) == "true",
+            fallbackElectronFlags = props.getProperty(KEY_ELECTRON_FALLBACK) == "true",
             cameraPortalSeen = props.getProperty(KEY_CAMERA_PORTAL_SEEN) == "true",
             cameraDeviceUsed = props.getProperty(KEY_CAMERA_DEVICE_USED) == "true",
             withoutFlatpakInfo = props.getProperty(KEY_NO_FLATPAK_INFO) == "true",
@@ -439,7 +439,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         // Kept while another size is chosen, so switching back finds them.
         props.setProperty(KEY_WIDTH, settings.customWidth.toString())
         props.setProperty(KEY_HEIGHT, settings.customHeight.toString())
-        props.setProperty(KEY_ELECTRON_NEWER, settings.newerElectronFlags.toString())
+        props.setProperty(KEY_ELECTRON_FALLBACK, settings.fallbackElectronFlags.toString())
         if (settings.withoutFlatpakInfo) props.setProperty(KEY_NO_FLATPAK_INFO, "true")
         settings.lastOpened?.let { props.setProperty(KEY_LAST_OPENED, it.toString()) }
         if (settings.launches > 0) props.setProperty(KEY_LAUNCHES, settings.launches.toString())
@@ -509,7 +509,8 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private const val KEY_RESOLUTION = "display.resolution"
         private const val KEY_WIDTH = "display.width"
         private const val KEY_HEIGHT = "display.height"
-        private const val KEY_ELECTRON_NEWER = "electron.newerFlags"
+        // The fallback flags' key keeps its first name, so existing installs keep their value.
+        private const val KEY_ELECTRON_FALLBACK = "electron.newerFlags"
         private const val KEY_NO_FLATPAK_INFO = "flatpakInfo.none"
         private const val KEY_LAST_OPENED = "lastOpened"
         private const val KEY_LAUNCHES = "usage.launches"
