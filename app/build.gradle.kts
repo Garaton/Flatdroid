@@ -200,9 +200,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     // Material icons, the core set included. Large; only the icons used remain once release builds shrink code.
     implementation(libs.androidx.compose.material.icons.extended)
-    // Screenshots in the Flathub browser: Coil's core and Compose parts only (no network module; Flatdroid's own fetcher).
-    implementation(libs.coil.core)
-    implementation(libs.coil.compose.core)
     // App icons that Flatpaks export only as SVG.
     implementation(libs.androidsvg)
     implementation(libs.androidx.compose.ui)

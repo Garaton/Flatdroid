@@ -843,11 +843,11 @@ class MainActivity : ComponentActivity() {
                         go(Screen.BrowseApp(id))
                     },
                     onBack = { go(Screen.Browse) },
-                ) { id, onScreen, onTitle ->
+                ) { id, nearby, onTitle ->
                     val entry = catalogIndex?.app(id)
                     BrowseAppScreen(
                         appId = id,
-                        onScreen = onScreen,
+                        nearby = nearby,
                         app = entry,
                         index = catalogIndex,
                         catalogLoading = catalog is CatalogState.Loading || catalog is CatalogState.Idle,

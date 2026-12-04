@@ -72,6 +72,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
@@ -110,7 +111,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.flatpak.flathub.FlathubApp
 import com.garathon.flatdroid.flatpak.flathub.FlathubBadAnswerException
@@ -129,6 +129,33 @@ import com.garathon.flatdroid.util.debug.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.splineBasedDecay
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import kotlinx.coroutines.Job
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.zIndex
+import com.garathon.flatdroid.ui.common.rememberCachedImage
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
@@ -191,8 +218,8 @@ fun BrowseAppScreen(
     /** The title the shared top bar shows for this page ([BrowseAppPager]): the name once the header has scrolled away, else null. */
     onTitle: (String?) -> Unit,
     modifier: Modifier = Modifier,
-    /** The page is the one on screen, not a neighbor built ahead ([BrowseAppPager]): its screenshots load only then. */
-    onScreen: Boolean = true,
+    /** The page is the one on screen or next to it ([BrowseAppPager]): its screenshots load only then. */
+    nearby: Boolean = true,
 ) {
     val context = LocalContext.current
     val details by produceState<CatalogDetails?>(null, appId, index) {
@@ -404,18 +431,22 @@ fun BrowseAppScreen(
             if (shots.isNotEmpty()) {
                 val policy = remember(appId) { mobileData() }
                 when {
-                    // A neighbor built ahead keeps their room, so nothing moves when it comes on screen.
-                    !onScreen -> Spacer(Modifier.height(SCREENSHOT_HEIGHT))
+                    // A page two swipes away keeps their room, so nothing moves when it comes on screen.
+                    !nearby -> Spacer(Modifier.height(SCREENSHOT_HEIGHT))
                     policy == MobileData.ALWAYS || loadScreenshots -> {
-                        val loader = CatalogImages.loader(context)
+                        // Only those in view load: a slot is 120 dp wide (and empty) until its picture comes.
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(shots, key = { _, shot -> shot.image }) { i, shot ->
-                                AsyncImage(
-                                    model = shot.image, contentDescription = shot.caption, imageLoader = loader, contentScale = ContentScale.Fit,
-                                    modifier = Modifier.height(SCREENSHOT_HEIGHT).widthIn(min = 120.dp, max = 480.dp)
-                                        .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .clickable { fullScreenshot = i },
-                                )
+                                val image by rememberRowScreenshot(shot.image)
+                                val slot = Modifier.height(SCREENSHOT_HEIGHT).widthIn(min = 120.dp, max = SCREENSHOT_MAX_WIDTH)
+                                image?.let {
+                                    Image(
+                                        it, contentDescription = shot.caption, contentScale = ContentScale.Fit,
+                                        // As wide as its shape needs at the row's height (Image alone doesn't enlarge it).
+                                        modifier = slot.aspectRatio(it.width.toFloat() / it.height, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { fullScreenshot = i },
+                                    )
+                                } ?: Spacer(slot)
                             }
                         }
                     }
@@ -524,8 +555,9 @@ fun BrowseAppScreen(
  * its place in [ids]. An app not in [ids] (opened from a link) has no neighbors. The top bar (Back,
  * and the app's name once its header has scrolled away) stays put while pages slide.
  *
- * [BUILT_AHEAD] pages each side of the one shown are built ahead (text and details, not
- * screenshots: [page]'s `onScreen`), so a swipe doesn't wait for them.
+ * [BUILT_AHEAD] pages each side of the one shown are built ahead (text and details), so a swipe
+ * doesn't wait for them. Screenshots load for the one shown and the one each side ([page]'s
+ * `nearby`), so a swipe shows them as the page slides in.
  *
  * Only the apps around the one shown are pages ([WINDOW] each way, moving with it): a pager asked
  * to fill a viewport that has no width (measured while the window is resized) composes page after
@@ -538,7 +570,7 @@ fun BrowseAppPager(
     onSettled: (id: String, index: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    page: @Composable (id: String, onScreen: Boolean, onTitle: (String?) -> Unit) -> Unit,
+    page: @Composable (id: String, nearby: Boolean, onTitle: (String?) -> Unit) -> Unit,
 ) {
     // Each app once: the pager's keys are the IDs, and a repeated one ends Flatdroid.
     val order = remember(ids, current) { ids?.takeIf { current in it }?.distinct() ?: listOf(current) }
@@ -572,7 +604,7 @@ fun BrowseAppPager(
         }
         HorizontalPager(pager, Modifier.weight(1f), key = { pages[it] }, verticalAlignment = Alignment.Top, beyondViewportPageCount = BUILT_AHEAD) { at ->
             val id = pages[at]
-            page(id, at == pager.settledPage) { titles[id] = it }
+            page(id, abs(at - pager.settledPage) <= 1) { titles[id] = it }
         }
     }
 }
@@ -605,17 +637,17 @@ private const val BUILT_AHEAD = 2
  * its X, Back, or swiping the picture up or down past [DISMISS_DRAG] (it follows the finger and
  * the black fades; a shorter swipe springs back). A tap does nothing, so looking closely doesn't
  * close it. The original picture loads over the phone-sized one already shown, so something is
- * there at once.
+ * there at once. Pinched or double-tapped, a picture zooms in ([ZoomableScreenshot]); zoomed in, a
+ * swipe moves the picture instead.
  */
 @Composable
 private fun ScreenshotViewer(shots: List<Screenshot>, start: Int, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val loader = CatalogImages.loader(context)
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val pager = rememberPagerState(initialPage = start) { shots.size }
         val scope = rememberCoroutineScope()
         val dragY = remember { Animatable(0f) }
         val dismissPx = with(LocalDensity.current) { DISMISS_DRAG.toPx() }
+        var zoomed by remember { mutableStateOf(false) }
         val swipe = Modifier.pointerInput(Unit) {
             detectVerticalDragGestures(
                 onDragEnd = { if (abs(dragY.value) > dismissPx) onClose() else scope.launch { dragY.animateTo(0f) } },
@@ -626,23 +658,135 @@ private fun ScreenshotViewer(shots: List<Screenshot>, start: Int, onClose: () ->
             }
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (abs(dragY.value) / (dismissPx * 3)).coerceAtMost(0.6f) }.background(Color.Black).then(swipe)) {
-            HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY.value }) { page ->
-                val shot = shots[page]
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.weight(1f, fill = false)) {
-                        AsyncImage(model = shot.image, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
-                        shot.full?.let { full ->
-                            AsyncImage(model = full, contentDescription = shot.caption, imageLoader = loader, contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize())
-                        }
-                    }
-                    shot.caption?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp)) }
-                }
+            HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY.value }, userScrollEnabled = !zoomed) { page ->
+                ZoomableScreenshot(shots[page]) { zoomed = it }
             }
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss), tint = Color.White)
             }
         }
     }
+}
+
+/**
+ * One screenshot of [ScreenshotViewer], with its caption under it. Two fingers zoom it (up to
+ * [MAX_ZOOM]) about the point between them; a double tap zooms to [DOUBLE_TAP_ZOOM] there, or back.
+ * Zoomed in, one finger moves it (no further than its edges; a fling keeps it moving and slows
+ * down like a list) and it is drawn over the caption. [onZoomed]: whether it is zoomed in.
+ */
+@Composable
+private fun ZoomableScreenshot(shot: Screenshot, onZoomed: (Boolean) -> Unit) {
+    val thumbnail by rememberRowScreenshot(shot.image)
+    val full by rememberFullScreenshot(shot.full)
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    // Where the picture is on the page, not zoomed: zooming is about its center.
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var fling by remember { mutableStateOf<Job?>(null) }
+    fun clamped(value: Offset, at: Float) = Offset(
+        value.x.coerceIn(-bounds.width * (at - 1) / 2, bounds.width * (at - 1) / 2),
+        value.y.coerceIn(-bounds.height * (at - 1) / 2, bounds.height * (at - 1) / 2),
+    )
+    fun zoomTo(to: Float, moved: Offset) {
+        scale = to
+        offset = if (to <= 1f) Offset.Zero else clamped(moved, to)
+        onZoomed(to > 1f)
+    }
+    val gestures = Modifier
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                fling?.cancel()
+                // The speed of a one-finger move, measured anew whenever the fingers change.
+                val velocity = VelocityTracker()
+                var tracked: PointerId? = null
+                do {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.size == 1 && pressed[0].id == tracked) {
+                        velocity.addPointerInputChange(pressed[0])
+                    } else if (pressed.isNotEmpty()) {
+                        velocity.resetTracking()
+                        tracked = pressed.singleOrNull()?.id
+                        pressed.singleOrNull()?.let { velocity.addPointerInputChange(it) }
+                    }
+                    // One finger at normal size is left to the pager and to swiping the viewer closed.
+                    if (pressed.size >= 2 || scale > 1f) {
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        if (centroid.isSpecified) {
+                            val to = (scale * event.calculateZoom()).coerceIn(1f, MAX_ZOOM)
+                            val zoom = to / scale
+                            // The point between the fingers stays under them.
+                            zoomTo(to, offset * zoom + (centroid - bounds.center) * (1 - zoom) + event.calculatePan())
+                        }
+                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                    }
+                } while (pressed.isNotEmpty())
+                if (scale > 1f && tracked != null) {
+                    val speed = velocity.calculateVelocity()
+                    fling = scope.launch {
+                        var last = Offset.Zero
+                        AnimationState(Offset.VectorConverter, Offset.Zero, Offset.VectorConverter.convertToVector(Offset(speed.x, speed.y)))
+                            .animateDecay(splineBasedDecay(density)) {
+                                val step = value - last
+                                last = value
+                                val moved = clamped(offset + step, scale)
+                                // Moving but held at the edges: nothing left to move.
+                                if (moved != offset) zoomTo(scale, moved) else if (step != Offset.Zero) cancelAnimation()
+                            }
+                    }
+                }
+            }
+        }
+        .pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { at ->
+                fling?.cancel()
+                val from = scale
+                val fromOffset = offset
+                val to = if (scale > 1f) 1f else DOUBLE_TAP_ZOOM
+                val toOffset = if (to == 1f) Offset.Zero else clamped((at - bounds.center) * (1 - to), to)
+                scope.launch {
+                    animate(0f, 1f) { t, _ -> zoomTo(from + (to - from) * t, fromOffset + (toOffset - fromOffset) * t) }
+                }
+            })
+        }
+    Column(Modifier.fillMaxSize().then(gestures), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.weight(1f, fill = false).zIndex(1f).onPlaced { bounds = it.boundsInParent() }
+                .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
+        ) {
+            val base = thumbnail ?: full
+            base?.let {
+                // The screen's width, or its height for a tall one (Image alone doesn't enlarge it).
+                Image(it, contentDescription = shot.caption.takeIf { full == null }, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height))
+            }
+            full?.takeIf { base !== it }?.let { Image(it, contentDescription = shot.caption, contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize()) }
+        }
+        shot.caption?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp)) }
+    }
+}
+
+/** A screenshot as its row shows it (at most [SCREENSHOT_MAX_WIDTH] by [SCREENSHOT_HEIGHT]); full view starts from it. */
+@Composable
+private fun rememberRowScreenshot(url: String): State<ImageBitmap?> {
+    val context = LocalContext.current.applicationContext
+    val width = with(LocalDensity.current) { SCREENSHOT_MAX_WIDTH.roundToPx() }
+    val height = with(LocalDensity.current) { SCREENSHOT_HEIGHT.roundToPx() }
+    return rememberCachedImage("$url@${width}x$height", CatalogImages.memory(context)) { CatalogImages.load(context, url, width, height) }
+}
+
+/**
+ * The original, for full view: at most twice the screen's longer side (sharp when zoomed in), and
+ * [MAX_FULL_PX]. Held only while shown, so it doesn't push the rows' pictures out of memory.
+ */
+@Composable
+private fun rememberFullScreenshot(url: String?): State<ImageBitmap?> {
+    val context = LocalContext.current.applicationContext
+    val metrics = context.resources.displayMetrics
+    val side = minOf(2 * maxOf(metrics.widthPixels, metrics.heightPixels), MAX_FULL_PX)
+    return rememberCachedImage(url?.let { "$it@$side" }, null) { url?.let { CatalogImages.load(context, it, side, side) } }
 }
 
 @Composable
@@ -739,6 +883,14 @@ private fun permissionName(permission: FlathubApp.Permission) = when (permission
 }
 
 private val SCREENSHOT_HEIGHT = 240.dp
+private val SCREENSHOT_MAX_WIDTH = 480.dp
+
+/** The most a full-size screenshot is zoomed in, and how far a double tap zooms. */
+private const val MAX_ZOOM = 4f
+private const val DOUBLE_TAP_ZOOM = 2.5f
+
+/** A full-size screenshot is decoded at most this big on its longer side (and at most twice the screen's longer side). */
+private const val MAX_FULL_PX = 4096
 
 /** How far a full-size screenshot is swiped up or down to close it. */
 private val DISMISS_DRAG = 120.dp

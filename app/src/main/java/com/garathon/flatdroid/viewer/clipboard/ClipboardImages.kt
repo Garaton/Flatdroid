@@ -1,20 +1,13 @@
 package com.garathon.flatdroid.viewer.clipboard
 
-import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.content.res.AssetFileDescriptor
 import android.net.Uri
-import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
-import android.os.Parcel
-import android.os.RemoteException
 import android.os.SystemClock
 import com.garathon.flatdroid.util.PipeOutputStream
 import com.garathon.flatdroid.util.debug.DebugLog
+import com.garathon.flatdroid.util.image.IsolatedImages
 import com.garathon.flatdroid.viewer.protocol.ImageClipboard
 import java.io.File
 import java.io.FileDescriptor
@@ -23,9 +16,6 @@ import java.io.OutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.SecureRandom
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Images on the clipboard, both ways, for [com.garathon.flatdroid.viewer.protocol.WaylandClient]:
@@ -34,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   [ClipboardImageProvider]. Only the latest is kept. Flatdroid never decodes an app's image.
  * - **Android's image** is read only when an app pastes ([paste]), from its clip's address
  *   ([current]). Passed on unchanged when its first bytes are the type the app asks for. An app
- *   asking for PNG of another type gets one made by [ImageConverterService] in an isolated process:
+ *   asking for PNG of another type gets one made in an isolated process ([IsolatedImages]):
  *   Flatdroid's own process never decodes it. Never one of Flatdroid's other addresses (an app's
  *   home, say), even if another app put one on the clipboard.
  */
@@ -47,9 +37,8 @@ class ClipboardImages(
 ) : ImageClipboard {
     private val context = context.applicationContext
     private val dir = ClipboardImageProvider.dir(context)
-    private val main = Handler(Looper.getMainLooper())
     private val random = SecureRandom()
-    /** One conversion at a time: each is a process. */
+    /** One conversion at a time: a large image takes much of the helper's memory. */
     private val converting = Any()
 
     override fun newCopy(): File {
@@ -132,50 +121,14 @@ class ClipboardImages(
         null
     }
 
-    /** [asset] as PNG into [fd], by [ImageConverterService]; false if it couldn't be made. */
+    /** [asset] as PNG into [fd], by the isolated image helper ([IsolatedImages]); false if it couldn't be made. */
     private fun convert(asset: AssetFileDescriptor, fd: FileDescriptor): Boolean = synchronized(converting) {
-        val bound = LinkedBlockingQueue<IBinder>(1)
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, service: IBinder) {
-                bound.offer(service)
-            }
-
-            override fun onServiceDisconnected(name: ComponentName?) {}
-        }
-        // Letting go ends the converter's process: also when a conversion takes too long.
-        val released = AtomicBoolean()
-        val release = Runnable { if (released.compareAndSet(false, true)) runCatching { context.unbindService(connection) } }
-        try {
-            if (!context.bindService(Intent(context, ImageConverterService::class.java), connection, Context.BIND_AUTO_CREATE)) return false
-            main.postDelayed(release, CONVERT_TIMEOUT_MS)
-            val binder = bound.poll(START_TIMEOUT_MS, TimeUnit.MILLISECONDS) ?: return false
-            DebugLog.i("Clipboard: image converter started")
-            val data = Parcel.obtain()
-            val reply = Parcel.obtain()
-            try {
-                data.writeFileDescriptor(asset.fileDescriptor)
-                data.writeLong(asset.startOffset)
-                data.writeLong(asset.declaredLength)
-                data.writeFileDescriptor(fd)
-                binder.transact(ImageConverterService.CONVERT, data, reply, 0) && reply.readInt() == 1
-            } catch (_: RemoteException) {
-                false
-            } finally {
-                data.recycle()
-                reply.recycle()
-            }
-        } finally {
-            main.removeCallbacks(release)
-            release.run()
-        }
+        IsolatedImages.convert(context, asset.fileDescriptor, asset.startOffset, asset.declaredLength, fd)
     }
 
     private fun token() = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 
     private companion object {
-        const val START_TIMEOUT_MS = 10_000L
-        /** A 12 MP photo takes seconds on a slow phone (verify); past this the converter is ended. */
-        const val CONVERT_TIMEOUT_MS = 60_000L
 
         /** Fills [buffer] from [input] as far as it goes; the bytes read. */
         fun readFully(input: InputStream, buffer: ByteArray): Int {

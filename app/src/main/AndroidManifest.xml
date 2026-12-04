@@ -169,10 +169,10 @@
             android:authorities="com.garathon.flatdroid.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
-        <!-- PNG from an image of Android's clipboard, made away from Flatdroid's process: no
-             permissions, none of Flatdroid's files. -->
+        <!-- Pictures from apps and the network (icons, screenshots, notification and clipboard
+             images) decoded away from Flatdroid's process: no permissions, none of its files. -->
         <service
-            android:name=".viewer.clipboard.ImageConverterService"
+            android:name=".util.image.ImageService"
             android:exported="false"
             android:isolatedProcess="true"
             android:process=":images" />

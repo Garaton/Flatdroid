@@ -83,7 +83,7 @@ object Shortcuts {
     @RequiresApi(Build.VERSION_CODES.O)
     private fun icon(context: Context, app: InstalledApp): Icon {
         val size = context.getSystemService(ShortcutManager::class.java)?.iconMaxWidth?.takeIf { it > 0 } ?: DEFAULT_ICON_PX
-        val picture = app.icon?.let { appIconBitmap(it, context.cacheDir, minOf(size, MAX_ICON_PX)) }
+        val picture = app.icon?.let { appIconBitmap(context, it, minOf(size, MAX_ICON_PX)) }
         return if (picture != null) Icon.createWithBitmap(picture) else Icon.createWithResource(context, R.mipmap.ic_launcher)
     }
 }
