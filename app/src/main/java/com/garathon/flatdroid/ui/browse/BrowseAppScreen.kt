@@ -97,6 +97,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import java.io.File
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -729,7 +730,7 @@ private fun ZoomableScreenshot(shot: Screenshot, onZoomed: (Boolean) -> Unit) {
                 } while (pressed.isNotEmpty())
                 if (scale > 1f && tracked != null) {
                     val speed = velocity.calculateVelocity()
-                    fling = scope.launch {
+                    fling = scope.launch(FLING_SPEED) {
                         var last = Offset.Zero
                         AnimationState(Offset.VectorConverter, Offset.Zero, Offset.VectorConverter.convertToVector(Offset(speed.x, speed.y)))
                             .animateDecay(splineBasedDecay(density)) {
@@ -892,6 +893,14 @@ private val SCREENSHOT_MAX_WIDTH = 480.dp
 /** The most a full-size screenshot is zoomed in, and how far a double tap zooms. */
 private const val MAX_ZOOM = 4f
 private const val DOUBLE_TAP_ZOOM = 2.5f
+
+/**
+ * A fling goes on at the finger's speed with Android's animations off too, as a list's does:
+ * otherwise it ends at once and the picture jumps to where it would have stopped.
+ */
+private val FLING_SPEED = object : MotionDurationScale {
+    override val scaleFactor = 1f
+}
 
 /** A full-size screenshot is decoded at most this big on its longer side (and at most twice the screen's longer side). */
 private const val MAX_FULL_PX = 4096

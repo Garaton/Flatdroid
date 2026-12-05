@@ -18,6 +18,9 @@ MOZ_DISABLE_CONTENT_SANDBOX=1
 # For videos to work
 MOZ_DISABLE_RDD_SANDBOX=1
 MOZ_DISABLE_UTILITY_SANDBOX=1
+
+# Firefox 156 and later on some phones: every tab crashes without it
+MOZ_SHM_NO_SEALS=1
 ```
 
 # Prism Launcher (org.prismlauncher.PrismLauncher)
