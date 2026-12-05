@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.shortcuts
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
@@ -65,25 +66,29 @@ object Shortcuts {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun info(context: Context, app: InstalledApp): ShortcutInfo = ShortcutInfo.Builder(context, app.id)
-        .setShortLabel(app.name)
-        .setLongLabel(app.name)
-        .setIcon(icon(context, app))
-        .setIntent(ShortcutActivity.intent(context, app.id))
-        .setExtras(PersistableBundle().apply { putString(ICON_KEY, iconStamp(app)) })
-        .build()
+    private fun info(context: Context, app: InstalledApp): ShortcutInfo {
+        val picture = picture(context, app)
+        return ShortcutInfo.Builder(context, app.id)
+            .setShortLabel(app.name)
+            .setLongLabel(app.name)
+            .setIcon(if (picture != null) Icon.createWithBitmap(picture) else Icon.createWithResource(context, R.mipmap.ic_launcher))
+            .setIntent(ShortcutActivity.intent(context, app.id))
+            // Stamped only with the app's own picture: Flatdroid's icon in its place (the icon
+            // couldn't be decoded this time) is drawn again at the next sync.
+            .setExtras(PersistableBundle().apply { putString(ICON_KEY, if (picture != null || app.icon == null) iconStamp(app) else "") })
+            .build()
+    }
 
     private fun iconStamp(app: InstalledApp): String = app.icon?.let { "${it.path}|${it.lastModified()}" }.orEmpty()
 
     /**
      * The app's icon as a plain picture, not an adaptive icon: Android draws an adaptive icon's
      * transparent background black, while a plain picture is the launcher's to show as it is or
-     * on a shape of its own. Flatdroid's icon when the app has none.
+     * on a shape of its own. Null (Flatdroid's icon instead) when the app has none or it can't be read.
      */
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun icon(context: Context, app: InstalledApp): Icon {
+    private fun picture(context: Context, app: InstalledApp): Bitmap? {
         val size = context.getSystemService(ShortcutManager::class.java)?.iconMaxWidth?.takeIf { it > 0 } ?: DEFAULT_ICON_PX
-        val picture = app.icon?.let { appIconBitmap(context, it, minOf(size, MAX_ICON_PX)) }
-        return if (picture != null) Icon.createWithBitmap(picture) else Icon.createWithResource(context, R.mipmap.ic_launcher)
+        return app.icon?.let { appIconBitmap(context, it, minOf(size, MAX_ICON_PX)) }
     }
 }

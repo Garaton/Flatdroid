@@ -26,8 +26,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Flatdroid's side of [ImageService]: binds it when a picture needs it, keeps it for [IDLE_MS]
- * after the last one (Android then ends its process), and ends it at once when a call takes too
- * long. Pictures go there and back through pipes: the helper sees nothing else. Calls block, so
+ * after the last one, or not at all once the screen that needed it is left ([release]) (Android
+ * then ends its process), and ends it at once when a call takes too long. Pictures go there and back through pipes: the helper sees nothing else. Calls block, so
  * they are made off the main thread (where the connection arrives); there they get null.
  */
 object IsolatedImages {
@@ -39,7 +39,8 @@ object IsolatedImages {
     private const val DECODE_TIMEOUT_MS = 20_000L
     /** A 12 MP photo takes seconds on a slow phone (verify). */
     private const val CONVERT_TIMEOUT_MS = 60_000L
-    private const val IDLE_MS = 60_000L
+    /** Long enough for the next pictures of a list being scrolled; a new start costs tens of milliseconds (verify on a slow phone). */
+    private const val IDLE_MS = 15_000L
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
@@ -48,6 +49,8 @@ object IsolatedImages {
     @SuppressLint("StaticFieldLeak")
     private var binding: Binding? = null
     private var calls = 0
+    /** [release] came while calls were running: the helper ends with the last of them. */
+    private var releaseWhenDone = false
 
     private class Binding(val context: Context) : ServiceConnection {
         val ready = CountDownLatch(1)
@@ -81,6 +84,15 @@ object IsolatedImages {
 
     private val idle = Runnable { synchronized(lock) { if (calls == 0) binding?.let(::end) } }
 
+    /**
+     * Nothing will need the helper soon (the browser was left): it ends now instead of after
+     * [IDLE_MS], or with the last call still running. A call after this starts it again.
+     */
+    fun release() = synchronized(lock) {
+        main.removeCallbacks(idle)
+        if (calls == 0) binding?.let(::end) else releaseWhenDone = true
+    }
+
     /** [block] with the helper, ended if it takes longer than [timeoutMs]; null when the helper can't be reached. */
     private fun <T> call(context: Context, timeoutMs: Long, block: (IBinder) -> T?): T? {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -91,6 +103,8 @@ object IsolatedImages {
         try {
             val current = synchronized(lock) {
                 main.removeCallbacks(idle)
+                // Asked for again: kept as usual.
+                releaseWhenDone = false
                 calls++
                 binding?.takeUnless { it.ended } ?: Binding(context.applicationContext).also { new ->
                     binding = new
@@ -109,7 +123,10 @@ object IsolatedImages {
             }
         } finally {
             synchronized(lock) {
-                if (--calls == 0) main.postDelayed(idle, IDLE_MS)
+                if (--calls == 0) {
+                    if (releaseWhenDone) binding?.let(::end) else main.postDelayed(idle, IDLE_MS)
+                    releaseWhenDone = false
+                }
             }
             slots.release()
         }

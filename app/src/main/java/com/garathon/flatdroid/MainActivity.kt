@@ -111,6 +111,7 @@ import com.garathon.flatdroid.flatpak.catalog.Catalog
 import com.garathon.flatdroid.flatpak.catalog.CatalogImages
 import com.garathon.flatdroid.flatpak.catalog.CatalogState
 import com.garathon.flatdroid.ui.home.forgetIcons
+import com.garathon.flatdroid.util.image.IsolatedImages
 import com.garathon.flatdroid.util.DoneNotice
 import com.garathon.flatdroid.ui.home.rememberHomeListState
 import com.garathon.flatdroid.ui.dialogs.AlpineChangedDialog
@@ -610,12 +611,14 @@ class MainActivity : ComponentActivity() {
                 queuedName = { id -> apps?.firstOrNull { it.id == id }?.name ?: catalogIndex?.app(id)?.name ?: id },
             )
         }
-        // The browser was left: its pictures leave memory (those on disk stay for this run).
+        // The browser was left: its pictures leave memory (those on disk stay for this run), and
+        // the image helper ends now rather than after its idle time.
         val inBrowser = screen is Screen.Browse || screen is Screen.BrowseApp
         LaunchedEffect(inBrowser) {
             if (!inBrowser) {
                 withContext(Dispatchers.IO) { CatalogImages.release() }
                 forgetIcons(Catalog.iconsDir(this@MainActivity))
+                IsolatedImages.release()
             }
         }
         val storageTasks by StorageTasks.ui.collectAsState()

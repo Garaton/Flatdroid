@@ -16,7 +16,13 @@ import com.garathon.flatdroid.flatpak.integrity.PendingReinstall
 import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.MainActivity
 import com.garathon.flatdroid.R
+import com.garathon.flatdroid.flatpak.catalog.Catalog
+import com.garathon.flatdroid.flatpak.tasks.FlatpakTask
+import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskService
+import com.garathon.flatdroid.settings.MobileData
+import com.garathon.flatdroid.settings.mobileDataPolicy
 import com.garathon.flatdroid.util.DoneNotice
+import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.startDataSyncForeground
 import com.garathon.flatdroid.alpine.AlpineEnvironment
 import com.garathon.flatdroid.storage.AppData
@@ -102,6 +108,7 @@ class SetupService : Service() {
                 SavedSizes.changedAll(applicationContext)
                 SetupController.end()
                 val ui = SetupController.state.value
+                if (!resetOnly && ui.isComplete) refreshCatalogAfterSetup()
                 if (!resetOnly && (ui.isComplete || ui.failed != null)) {
                     val title = getString(if (ui.isComplete) R.string.setup_notification_done else R.string.setup_notification_failed)
                     DoneNotice.post(applicationContext, DoneNotice.SETUP_ID, title, ui.error, failed = !ui.isComplete)
@@ -110,6 +117,21 @@ class SetupService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Setup just finished and Flathub's catalog isn't there yet: it is downloaded too, as most
+     * installs start in the browser. Not on mobile data unless downloads there are always allowed
+     * (with Ask, the browser's Refresh asks then). Queued if Android won't start it from the
+     * background: it starts once Flatdroid is in front ([FlatpakTaskService.startNext]).
+     */
+    private fun refreshCatalogAfterSetup() {
+        try {
+            if (Catalog.isDownloaded(applicationContext) || mobileDataPolicy(applicationContext) != MobileData.ALWAYS) return
+            FlatpakTaskService.run(applicationContext, FlatpakTask.RefreshCatalog)
+        } catch (e: Exception) {
+            DebugLog.w { "Catalog not refreshed after setup: $e" }
+        }
     }
 
     /** Android 15 limits dataSync services to 6 hours a day. */

@@ -57,7 +57,7 @@ object Electron {
      * script that starts the window itself with its own arguments) gets [flags] after the
      * script instead: Node refuses them before it, and the script passes them on to the window.
      * That window's output is the script's to keep or drop (some drop it), so a failure
-     * Flatdroid would relaunch for can't be seen. The base flags open it (VS Code, T607).
+     * Flatdroid would relaunch for can't be seen. The base flags open such a window.
      */
     fun zypakStandIn(flags: List<String>): String {
         require(flags.all { FLAG.matches(it) }) { "Unusable flag in $flags" }

@@ -205,8 +205,9 @@ data class AppSettings(
     /**
      * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
      * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting; null
-     * follows [defaults] ([offersX11]; a missing key, as before it had a default, is null). X11
-     * programs can ask for the clipboard at any time, not only when pasting.
+     * follows [defaults] ([offersX11]; a missing key, as before it had a default, is null). The
+     * clipboard reaches X11 programs as it does Wayland ones: Android's is read only when one asks,
+     * and the compositor's X11 bridge refuses a program while none of their windows has focus.
      */
     val xwayland: Boolean? = null,
     /**

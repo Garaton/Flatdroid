@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.RectF
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import com.caverock.androidsvg.SVG
 
 /**
@@ -45,17 +46,41 @@ object ImageDecode {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val plan = plan(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight) ?: return null
-        val sampledWidth = bounds.outWidth / plan.sample
+        val scaling = scaling(plan, bounds.outWidth / plan.sample, bounds.outHeight / plan.sample)
         val options = BitmapFactory.Options().apply {
             inSampleSize = plan.sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
-            if (sampledWidth > plan.width) {
+            if (scaling != null) {
                 inScaled = true
-                inDensity = sampledWidth
-                inTargetDensity = plan.width
+                inDensity = scaling.first
+                inTargetDensity = scaling.second
             }
         }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { fitted(it, plan) }
+    }
+
+    /**
+     * The density and target density that scale a [width] by [height] decode (already halved by
+     * [Plan.sample]) to [plan]; null when it is already that size. Taken from the side that limits
+     * the size: Android rounds each scaled side half up, so going by the other side can leave this
+     * one a pixel over its box.
+     */
+    fun scaling(plan: Plan, width: Int, height: Int): Pair<Int, Int>? {
+        // The smaller of plan.width / width and plan.height / height.
+        val byWidth = plan.width.toLong() * height <= plan.height.toLong() * width
+        val (density, target) = if (byWidth) width to plan.width else height to plan.height
+        return (density to target).takeIf { density > target }
+    }
+
+    /**
+     * [bitmap] no larger than [plan]: JPEG and WebP halve an odd side rounding up, where [plan]
+     * rounds down, so their decode can come out a pixel over (and is then scaled once more).
+     */
+    private fun fitted(bitmap: Bitmap, plan: Plan): Bitmap {
+        if (bitmap.width <= plan.width && bitmap.height <= plan.height) return bitmap
+        val scaled = bitmap.scale(minOf(bitmap.width, plan.width), minOf(bitmap.height, plan.height))
+        if (scaled !== bitmap) bitmap.recycle()
+        return scaled
     }
 
     /**

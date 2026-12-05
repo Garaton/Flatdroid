@@ -684,7 +684,9 @@ private fun ZoomableScreenshot(shot: Screenshot, onZoomed: (Boolean) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    // A fling, and a double tap's zoom, still moving the picture: a new touch stops both.
     var fling by remember { mutableStateOf<Job?>(null) }
+    var zoom by remember { mutableStateOf<Job?>(null) }
     fun clamped(value: Offset, at: Float) = Offset(
         value.x.coerceIn(-bounds.width * (at - 1) / 2, bounds.width * (at - 1) / 2),
         value.y.coerceIn(-bounds.height * (at - 1) / 2, bounds.height * (at - 1) / 2),
@@ -699,6 +701,7 @@ private fun ZoomableScreenshot(shot: Screenshot, onZoomed: (Boolean) -> Unit) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
                 fling?.cancel()
+                zoom?.cancel()
                 // The speed of a one-finger move, measured anew whenever the fingers change.
                 val velocity = VelocityTracker()
                 var tracked: PointerId? = null
@@ -743,11 +746,12 @@ private fun ZoomableScreenshot(shot: Screenshot, onZoomed: (Boolean) -> Unit) {
         .pointerInput(Unit) {
             detectTapGestures(onDoubleTap = { at ->
                 fling?.cancel()
+                zoom?.cancel()
                 val from = scale
                 val fromOffset = offset
                 val to = if (scale > 1f) 1f else DOUBLE_TAP_ZOOM
                 val toOffset = if (to == 1f) Offset.Zero else clamped((at - bounds.center) * (1 - to), to)
-                scope.launch {
+                zoom = scope.launch {
                     animate(0f, 1f) { t, _ -> zoomTo(from + (to - from) * t, fromOffset + (toOffset - fromOffset) * t) }
                 }
             })

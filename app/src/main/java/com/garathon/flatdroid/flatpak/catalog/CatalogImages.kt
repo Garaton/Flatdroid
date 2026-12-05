@@ -75,7 +75,7 @@ object CatalogImages {
             cache.get(url)?.let { file -> file.inputStream().use { it.readBytesUpTo(MAX_BYTES.toLong()) } }
                 ?: run {
                     if (mobileDataPolicy(app) == MobileData.NEVER) return@run null
-                    withContext(ImageWork.download) { download(url) }.also { bytes -> cache.put(url) { it.write(bytes) } }
+                    withContext(ImageWork.download) { download(url) }?.also { bytes -> cache.put(url) { it.write(bytes) } }
                 }
         } ?: return null
         val bitmap = IsolatedImages.decode(app, bytes, svg = false, maxWidth, maxHeight) ?: return null

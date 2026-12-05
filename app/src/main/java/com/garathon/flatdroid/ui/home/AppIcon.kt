@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.flatpak.InstalledApp
+import com.garathon.flatdroid.flatpak.catalog.Catalog
 import com.garathon.flatdroid.ui.common.rememberCachedImage
 import com.garathon.flatdroid.util.image.BitmapMemoryCache
 import com.garathon.flatdroid.util.image.ImageDecode
@@ -78,18 +79,26 @@ fun appIconBitmap(context: Context, file: File, px: Int): Bitmap? = try {
 /**
  * Decoded icons kept as Flatdroid's own PNG, by the app's file (path, time and size, so an updated
  * app's icon is a new one) and size: each app's file is decoded once, in the isolated helper, and
- * afterwards only Flatdroid's own PNG is read, in Flatdroid's process.
+ * afterwards only Flatdroid's own PNG is read, in Flatdroid's process. Installed apps' icons and
+ * the browser's are kept apart, so scrolling through Flathub's thousands doesn't push Home's out.
  */
-@Volatile private var disk: ImageDiskCache? = null
-private val diskLock = Any()
+private class IconDisks(context: Context) {
+    val installed = ImageDiskCache(File(context.cacheDir, "images/icons"), DISK_BYTES)
+    val catalog = ImageDiskCache(File(context.cacheDir, "images/catalog-icons"), DISK_BYTES)
+    /** The browser's icons are the files in Flatpak's catalog. */
+    val catalogPrefix = Catalog.iconsDir(context).path.trimEnd('/') + "/"
+}
 
-private fun disk(context: Context): ImageDiskCache = disk ?: synchronized(diskLock) {
-    disk ?: ImageDiskCache(File(context.cacheDir, "images/icons"), DISK_BYTES).also { disk = it }
+@Volatile private var disks: IconDisks? = null
+
+private fun disk(context: Context, file: File): ImageDiskCache {
+    val all = disks ?: synchronized(IconDisks::class) { disks ?: IconDisks(context).also { disks = it } }
+    return if (file.path.startsWith(all.catalogPrefix)) all.catalog else all.installed
 }
 
 /** From the icon cache when it is there, else decoded in the isolated helper and put there. */
 private fun load(context: Context, file: File, px: Int): Bitmap? {
-    val cache = disk(context)
+    val cache = disk(context, file)
     val key = "${file.path}|${file.lastModified()}|${file.length()}|$px"
     cache.get(key)?.let { cached ->
         cached.inputStream().use { it.readBytesUpTo(MAX_BYTES) }?.let { ImageDecode.raster(it, px, px) }?.let { return it }
@@ -104,7 +113,7 @@ private fun load(context: Context, file: File, px: Int): Bitmap? {
 private const val ICON_DECODE_PX = 192
 /** An icon file larger than this isn't shown. */
 private const val MAX_BYTES = 8L shl 20
-/** Every icon of a few hundred apps at a few sizes. */
+/** Each: every icon of a few hundred apps at a few sizes, or about 2,000 of the browser's rows. */
 private const val DISK_BYTES = 32L * 1024 * 1024
 
 /** The line under an app's name: its ID, or an Alpine program's package. */
