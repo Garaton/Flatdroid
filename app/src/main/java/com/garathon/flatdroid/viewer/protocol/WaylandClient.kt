@@ -855,8 +855,8 @@ class WaylandClient(
     }
 
     /**
-     * Changes the focused field's text, applied together: the composing text shown so far goes,
-     * [deleteBefore] and [deleteAfter] UTF-8 bytes around the cursor are deleted, [commit] is
+     * Changes the focused field's text: the composing text shown so far goes, [deleteBefore] and
+     * [deleteAfter] UTF-8 bytes around the cursor are deleted (a step of its own), [commit] is
      * inserted, and [preedit] is shown as the new composing text (none: null or empty).
      */
     fun editText(deleteBefore: Int = 0, deleteAfter: Int = 0, commit: String? = null, preedit: String? = null) = post {
@@ -864,7 +864,12 @@ class WaylandClient(
         // A message holds at most a few thousand bytes: a long text goes in parts, each committed.
         // An empty one is sent too: it asks the app for its text field's state.
         val parts = commit?.let { if (it.isEmpty()) listOf(it) else textParts(it) }.orEmpty()
-        if (deleteBefore > 0 || deleteAfter > 0) send(WaylandWire.message(inputMethod, METHOD_DELETE_SURROUNDING_TEXT, deleteBefore, deleteAfter))
+        if (deleteBefore > 0 || deleteAfter > 0) {
+            // Committed on its own: Chromium drops a deletion that comes with the text replacing it
+            // (a picked suggestion was added after the word instead of replacing it).
+            send(WaylandWire.message(inputMethod, METHOD_DELETE_SURROUNDING_TEXT, deleteBefore, deleteAfter))
+            if (parts.isNotEmpty() || !preedit.isNullOrEmpty()) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+        }
         for ((i, part) in parts.withIndex()) {
             send(WaylandWire.message(inputMethod, METHOD_COMMIT_STRING, part))
             if (i < parts.lastIndex) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))

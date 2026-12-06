@@ -102,7 +102,7 @@ class ScrollMeterTest {
         // A line's height (20) off would line up the blank rows, but not the strokes.
         val before = profile(screen(0.0))
         val after = profile(screen(66.0))
-        assertEquals(-66, ScrollMeter.shift(before, after, rows, up = true, min = 30, max = 140))
+        assertEquals(-66, ScrollMeter.shift(before, after, rows, up = true, min = 30, max = 110))
     }
 
     @Test
@@ -123,7 +123,15 @@ class ScrollMeterTest {
                 p[y * stride + x * 4 + 1] = green.toByte()
             }
         }
-        assertEquals(45, ScrollMeter.shift(profile(screen(300)), profile(screen(255)), rows, up = false, min = 15, max = 140))
+        assertEquals(45, ScrollMeter.shift(profile(screen(300)), profile(screen(255)), rows, up = false, min = 15, max = 80))
+    }
+
+    @Test
+    fun aMoveThatMayBeTooFarToLineUpGivesNoAnswer() {
+        // 66 rows moved, but up to 190 could have: a match further on than can be compared may be the real one.
+        val before = profile(screen(0.0))
+        val after = profile(screen(66.0))
+        assertNull(ScrollMeter.shift(before, after, rows, up = true, min = 30, max = 190))
     }
 
     @Test

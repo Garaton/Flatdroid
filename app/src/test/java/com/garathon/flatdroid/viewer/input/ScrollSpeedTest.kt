@@ -69,6 +69,18 @@ class ScrollSpeedTest {
     }
 
     @Test
+    fun anUnsettledSpeedIsLearntAgainFromWhereItWas() {
+        val speed = ScrollSpeed()
+        speed.setup(1636, 5f)
+        repeat(3) { speed.measured(1.33f) }
+        val again = ScrollSpeed(ScrollSpeed(speed.saved()).unsettled().saved()).apply { setup(1636, 5f) }
+        assertTrue(again.measuring)
+        assertEquals(1.33f, again.share, 0.001f)
+        repeat(3) { again.measured(2.9f) }
+        assertEquals(2.9f, again.share, 0.001f)
+    }
+
+    @Test
     fun aSavedValueThatMakesNoSenseIsIgnored() {
         assertEquals(1f, ScrollSpeed("junk").share, 0f)
         assertEquals(1f, ScrollSpeed("40 settled").share, 0f)

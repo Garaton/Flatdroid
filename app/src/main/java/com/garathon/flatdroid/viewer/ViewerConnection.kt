@@ -122,7 +122,7 @@ object ViewerConnection {
         close()
         path = socketPath
         wayland = waylandSocket != null
-        speedsFile = File(cacheDir, SCROLL_SPEEDS)
+        speedsFile = File(cacheDir, SCROLL_SPEEDS).also { moveOldSpeeds(File(cacheDir, OLD_SCROLL_SPEEDS), it) }
         speedKey = appId?.let { "$it.${if (wayland) "wayland" else "x11"}" }
         val saved = speedKey?.let { speeds() }
         speed = ScrollSpeed(speedKey?.let { saved?.getProperty(it) })
@@ -552,12 +552,28 @@ object ViewerConnection {
         return result
     }
 
+    /**
+     * Speeds kept before drags that may have moved further than a frame shows were left out: some
+     * were settled on wrong measurements. They are learnt again, from where they were.
+     */
+    private fun moveOldSpeeds(old: File, new: File) {
+        if (!old.isFile) return
+        if (!new.exists()) runCatching {
+            val all = java.util.Properties().apply { old.inputStream().use(::load) }
+            for (key in all.stringPropertyNames()) all.setProperty(key, ScrollSpeed(all.getProperty(key)).unsettled().saved())
+            new.outputStream().use { all.store(it, null) }
+        }
+        old.delete()
+    }
+
     private fun speeds() = java.util.Properties().apply {
         runCatching { speedsFile?.takeIf { it.isFile }?.inputStream()?.use(::load) }
     }
 
     /** The file in the cache that keeps each app's scroll speed. */
-    private const val SCROLL_SPEEDS = "scroll-speeds.properties"
+    private const val SCROLL_SPEEDS = "scroll-speeds-2.properties"
+    /** Where they were kept before ([moveOldSpeeds]). */
+    private const val OLD_SCROLL_SPEEDS = "scroll-speeds.properties"
     /** The key's ending for an app's speed across. */
     private const val ACROSS = ".across"
 

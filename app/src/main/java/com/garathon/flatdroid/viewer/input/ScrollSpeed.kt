@@ -75,6 +75,9 @@ class ScrollSpeed(saved: String? = null) {
         return "using %.2f%s".format(Locale.ROOT, share, if (settled) ", settled" else "")
     }
 
+    /** This speed, learnt again from where it is. */
+    fun unsettled() = apply { settled = false }
+
     /** The speed as kept between sessions. */
     fun saved(): String = "%.3f %s %d %.2f".format(Locale.ROOT, share, if (settled) SETTLED else LEARNING, rows, unit)
 
@@ -84,8 +87,11 @@ class ScrollSpeed(saved: String? = null) {
         /** Measurements in a row that settle the speed when they agree within [AGREE] of it. */
         const val SETTLE_COUNT = 3
         const val AGREE = 0.15f
-        /** Every app measured so far moved within twice either way of the typical unit; beyond this a measurement went wrong. */
-        const val PLAUSIBLE = 3f
+        /**
+         * Every app measured so far moved within three times either way of the typical unit (GTK 3
+         * the most, growing with its window); beyond this a measurement went wrong.
+         */
+        const val PLAUSIBLE = 4f
         /** Drags without a value after which a session stops measuring (sparse or repetitive content fails often; a try costs little). */
         const val MAX_FAILURES = 20
         private const val SETTLED = "settled"

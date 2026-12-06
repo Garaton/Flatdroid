@@ -86,7 +86,8 @@ object ScrollMeter {
 
     /**
      * How many rows (or columns) the content moved from [before] to [after] (profiles of [rows]
-     * lines): up (or left) when [up] (scrolled down or right), by [min] to [max] lines. Null when no move in that range lines the two
+     * lines): up (or left) when [up] (scrolled down or right), by [min] to [max] lines. Null when a move of [max] couldn't line up (too much of the
+     * content would be gone), or when no move in that range lines the two
      * up clearly better than any other (the content changed otherwise, or repeats itself, as lines
      * that look alike do), so a doubtful match never counts.
      *
@@ -95,8 +96,10 @@ object ScrollMeter {
      */
     fun shift(before: IntArray, after: IntArray, rows: Int, up: Boolean, min: Int, max: Int): Int? {
         val area = Area.of(before, after, rows)
-        val top = minOf(max, ((area.bottom - area.top) * MAX_MOVE).toInt())
-        if (min > top) return null
+        // A move beyond what can line up may have happened: a match below it would be a wrong one
+        // (lines further on that look alike), so no answer.
+        if (max > ((area.bottom - area.top) * MAX_MOVE).toInt() || min > max) return null
+        val top = max
         val sign = if (up) -1 else 1
         val errors = FloatArray(top - min + 1) { area.error(sign * (min + it), COARSE_ROWS) }
         var best = 0

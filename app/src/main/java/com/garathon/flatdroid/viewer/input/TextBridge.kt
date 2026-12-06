@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.viewer.input
 
+import android.os.SystemClock
 import android.text.Editable
 import android.text.Selection
 import android.text.SpannableStringBuilder
@@ -14,8 +15,8 @@ import kotlin.math.min
  * Android's keyboard on an app's text field ([TextField]), as a desktop input method: the keyboard
  * reads the text around the cursor from a copy kept here (so it can suggest, correct and capitalize),
  * and its edits go to the app ([edit]): composing text is shown in the app as it is typed, then
- * committed. The copy follows the app's own answers ([appChanged]); while edits are still on their
- * way it keeps what they made of it, unless the app's text already matches.
+ * committed. The copy follows the app's reports ([appChanged]) that tell its state now ([FieldSync]):
+ * not the answers to edits still on their way, and not, after a tap, the state from before it.
  *
  * What the protocol can't do goes as keys: Enter, and moving the cursor (arrow keys, as many as
  * the move). An app that doesn't tell its text ([TextField.textKnown]) gets every edit as keys
@@ -29,11 +30,14 @@ class TextBridge(
     private val keys: ViewerKeys,
     field: TextField,
     private val edit: WaylandClientEdit,
+    /**
+     * The connection this one replaces: while it was [waiting], this one goes on waiting, and when
+     * it started the keyboard over itself, this one goes on from its copy.
+     */
+    previous: TextBridge? = null,
 ) : BaseInputConnection(view, true) {
     private val mirror = SpannableStringBuilder()
     private val imm = view.context.getSystemService(InputMethodManager::class.java)
-    /** Edits sent that the app hasn't answered yet. */
-    private var unanswered = 0
     /** Batches of edits open ([beginBatchEdit]): the keyboard is told only when the last ends. */
     private var batch = 0
     /**
@@ -44,11 +48,6 @@ class TextBridge(
     /** Keys sent by the bridge itself, whose answer it already waits for ([setSelection]). */
     private var ownKeys = false
     /**
-     * A tap or a key went to the app, which hasn't told yet where its cursor went (GTK 3 tells only
-     * when the keyboard's next edit comes): the copy's cursor may be wrong, so no word is taken up.
-     */
-    private var cursorUnsure = false
-    /**
      * The app tells its text ([TextField.textKnown]). When it doesn't, the copy holds only what the
      * keyboard typed since the cursor last moved, the app's answers are left out, and what is
      * being composed is the app's text already ([byKeys]).
@@ -56,30 +55,93 @@ class TextBridge(
     private var textKnown = field.textKnown
     /** What the keyboard was last told: selection start and end, composing start and end. */
     private var reported = IntArray(4) { -2 }
+    /**
+     * In an app that doesn't tell its text: a tap put the cursor somewhere unknown, and the
+     * keyboard hasn't typed since ([waiting]).
+     */
+    private var tapped = false
+    /**
+     * Made while [waiting]: the keyboard was started without suggestions. Whenever that no longer
+     * matches, the keyboard starts over ([report]).
+     */
+    private val quiet = previous?.waiting == true
+    /** This connection started the keyboard over: the next one goes on from it. */
+    private var restarting = false
+    /** Goes on from [previous]: it was waiting, or started the keyboard over. */
+    private val goesOn = previous != null && previous.textKnown == textKnown && (quiet || previous.restarting)
+    /**
+     * Which of the app's reports tell its state now. While it is unsure (a tap or key went to the
+     * app, which hasn't told yet where its cursor went), the copy is empty, so the keyboard offers
+     * nothing for a place that may be wrong, and no word is taken up.
+     */
+    private val sync: FieldSync = if (goesOn && previous != null) previous.sync else FieldSync()
+    /** What the app showed before the edit just sent, and what its deletion leaves before the text that replaces it ([send]). */
+    private var from: FieldSync.State? = null
+    private var between: FieldSync.State? = null
+    /** Asked, an app that tells every change ([FieldSync.stayed]) has nothing to say when its cursor stayed. */
+    private val stayed = Runnable { sync.stayed()?.let { adopt(TextField(it.text, it.cursor, it.cursor)) } }
+    private val askAgain = Runnable { askCursor(again = true) }
 
     init {
-        show(field)
+        if (goesOn && previous != null) {
+            tapped = previous.tapped
+            // What the keyboard typed since the cursor moved, in an app that doesn't tell its text.
+            if (!textKnown) {
+                mirror.append(previous.mirror.toString())
+                Selection.setSelection(mirror, Selection.getSelectionStart(previous.mirror).coerceIn(0, mirror.length), Selection.getSelectionEnd(previous.mirror).coerceIn(0, mirror.length))
+            }
+            if (sync.unsure && sync.asked) view.postDelayed(stayed, FieldSync.STAYED_MS)
+        }
+        if (!sync.unsure && textKnown) show(field)
     }
+
+    /**
+     * The keyboard is to offer no suggestions, as any would be for a place that may be wrong: the
+     * app hasn't told yet where its cursor went, or (in an app that doesn't tell its text) a tap
+     * moved it and nothing was typed since.
+     */
+    val waiting: Boolean get() = if (textKnown) sync.unsure else tapped
+
+    /** The app told a selection, which the copy shows. */
+    val selected: Boolean get() = textKnown && !sync.unsure && Selection.getSelectionStart(mirror) != Selection.getSelectionEnd(mirror)
+
+    /** Where the copy's selection is, to start the keyboard with. */
+    val selectionStart: Int get() = min(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror)).coerceAtLeast(0)
+    val selectionEnd: Int get() = max(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror)).coerceAtLeast(0)
 
     override fun getEditable(): Editable = mirror
 
-    /** The app's field changed: the copy follows, unless the change answers one of several edits still on their way. */
+    /** The app reported its field: the copy follows when the report tells the app's state now ([FieldSync]). */
     fun appChanged(field: TextField) {
-        if (!field.textKnown) {
-            unanswered = 0
-            return
-        }
+        if (!field.textKnown) return
         if (!textKnown) {
             // The app tells its text after all: the copy starts over from it.
             textKnown = true
             takenUp = false
             removeComposingSpans(mirror)
         }
-        cursorUnsure = false
-        when {
-            field.byOther || matches(field) -> unanswered = 0
-            unanswered > 0 -> if (--unanswered > 0) return
+        val state = FieldSync.State(field.text, field.cursor)
+        val v = sync.report(state, field.anchor != field.cursor, field.byOther, matches(field), SystemClock.uptimeMillis())
+        when (v) {
+            FieldSync.Verdict.ADOPT -> adopt(field)
+            FieldSync.Verdict.IN_SYNC -> {
+                show(field)
+                report()
+            }
+            FieldSync.Verdict.LATE -> {}
+            FieldSync.Verdict.ASK -> askCursor()
+            FieldSync.Verdict.ASK_AGAIN -> {
+                view.removeCallbacks(stayed)
+                view.postDelayed(askAgain, FieldSync.ASK_AGAIN_MS)
+            }
         }
+    }
+
+    /** The copy becomes the app's [field]. */
+    private fun adopt(field: TextField) {
+        sync.adopted()
+        view.removeCallbacks(stayed)
+        view.removeCallbacks(askAgain)
         show(field)
         report()
     }
@@ -109,6 +171,7 @@ class TextBridge(
         val (before, after) = takeUpEdit()
         send(before, after, commit = committed)
         super.commitText(text, newCursorPosition)
+        sent()
         report()
         return true
     }
@@ -118,6 +181,7 @@ class TextBridge(
         val (before, after) = takeUpEdit()
         send(before, after, preedit = text.toString())
         super.setComposingText(text, newCursorPosition)
+        sent()
         report()
         return true
     }
@@ -138,6 +202,7 @@ class TextBridge(
         val composing = composing()
         if (composing.isNotEmpty()) send(commit = composing)
         super.finishComposingText()
+        if (composing.isNotEmpty()) sent()
     }
 
     /**
@@ -157,7 +222,7 @@ class TextBridge(
             report()
             return true
         }
-        if (cursorUnsure) {
+        if (sync.unsure) {
             report()
             return false
         }
@@ -185,12 +250,23 @@ class TextBridge(
         b = b.coerceIn(0, mirror.length)
         val before = mirror.substring((a - beforeLength).coerceAtLeast(0), a)
         val after = mirror.substring(b, (b + afterLength).coerceAtMost(mirror.length))
-        if (before.isEmpty() && after.isEmpty()) return true
+        if (before.isEmpty() && after.isEmpty()) {
+            // The copy is empty while the cursor is unsure: the app's own keys delete.
+            if (sync.unsure) {
+                sync.keysSent()
+                ownKeys = true
+                repeat(beforeLength.coerceIn(0, MAX_MOVES)) { keys.tap(Keysyms.BACKSPACE) }
+                repeat(afterLength.coerceIn(0, MAX_MOVES)) { keys.tap(Keysyms.DELETE) }
+                ownKeys = false
+            }
+            return true
+        }
         // The composing text stays shown (an edit without it would end it). A word taken up is
         // deleted with the rest, then shown as composing.
         val (wordBefore, wordAfter) = takeUpEdit()
         send(before + wordBefore, after + wordAfter, preedit = composing())
         super.deleteSurroundingText(beforeLength, afterLength)
+        sent()
         report()
         return true
     }
@@ -205,17 +281,25 @@ class TextBridge(
         val selStart = min(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror))
         val selEnd = max(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror))
         var cursor = Selection.getSelectionEnd(mirror)
+        // The app tells each place the keys take its cursor through (GTK 3 the one before each key).
+        val text = appState().text
+        val now = SystemClock.uptimeMillis()
+        sync.sent(FieldSync.State(text, cursor), now)
         if (selStart != selEnd) {
             ownKeys = true
             keys.tap(if (target <= selStart) Keysyms.LEFT else Keysyms.RIGHT)
             ownKeys = false
             cursor = if (target <= selStart) selStart else selEnd
+            sync.sent(FieldSync.State(text, cursor), now)
         }
         val moves = (target - cursor).coerceIn(-MAX_MOVES, MAX_MOVES)
         ownKeys = true
-        repeat(abs(moves)) { keys.tap(if (moves < 0) Keysyms.LEFT else Keysyms.RIGHT) }
+        repeat(abs(moves)) {
+            keys.tap(if (moves < 0) Keysyms.LEFT else Keysyms.RIGHT)
+            cursor += if (moves < 0) -1 else 1
+            sync.sent(FieldSync.State(text, cursor.coerceIn(0, text.length)), now)
+        }
         ownKeys = false
-        if (moves != 0 || selStart != selEnd) unanswered++
         super.setSelection(target, target)
         report()
         return true
@@ -236,37 +320,46 @@ class TextBridge(
     /**
      * A tap or a key goes to the app: what is being composed is typed where it is first, as in an
      * Android text field. The app would otherwise show it at the cursor's new place, and the
-     * keyboard would type it there. The cursor may move ([cursorUnsure]).
+     * keyboard would type it there. The cursor may move, or text be selected ([press]): the copy
+     * is empty until the app tells ([sync]), so the keyboard offers nothing meanwhile.
      *
      * In an app that doesn't tell its text, what is around the cursor's new place isn't known: the
-     * copy starts empty. After a [tap] the keyboard starts over too, as on a new field (its
-     * suggestions were for the old place, and a copy empty before as well tells it nothing new).
+     * copy starts empty. After a [tap] the keyboard offers nothing until it types ([waiting]): its
+     * suggestions were for the old place, and the word at the new one isn't known.
      */
-    fun letGo(tap: Boolean) {
+    fun letGo(tap: Boolean, press: FieldSync.Press) {
         if (ownKeys) return
-        cursorUnsure = true
         if (composingStart() >= 0) finishComposing()
-        if (!textKnown) {
-            mirror.clear()
-            Selection.setSelection(mirror, 0)
-            cursorUnsure = false
-            if (tap) return imm?.restartInput(view) ?: Unit
+        if (textKnown) {
+            sync.letGo(appState(), press)
+            view.removeCallbacks(stayed)
+            view.removeCallbacks(askAgain)
         }
+        mirror.clear()
+        Selection.setSelection(mirror, 0)
+        if (!textKnown && tap) tapped = true
         report()
     }
 
     /**
-     * After a lone tap ([ViewerView]): the app hasn't told where its cursor went (GTK 3 tells only
-     * when an edit comes), so an empty edit asks it. It would replace a selection: only when none
-     * can be there.
+     * The app hasn't told where its cursor went (GTK 3 tells only when an edit comes): an empty
+     * edit asks it. It would replace a selection: only once none can be there (a lone tap, after
+     * the app took it, [ViewerView]).
      */
-    fun askCursor() {
-        if (cursorUnsure && textKnown && composingStart() < 0) edit.editText(0, 0, "", null)
+    fun askCursor(again: Boolean = false) {
+        if (!textKnown || !sync.unsure || sync.asked != again || composingStart() >= 0) return
+        sync.ask()
+        edit.editText(0, 0, "", null)
+        view.removeCallbacks(stayed)
+        view.postDelayed(stayed, FieldSync.STAYED_MS)
     }
 
     /** The keyboard leaves the field (another field, or the keyboard closed): what it was composing stays typed. */
     override fun closeConnection() {
         finishComposing()
+        // A connection going on from this one waits for the answer itself.
+        view.removeCallbacks(stayed)
+        view.removeCallbacks(askAgain)
         super.closeConnection()
     }
 
@@ -285,6 +378,8 @@ class TextBridge(
      * its cursor, so the word's new form replaces it. Nothing to delete otherwise.
      */
     private fun takeUpEdit(): Pair<String, String> {
+        // What the app shows before the edit, the word taken up with it ([send]).
+        from = appState()
         if (!takenUp) return "" to ""
         takenUp = false
         val cursor = Selection.getSelectionEnd(mirror)
@@ -293,21 +388,34 @@ class TextBridge(
 
     /** The app's [field] already shows what the copy holds, the composing text aside: nothing is still on its way. */
     private fun matches(field: TextField): Boolean {
-        if (takenUp) return field.text == mirror.toString() && field.cursor == Selection.getSelectionEnd(mirror)
+        val state = appState()
+        return field.text == state.text && field.cursor == state.cursor
+    }
+
+    /** What the copy holds as the app shows it: a composing text isn't the app's yet (unless it is a word taken up). */
+    private fun appState(): FieldSync.State {
         val start = composingStart()
-        val text = if (start < 0) mirror.toString() else mirror.substring(0, start) + mirror.substring(composingEnd())
-        val cursor = if (start < 0) Selection.getSelectionEnd(mirror) else start
-        return field.text == text && field.cursor == cursor
+        if (start < 0 || takenUp) return FieldSync.State(mirror.toString(), Selection.getSelectionEnd(mirror).coerceIn(0, mirror.length))
+        return FieldSync.State(mirror.substring(0, start) + mirror.substring(composingEnd()), start)
     }
 
     /** Deletes [deleteBefore] and [deleteAfter] around the app's cursor, then commits [commit] and shows [preedit]. */
     private fun send(deleteBefore: String = "", deleteAfter: String = "", commit: String? = null, preedit: String? = null) {
-        val deletes = deleteBefore.isNotEmpty() || deleteAfter.isNotEmpty()
-        // An app may answer a deletion and the text that replaces it one at a time (GTK 3 does):
-        // the state between them would look to the keyboard like the cursor moved.
-        val replaces = deletes && (!commit.isNullOrEmpty() || !preedit.isNullOrEmpty())
-        unanswered += if (replaces) 2 else 1
+        val (text, cursor) = from ?: appState().also { from = it }
+        // An app may answer a deletion and the text that replaces it one at a time (GTK 3 does).
+        if (deleteBefore.isNotEmpty() || deleteAfter.isNotEmpty()) {
+            val start = (cursor - deleteBefore.length).coerceIn(0, text.length)
+            val end = (cursor + deleteAfter.length).coerceIn(start, text.length)
+            between = FieldSync.State(text.removeRange(start, end), start)
+        }
         edit.editText(TextField.utf8Length(deleteBefore), TextField.utf8Length(deleteAfter), commit, preedit)
+    }
+
+    /** The edit just sent took the app to what the copy shows now. */
+    private fun sent() {
+        sync.sent(appState(), SystemClock.uptimeMillis(), between, from)
+        between = null
+        from = null
     }
 
     /**
@@ -322,6 +430,8 @@ class TextBridge(
         change()
         val new = mirror.toString()
         val newCursor = Selection.getSelectionEnd(mirror).coerceIn(0, new.length)
+        // Typed: the keyboard knows its own word now.
+        if (new != old) tapped = false
         var same = 0
         while (same < old.length && same < new.length && old[same] == new[same]) same++
         if (same > 0 && Character.isHighSurrogate(old[same - 1])) same--
@@ -394,6 +504,14 @@ class TextBridge(
     /** Tells the keyboard where the selection and the composing text are now, once its batch of edits is over, and only a change. */
     private fun report() {
         if (batch > 0) return
+        if (waiting != quiet) {
+            // Suggestions off while waiting, on again once the app has told. Once: restarting
+            // closes this connection, which reports again.
+            if (restarting) return
+            restarting = true
+            imm?.restartInput(view)
+            return
+        }
         val now = intArrayOf(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror), composingStart(), composingEnd())
         if (now.contentEquals(reported)) return
         reported = now

@@ -31,6 +31,7 @@ import com.garathon.flatdroid.settings.Resolution
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.debug.DebugMeter
 import com.garathon.flatdroid.viewer.frames.FrameDrawer
+import com.garathon.flatdroid.viewer.input.FieldSync
 import com.garathon.flatdroid.viewer.input.KeyInput
 import com.garathon.flatdroid.viewer.input.Keysyms
 import com.garathon.flatdroid.viewer.input.MAX_TYPED
@@ -325,7 +326,10 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
             pinching = false
             reportVisible()
         }
-    })
+    }).apply {
+        // Only a pinch zooms: a double tap and drag is the app's (a selection by words).
+        isQuickScaleEnabled = false
+    }
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -469,7 +473,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
             val typical = connection.typicalUnit
             val min = ceil(count * typical / ScrollSpeed.PLAUSIBLE).toInt()
             val max = floor(count * typical * ScrollSpeed.PLAUSIBLE).toInt()
-            if (min > lines * ScrollMeter.MAX_MOVE) return DebugLog.i { "Viewer: scroll $way not measured: moved too far to compare" }
+            // The content may have moved further than a frame can line up: a match would be a wrong one.
+            if (max > lines * ScrollMeter.MAX_MOVE) return DebugLog.i { "Viewer: scroll $way not measured: may have moved too far to compare" }
             val t0 = System.nanoTime()
             val moved = ScrollMeter.shift(before, after, lines, notches > 0, min, max)
             val tookMs = (System.nanoTime() - t0) / 1_000_000
@@ -858,8 +863,16 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private var selectionPossible = false
     /** When the last tap went down ([click]). */
     private var lastTapAt = 0L
-    /** After a lone tap, the keyboard asks the app where its cursor went ([TextBridge.askCursor]). */
-    private val askCursor = Runnable { if (!selectionPossible) bridge?.askCursor() }
+    /**
+     * After a lone tap, the keyboard asks the app where its cursor went ([TextBridge.askCursor]),
+     * unless it did as the app took the tap. The tap let go of any selection.
+     */
+    private val askCursor = Runnable {
+        selectionPossible = false
+        bridge?.askCursor()
+    }
+    /** What the next press in the app may do ([pressToApp]): a hold, drag or mouse may select. */
+    private var nextPress = FieldSync.Press.SELECT
 
     /** Buttons held in the app by touch: [pressToApp] once when the first goes down. */
     private var appButtons = 0
@@ -870,13 +883,16 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      */
     private fun pressToApp(tap: Boolean) {
         removeCallbacks(askCursor)
-        bridge?.letGo(tap)
+        bridge?.letGo(tap, nextPress)
     }
 
     /** A key goes down in the app ([pressToApp]); with a modifier it may select. */
     private fun keyToApp(keysym: Int) {
-        if (keys.modifiersOn || Keysyms.isModifier(keysym)) selectionPossible = true
+        val selects = keys.modifiersOn || Keysyms.isModifier(keysym)
+        if (selects) selectionPossible = true
+        nextPress = if (selects) FieldSync.Press.SELECT else FieldSync.Press.MOVE
         pressToApp(tap = false)
+        nextPress = FieldSync.Press.SELECT
     }
 
     /** The keyboard's edits to the app's text field: any but asking for the cursor replaces a selection. */
@@ -907,11 +923,15 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         // The second or third tap of a double or triple tap selects in most apps.
         val lone = button == 0 && now - lastTapAt > MULTI_TAP_MS && !keys.modifiersOn
         lastTapAt = now
+        // A selection there before stays until the button is let go: the app is asked only after.
+        val selectedBefore = selectionPossible || bridge?.selected == true
         if (!lone) selectionPossible = true
+        nextPress = if (!lone) FieldSync.Press.SELECT else if (selectedBefore) FieldSync.Press.MOVE_LATER else FieldSync.Press.MOVE
         touch(0, x, y)
         touch(1 shl button, x, y)
+        nextPress = FieldSync.Press.SELECT
         val delay = ViewerDebug.clickReleaseMs(context.cacheDir) ?: CLICK_RELEASE_MS
-        if (lone) postDelayed(askCursor, delay + ASK_CURSOR_MS)
+        if (lone) postDelayed(askCursor, delay + if (selectedBefore) ASK_AFTER_SELECTION_MS else ASK_CURSOR_MS)
         val (rx, ry) = remote(x, y)
         val here = steering
         val release = Runnable {
@@ -1076,15 +1096,20 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         val type = field?.inputType
         keysForModifiers = keys.modifiersOn
         if (field != null && type != null && !keys.modifiersOn) {
-            val known = if (fieldUnsure) TextField(hint = field.hint, purpose = field.purpose, textKnown = field.textKnown) else field
-            outAttrs.inputType = type
-            outAttrs.initialSelStart = minOf(known.anchor, known.cursor)
-            outAttrs.initialSelEnd = maxOf(known.anchor, known.cursor)
+            // While the place of the cursor isn't known, the keyboard offers nothing, and doesn't
+            // take an empty copy for the start of a sentence.
+            val waiting = bridge?.waiting == true
+            val known = if (fieldUnsure || waiting) TextField(hint = field.hint, purpose = field.purpose, textKnown = field.textKnown) else field
+            outAttrs.inputType = if (waiting) (type or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES.inv() else type
             // A hidden field's text isn't learnt by the keyboard.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (type and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
                 outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
-            return TextBridge(this, keys, known, ::editText).also { bridge = it }
+            return TextBridge(this, keys, known, ::editText, bridge).also {
+                bridge = it
+                outAttrs.initialSelStart = it.selectionStart
+                outAttrs.initialSelEnd = it.selectionEnd
+            }
         }
         bridge = null
         // Visible-password text: most keyboards then offer no suggestions or autocorrection,
@@ -1259,8 +1284,13 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         private const val CLICK_RELEASE_MS = 100L
         /** Taps closer together than this are a double or triple tap (GTK's double click is 400 ms). */
         private const val MULTI_TAP_MS = 500L
-        /** How long after a lone tap's release the app is asked where its cursor went: past a double tap's second tap. */
-        private const val ASK_CURSOR_MS = 450L
+        /**
+         * How long after a lone tap's release the app is asked where its cursor went, if it didn't
+         * tell as it took the tap (GTK 3 does, and is asked then).
+         */
+        private const val ASK_CURSOR_MS = 150L
+        /** The same after a selection: past a double tap's second tap, which would select again. */
+        private const val ASK_AFTER_SELECTION_MS = 450L
         /** After the last notch, how long the content may still move (apps that scroll smoothly animate it). */
         private const val SCROLL_SETTLE_MS = 600L
         /** Notches sent this long after the content last moved: it had reached its end. */
