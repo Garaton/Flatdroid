@@ -12,6 +12,7 @@ Android app (`com.garathon.flatdroid`, Kotlin, GPL-3.0-or-later) that installs F
 - **Temporary files go in cache** (downloads, anything deleted later). The cache can vanish at any time, even mid-task, so a temporary file moves to the work folder (`no_backup/work`, `AppData.workDir`) only when losing it mid-run would crash Flatdroid or a running app, or stop a task with no way to restart it (guest `/tmp` and `/dev/shm`, app roots, session sockets, import staging). What a task can simply redo stays in cache (rootfs download, `apk-cache`, Electron downloads). Outside both: only what Flatdroid needs to work and keep (Alpine rootfs, Flatpaks, settings, app data).
 - Do not modify the README.md. If it needs changing, give the owner short suggestions, not lines to copy and paste.
 - **Released versions have users.** A change to a settings key, Flatdroid's storage layout or Alpine's package list must work on an existing install (read the old form, or move it once), not only after a reset. Settings that were removed are ignored when loading.
+- **Priorities: security, then app compatibility, then speed.** A change that weakens protection is rejected unless it is an explicit opt-in (the Performant level, a per-app setting) whose hint names what it gives up. Turning off a protection that can't work under proot (an app's own namespace sandbox) loses nothing. Hardening may cost speed, a lot when it stops a lot: measure the cost, say what it stops, and let the Performant level turn it off when the cost is high.
 
 ## Working with the owner
 
@@ -76,7 +77,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 - C where a benchmark on a slow phone (Cortex-A53) shows it beats Kotlin, unless the action is very rare. NEON is fine for hot per-frame work, with a plain C path for x86_64. Thread pools (Kotlin or pthreads) have at most 4 threads; background nice-to-have work (size walks) runs on one.
 - No new process, package or always-running thread for a nice-to-have. A new process states its measured cost and what else it serves. Measuring code (timings, frame counters) stays behind `BuildConfig.DEBUG` (`util/debug`), out of release builds.
 - Fix a class of apps, not one app: when the kind of app can be detected or the fix is harmless for others, build it into Flatdroid. Only a fix for a single app goes into `AppFixes.md`.
-- No new proot patches for features or hardening; look for a launcher, bind or Kotlin solution first. A small bug fix upstream would plausibly take can be proposed for approval. Security comes before speed: a change that weakens security is rejected by default (an explicit opt-in such as the Performant level is possible). A measured hardening cost under 10% is fine, about 20% is not; quote the measurement.
+- No new proot patches for features or hardening; look for a launcher, bind or Kotlin solution first. A small bug fix upstream would plausibly take can be proposed for approval.
 - Build the proot invocation as an argument list in one place, used by setup and the launcher. Never build it as a shell string.
 - Start every proot from a cleared environment (`env -i` equivalent) with absolute paths; never rely on ambient state.
 - Pure Kotlin, unit-tested: metadata parser (keyfile; trim spaces around `=`), bind and argument builders, path mapping, ELF architecture check.

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.BorderStroke
@@ -603,6 +604,7 @@ fun BrowseAppPager(
                 if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
             }
         }
+        HorizontalDivider()
         HorizontalPager(pager, Modifier.weight(1f), key = { pages[it] }, verticalAlignment = Alignment.Top, beyondViewportPageCount = BUILT_AHEAD) { at ->
             val id = pages[at]
             page(id, abs(at - pager.settledPage) <= 1) { titles[id] = it }

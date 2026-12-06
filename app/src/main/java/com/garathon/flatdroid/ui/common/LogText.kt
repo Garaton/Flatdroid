@@ -1,7 +1,10 @@
 package com.garathon.flatdroid.ui.common
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -12,23 +15,63 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.TextFieldValue
 
 /**
  * Output that keeps arriving (a task's log, a command's output), selectable for copying. A
  * read-only text field rather than a SelectionContainer: the text can change while part of it is
- * selected, and the selection is kept within the new text instead of pointing past its end.
+ * selected, and the selection stays where it was. The field scrolls itself with [scroll] (give
+ * it a bounded height), so a long press selects in place. A selection's end dragged past the
+ * top or bottom scrolls the log along with it, which the field doesn't do itself.
  */
 @Composable
-fun LogText(text: String, modifier: Modifier = Modifier) {
-    var selection by remember { mutableStateOf(TextRange.Zero) }
-    val clamped = TextRange(selection.start.coerceIn(0, text.length), selection.end.coerceIn(0, text.length))
+fun LogText(text: String, scroll: ScrollState, modifier: Modifier = Modifier) {
+    val state = rememberTextFieldState(text)
+    LaunchedEffect(text) {
+        val shown = state.text
+        if (shown.toString() == text) return@LaunchedEffect
+        state.edit {
+            // A log only grows: the new lines go on the end, leaving the selection alone.
+            if (text.startsWith(shown)) {
+                append(text, shown.length, text.length)
+            } else {
+                val (start, end) = selection.start to selection.end
+                replace(0, length, text)
+                selection = TextRange(start.coerceAtMost(text.length), end.coerceAtMost(text.length))
+            }
+        }
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    LaunchedEffect(state, scroll) {
+        var last = state.selection
+        snapshotFlow { state.selection }.collect { selection ->
+            val before = last
+            last = selection
+            if (selection.collapsed) return@collect
+            // The end being dragged: the one that moved.
+            val moved = when {
+                selection.end != before.end -> selection.end
+                selection.start != before.start -> selection.start
+                else -> return@collect
+            }
+            val line = layout?.getCursorRect(moved.coerceIn(0, state.text.length)) ?: return@collect
+            // Kept in view with a line to spare.
+            val below = line.bottom + line.height - (scroll.value + scroll.viewportSize)
+            val above = scroll.value - (line.top - line.height)
+            when {
+                below > 0 -> scroll.scrollBy(below)
+                above > 0 -> scroll.scrollBy(-above)
+            }
+        }
+    }
     BasicTextField(
-        value = TextFieldValue(text, clamped),
-        onValueChange = { selection = it.selection },
+        state = state,
         readOnly = true,
+        lineLimits = TextFieldLineLimits.MultiLine(),
+        scrollState = scroll,
+        onTextLayout = { result -> layout = result() },
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, color = LocalContentColor.current),
         modifier = modifier,
     )

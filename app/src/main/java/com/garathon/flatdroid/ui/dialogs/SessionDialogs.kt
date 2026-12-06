@@ -2,14 +2,12 @@ package com.garathon.flatdroid.ui.dialogs
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -266,9 +264,7 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Box(modifier = Modifier.heightIn(max = 480.dp).verticalScroll(scroll)) {
-                LogText(lines.joinToString("\n").ifEmpty { "—" })
-            }
+            LogText(lines.joinToString("\n").ifEmpty { "—" }, scroll, Modifier.heightIn(max = 480.dp))
         },
         dismissButton = {
             Row {

@@ -159,18 +159,19 @@ class LaunchPlannerTest {
         val files = inst.app("org.example.Tool", metadata = appMetadata("org.example.Tool", "tool", extra = "[Context]\ndevices=all;\n"))
         File(files, "bin").mkdirs()
         File(files, "bin/tool").writeBytes(ExecutableTest.elf(0xb7))
-        val withEtc = dirs.copy(etc = mapOf("resolv.conf" to File(tmp.root, "resolv.conf"), "passwd" to File(tmp.root, "passwd")))
+        val withEtc = dirs.copy(etc = mapOf("resolv.conf" to File(tmp.root, "resolv.conf"), "passwd" to File(tmp.root, "passwd"), "shells" to File(tmp.root, "shells")))
         val everything: (String) -> Boolean = { true }
         val limitedPlanner = LaunchPlanner(FlatpakInstallation(inst.root, "aarch64"), "aarch64", l2s, TestInstallation::readlink, everything)
 
         val open = Ready(limitedPlanner.plan("org.example.Tool", withEtc))
-        assertEquals(setOf("resolv.conf", "passwd"), open.binds.etc.keys)
+        // A runtime gets Flatdroid's shells: an IDE's wrapper would otherwise write one into it.
+        assertEquals(setOf("resolv.conf", "passwd", "shells"), open.binds.etc.keys)
         assertEquals(Fdsec.Filter(extraSyscalls = true, noInternet = false), open.filter)
         assertEquals(null, open.binds.sys)
         assertTrue("/dev/input" in open.binds.dev)
 
         val closed = Ready(limitedPlanner.plan("org.example.Tool", withEtc, LaunchOptions(network = false, extraSyscalls = false, limitDevices = true)))
-        assertEquals(setOf("passwd"), closed.binds.etc.keys)
+        assertEquals(setOf("passwd", "shells"), closed.binds.etc.keys)
         assertEquals(Fdsec.Filter(extraSyscalls = false, noInternet = true), closed.filter)
         assertEquals(DevNodes.LIMITED_SYS, closed.binds.sys)
         // `devices=all` with devices limited: only the basic nodes, not even the GPU.
@@ -722,7 +723,10 @@ class LaunchPlannerTest {
         // Alpine has no /etc/passwd here: a bind would make proot put one into Alpine's own folder.
         assertEquals(emptyMap<String, String>(), plan.binds.etc)
         File(rootfs, "etc/passwd").writeText("")
-        val withPasswd = Ready(planner.plan(program.id, dirs, LaunchOptions(alpine = root)))
+        File(rootfs, "etc/shells").writeText("")
+        val shells = dirs.copy(etc = dirs.etc + (LaunchPlanner.SHELLS to File(tmp.root, "shells")))
+        val withPasswd = Ready(planner.plan(program.id, shells, LaunchOptions(alpine = root)))
+        // Alpine keeps its own list of shells (with what apk added).
         assertEquals(setOf("passwd"), withPasswd.binds.etc.keys)
         // The refusing bwrap goes over Alpine's own, only where Alpine has one.
         val standIn = File(tmp.root, "bwrap").apply { writeText("") }

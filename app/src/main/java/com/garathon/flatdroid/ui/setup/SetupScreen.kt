@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -142,7 +143,7 @@ fun SetupScreen(
         val logBox = @Composable { boxModifier: Modifier ->
             FollowEnd(scroll, log)
             Surface(boxModifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
-                Box(Modifier.padding(8.dp).verticalScroll(scroll)) { LogText(log, Modifier.fillMaxWidth()) }
+                LogText(log, scroll, Modifier.padding(8.dp).fillMaxSize())
             }
         }
         when {

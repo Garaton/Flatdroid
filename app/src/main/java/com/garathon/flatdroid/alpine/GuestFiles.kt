@@ -138,6 +138,9 @@ object GuestFiles {
 
     fun group(gid: Int): String = "root:x:0:\nuser:x:$gid:\n"
 
+    /** A runtime's `/etc/shells`: what an IDE's wrapper would write there (a terminal checks it), by both paths. */
+    fun shells(): String = "/bin/sh\n/bin/bash\n/usr/bin/sh\n/usr/bin/bash\n"
+
     /**
      * labwc's configuration, as [openboxRc]'s: normal windows maximised, the same keys, no minimise
      * button. With [firstWindowOnly] (an X11 app on Xwayland) only a normal window that opens when no
@@ -160,6 +163,7 @@ object GuestFiles {
             |<labwc_config>
             |<core><decoration>server</decoration><primarySelection>no</primarySelection></core>
             |<focus><followMouse>no</followMouse></focus>
+            |<snapping><range inner="$SNAP_RANGE" outer="$SNAP_RANGE"/><cornerRange>0</cornerRange></snapping>
             |<theme><titlebar><layout>:max,close</layout></titlebar>${if (titleBars) "" else "<maximizedDecoration>none</maximizedDecoration>"}</theme>
             |<keyboard>
             |<keybind key="A-F4"><action name="Close"/></keybind>
@@ -172,6 +176,13 @@ object GuestFiles {
             |</labwc_config>
             |""".trimMargin()
     }
+
+    /**
+     * How near an output's edge (pixels) a dragged window is let go to snap, the top one
+     * maximizing it: labwc's 10 needs a finger on Flatdroid's top bar. No corner snaps (a quarter
+     * of a phone's screen).
+     */
+    const val SNAP_RANGE = 32
 
     /** The name of [themerc] among Openbox's themes. */
     const val OPENBOX_THEME = "Flatdroid"

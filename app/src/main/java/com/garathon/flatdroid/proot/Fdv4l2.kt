@@ -1,8 +1,9 @@
 package com.garathon.flatdroid.proot
 
 /**
- * Flatdroid's V4L2 devices (`native/fdv4l2/fdv4l2.c`, shipped as [LIBRARY]), preloaded into apps whose
- * camera runs in device mode: each Android camera is a `/dev/video*` device in the app's root, a
+ * Flatdroid's V4L2 devices (`native/fdv4l2/fdv4l2.c`, shipped as [LIBRARY]), preloaded into every
+ * app (for the device event socket Android refuses, as well) and used by apps whose camera runs in
+ * device mode: each Android camera is a `/dev/video*` device in the app's root, a
  * pipe of frames the library answers V4L2's calls on, with a media controller device
  * (`/dev/media*`) for libcamera and a control pipe through which the library says which format the
  * app chose. It reads the cameras from [CAMERAS_PATH]. Apps that find cameras through udev or

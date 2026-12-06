@@ -26,7 +26,11 @@ class LaunchEnvironmentTest {
         assertEquals("disable", env["GDK_GL"])
         // Python writes no byte code into the deployment, which safe launch would report.
         assertEquals("1", env["PYTHONDONTWRITEBYTECODE"])
-        assertEquals(33, env.size)
+        // QtWebEngine's renderers start without the Flatpak portal, which Flatdroid doesn't serve.
+        assertEquals("1", env["QTWEBENGINE_DISABLE_SANDBOX"])
+        // No system bus: libdbus warns instead of aborting a program that sends on it anyway.
+        assertEquals("0", env["DBUS_FATAL_WARNINGS"])
+        assertEquals(35, env.size)
     }
 
     @Test

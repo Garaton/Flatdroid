@@ -121,6 +121,8 @@ class GuestFilesTest {
             "<windowRule identifier=\"*\" type=\"normal\" matchOnce=\"true\"><action name=\"Maximize\"/></windowRule>" in
                 GuestFiles.labwcRc(titleBars = false, firstWindowOnly = true),
         )
+        // A window let go near the top is maximized from a finger's reach, never snapped to a corner.
+        assertTrue("<snapping><range inner=\"${GuestFiles.SNAP_RANGE}\" outer=\"${GuestFiles.SNAP_RANGE}\"/><cornerRange>0</cornerRange></snapping>" in rc)
         // The empty desktop only brings minimised windows back: no window list with its desktops, no default menu.
         assertFalse("client-list-combined-menu" in rc)
         assertTrue("<context name=\"Root\"><mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/><then><action name=\"Focus\"/>" in rc)

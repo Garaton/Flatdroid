@@ -25,9 +25,12 @@ import com.garathon.flatdroid.ui.common.rememberCachedImage
 import com.garathon.flatdroid.util.image.BitmapMemoryCache
 import com.garathon.flatdroid.util.image.ImageDecode
 import com.garathon.flatdroid.util.image.ImageDiskCache
+import com.garathon.flatdroid.util.image.ImageWork
 import com.garathon.flatdroid.util.image.IsolatedImages
 import com.garathon.flatdroid.util.io.readBytesUpTo
 import java.io.File
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /** Decoded icons: at most 1/16 of the app's heap, and 16 MB, apart from screenshots. */
 private val memory = BitmapMemoryCache(minOf(Runtime.getRuntime().maxMemory() / 16, 16L * 1024 * 1024).toInt())
@@ -52,7 +55,7 @@ fun AppIcon(file: File?, modifier: Modifier = Modifier, decodePx: Int? = null) {
     val context = LocalContext.current.applicationContext
     val px = decodePx ?: ICON_DECODE_PX
     // By path: an app update deploys to a new directory, so its new icon has a new path.
-    val bitmap by rememberCachedImage(file?.let { "${it.path}@$px" }, memory) { file?.let { load(context, it, px)?.asImageBitmap() } }
+    val bitmap by rememberCachedImage(file?.let { memoryKey(it, px) }, memory) { file?.let { load(context, it, px)?.asImageBitmap() } }
     val image = bitmap
     // An icon that wasn't ready fades in the first time it is shown; one in memory, or shown before, is there at once.
     // (A null path can't be looked up in the concurrent set: it throws.)
@@ -60,10 +63,27 @@ fun AppIcon(file: File?, modifier: Modifier = Modifier, decodePx: Int? = null) {
     LaunchedEffect(image) {
         if (image != null) {
             file?.let { shownBefore += it.path }
-            alpha.animateTo(1f, tween(600))
+            alpha.animateTo(1f, tween(FADE_MILLIS))
         }
     }
     if (image != null) Image(image, contentDescription = null, modifier = modifier.alpha(alpha.value).clip(RoundedCornerShape(8.dp))) else Box(modifier)
+}
+
+private fun memoryKey(file: File, px: Int) = "${file.path}@$px"
+
+/**
+ * Decodes the icons in [files] at [px] into memory ahead of their rows ([AppIcon] then shows them
+ * at once, without a fade), as many at once as the helper takes. Stops when cancelled.
+ */
+suspend fun preloadIcons(context: Context, files: List<File>, px: Int) = coroutineScope {
+    val app = context.applicationContext
+    for (file in files) {
+        val key = memoryKey(file, px)
+        if (memory[key] != null) continue
+        launch(ImageWork.decode) {
+            runCatching { ImageWork.once(key) { memory[key] ?: load(app, file, px)?.asImageBitmap()?.also { memory.put(key, it) } } }
+        }
+    }
 }
 
 /**
@@ -111,6 +131,8 @@ private fun load(context: Context, file: File, px: Int): Bitmap? {
 }
 
 private const val ICON_DECODE_PX = 192
+/** An icon that wasn't ready fades in this fast once it is. */
+private const val FADE_MILLIS = 200
 /** An icon file larger than this isn't shown. */
 private const val MAX_BYTES = 8L shl 20
 /** Each: every icon of a few hundred apps at a few sizes, or about 2,000 of the browser's rows. */

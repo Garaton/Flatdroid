@@ -469,10 +469,10 @@ class FlatpakLauncher(private val context: Context) {
             val hidden = if (security.hideHelperProcesses) HelperProcesses.procPaths(ProotRunner.runningPids()) else emptyList()
             // /proc entries Android doesn't let apps read, where Flatdroid knows the real value (the kernel's version, say).
             val procStandIns = env.realProcStandIns()
-            // Device mode: the cameras' devices, and the library that answers on them, preloaded first.
-            // An Alpine program gets the library without cameras too: it stands in for the device
-            // event socket Android refuses, which Alpine's libudev needs (Fdv4l2).
-            val preload = cameraBinds.isNotEmpty() || alpineRoot != null
+            // The library that answers on device mode's cameras, preloaded first into every app and
+            // Alpine program, with cameras or without: it stands in for the device event socket
+            // Android refuses, without which libudev gives no monitor and libusb doesn't start
+            // (programs that go on unchecked crash) (Fdv4l2).
             // Preloaded into a Flatpak's processes: memfd_create's fallback on kernels without memfd
             // (Fdshm), and the wait calls Android's app filter doesn't trap on x86_64 (Fdlegacy).
             val libDir = File(env.paths().fdshm).parentFile
@@ -488,12 +488,12 @@ class FlatpakLauncher(private val context: Context) {
                 binds = plan.binds.copy(
                     fakeProc = procStandIns,
                     cameraBinds = cameraBinds,
-                    fdv4l2 = preload,
+                    fdv4l2 = true,
                 ).let { binds ->
                     if (hidden.isEmpty()) binds else binds.copy(hiddenProc = hidden, emptyDir = emptyDir.path)
                 }.let { binds -> AppPreload.withLibraries(binds, appPreloads, preloadList.path) },
-                environment = if (!preload) plan.environment
-                    else plan.environment + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) + (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD])),
+                environment = plan.environment + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) +
+                    (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD])),
             )
             plan = forSession(plan)
             SessionController.log("[flatdroid] " + describeFilter(plan.filter, hidden.size))
@@ -1053,7 +1053,7 @@ class FlatpakLauncher(private val context: Context) {
                     "hosts" -> launcher.hosts
                     "passwd" -> launcher.passwd
                     "group" -> launcher.group
-                    else -> File(etcDir, name) // resolv.conf and the machine-id's copy, written per launch
+                    else -> File(etcDir, name) // resolv.conf, shells and the machine-id's copy, written per launch
                 }
             },
             x11Sockets = helpers.x11Dir,
@@ -1220,13 +1220,14 @@ class FlatpakLauncher(private val context: Context) {
     /**
      * The app's side of the session's files, fresh for every launch: the shared /etc files (an app
      * could have changed them, since binds are writable), a copy of the machine-id, resolv.conf for
-     * the current network, and the camera's script, pipes and device-mode entries.
+     * the current network, the shells list, and the camera's script, pipes and device-mode entries.
      */
     private fun writeSessionFiles(cameraNodes: List<CameraScript.Node>, cameraDevices: List<Fdv4l2.Device>, androidClasses: List<String>) {
         val launcher = AppData.launcherFiles(context)
         launcher.write()
         File(etcDir, "machine-id").writeTextAtomically(launcher.machineId.readText(), durable = false)
         File(etcDir, "resolv.conf").writeTextAtomically(env.resolvConf(), durable = false)
+        File(etcDir, LaunchPlanner.SHELLS).writeTextAtomically(GuestFiles.shells(), durable = false)
         for (dir in listOf(cameraPipeDir, cameraConfigDir, videoDir, cameraSysDir, emptyDir)) {
             AndroidTarFs.deleteTree(dir)
             dir.mkdirs()

@@ -81,7 +81,7 @@ internal val ROW_HEIGHT = 64.dp
 
 /** How long the pinned row takes to come or go, and the list to fade in at start-up. */
 private const val PIN_MILLIS = 300
-private const val LIST_FADE_MILLIS = 700
+private const val LIST_FADE_MILLIS = 200
 /** A row of an app just stopped in place fades from the running row's color to the list's. */
 private const val ROW_FADE_MILLIS = 500
 /** How faint an app that can't start shows. */
@@ -235,6 +235,7 @@ fun HomeScreen(
                 )
             },
         )
+        HorizontalDivider()
         val pinnedNow = pinnedState
         if (pinnedShown && pinnedNow != null) {
             Box(

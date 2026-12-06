@@ -28,6 +28,14 @@ Settings:
 
 Environment variables:
 ```
-# Android has no FUSE, so an AppImage can't mount itself. Unpacks into Gear Lever's /tmp each launch.
 APPIMAGE_EXTRACT_AND_RUN=1
+```
+
+# Zed (dev.zed.Zed)
+Environment variables:
+```
+ZED_FLATPAK_NO_ESCAPE=1
+
+# Disables GPU warning
+ZED_ALLOW_EMULATED_GPU=1
 ```

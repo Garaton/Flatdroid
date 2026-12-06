@@ -81,6 +81,12 @@ object LaunchEnvironment {
             // New glycin; old glycin is turned off by /.flatpak-info.
             "GLYCIN_DISABLE_SANDBOX" to "i-know-the-risks",
             "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" to "1",
+            // QtWebEngine in a Flatpak starts its renderers through the Flatpak portal, which
+            // Flatdroid doesn't serve: without this it stops at its first page (SIGTRAP).
+            "QTWEBENGINE_DISABLE_SANDBOX" to "1",
+            // There is no system bus: libdbus aborts a program that then sends on the missing
+            // connection (a scanner backend looking for devices), where this makes it a warning.
+            "DBUS_FATAL_WARNINGS" to "0",
             "WEBKIT_DISABLE_COMPOSITING_MODE" to "1",
             "QT_QPA_PLATFORM" to "xcb",
             "QT_X11_NO_MITSHM" to "1",

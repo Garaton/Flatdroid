@@ -375,7 +375,7 @@ class LaunchPlanner(
         )
         // Nothing is bound where Alpine has nothing: proot would make a stand-in in Alpine's own folder.
         // The time zone goes beside the root's other files instead, named by TZ.
-        val etc = dirs.etc.filterKeys { options.network || it != RESOLV_CONF }.filterKeys { alpine == null || !alpine.bindWouldChangeAlpine("/etc/$it") }
+        val etc = dirs.etc.filterKeys { options.network || it != RESOLV_CONF }.filterKeys { alpine == null || (it != SHELLS && !alpine.bindWouldChangeAlpine("/etc/$it")) }
         if (alpine != null) {
             dirs.etc[LOCALTIME]?.takeIf { LOCALTIME !in etc }?.let { file ->
                 extraBinds += file.path to GuestPaths.ALPINE_LOCALTIME
@@ -617,7 +617,12 @@ class LaunchPlanner(
         const val FOOT_TERMINFO = "share/terminfo/f/foot"
         const val RESOLV_CONF = "resolv.conf"
         /** The `/etc` files every launch binds Flatdroid's own over (the runtime's are never read). */
-        val ETC_OVERRIDES = listOf(RESOLV_CONF, "hosts", "machine-id", "passwd", "group", LOCALTIME, TIMEZONE)
+        val ETC_OVERRIDES = listOf(RESOLV_CONF, "hosts", "machine-id", "passwd", "group", LOCALTIME, TIMEZONE, SHELLS)
+        /**
+         * Runtimes ship none and an IDE's wrapper writes one when missing ([com.garathon.flatdroid.alpine.GuestFiles.shells]):
+         * through the writable /etc it would change the runtime. Alpine programs keep Alpine's.
+         */
+        const val SHELLS = "shells"
         /** The time zone's files: Android's zone (or UTC when it isn't shared), written at every launch. */
         const val LOCALTIME = "localtime"
         const val TIMEZONE = "timezone"

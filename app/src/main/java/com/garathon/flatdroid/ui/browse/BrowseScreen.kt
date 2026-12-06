@@ -42,6 +42,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -55,12 +56,15 @@ import com.garathon.flatdroid.flatpak.catalog.CatalogApp
 import com.garathon.flatdroid.flatpak.catalog.CatalogState
 import com.garathon.flatdroid.flatpak.catalog.FlathubLists
 import com.garathon.flatdroid.ui.home.AppIcon
+import com.garathon.flatdroid.ui.home.preloadIcons
 import com.garathon.flatdroid.ui.list.ListQuery
 import com.garathon.flatdroid.ui.list.ListSearchBar
 import com.garathon.flatdroid.ui.list.ScrollToTopOnNewOrder
 import com.garathon.flatdroid.ui.list.rememberListQuery
 import com.garathon.flatdroid.ui.list.rememberSearchText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -188,6 +192,7 @@ fun BrowseScreen(
                 )
             }
         }
+        HorizontalDivider()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (state) {
                 CatalogState.Idle, CatalogState.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -207,6 +212,17 @@ fun BrowseScreen(
                     // The icons' folder once; a row's icon is a path in it (a missing file just shows none).
                     val iconsDir = remember(state.index) { Catalog.iconsDir(context) }
                     val iconPx = with(LocalDensity.current) { ROW_ICON_SIZE.roundToPx() }
+                    // The rows on screen and a screen below them: their icons are ready as they come into view.
+                    LaunchedEffect(apps, iconsDir, iconPx) {
+                        snapshotFlow {
+                            val info = listState.list.layoutInfo
+                            val first = listState.list.firstVisibleItemIndex
+                            val shown = info.visibleItemsInfo.size.takeIf { it > 0 } ?: PRELOAD_FIRST_ROWS
+                            first until (first + 2 * shown).coerceAtMost(apps.size)
+                        }.distinctUntilChanged().collectLatest { rows ->
+                            preloadIcons(context, rows.mapNotNull { i -> apps[i].icon?.let { File(iconsDir, it) } }, iconPx)
+                        }
+                    }
                     if (apps.isEmpty()) {
                         Text(stringResource(R.string.home_no_match), modifier = Modifier.align(Alignment.Center))
                     } else {
@@ -308,6 +324,8 @@ private fun BrowseRow(app: CatalogApp, icon: File?, iconPx: Int, label: Int?, in
 }
 
 private val ROW_ICON_SIZE = 48.dp
+/** Rows taken as one screen before the list has been laid out. */
+private const val PRELOAD_FIRST_ROWS = 10
 
 /** A count as short as it reads well: 950, 8.9K, 241K, 1.2M, in the user's locale. */
 fun compactCount(count: Long): String = synchronized(CompactFormat) { CompactFormat.forLocale(Locale.getDefault()).format(count) }

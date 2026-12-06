@@ -31,7 +31,10 @@
  * EACCES), and eudev's udev_monitor_new_from_netlink() then gives no monitor, which programs
  * watching for new cameras use unchecked (they crash in udev_monitor_enable_receiving). A
  * refused one becomes a routing netlink socket, which carries no device events: the monitor
- * exists and stays quiet (no camera comes or goes). Loaded for that into every Alpine program.
+ * exists and stays quiet (no camera comes or goes). libusb gets no context without a monitor,
+ * which scanner backends then use unchecked too. Loaded for that into every app and Alpine
+ * program, cameras or not: without cameras every wrapper is the system call plus a check of an
+ * empty list (the list's page is mapped at the first absolute path, after one failed open).
  *
  * No C library, like fdsec and fdshm: raw system calls, so one library loads into any root's
  * programs. Only errno is the program's own (__errno_location, which glibc and musl export).
