@@ -130,6 +130,8 @@ data class LaunchOptions(
     val softwareRendering: Boolean = true,
     /** Electron and Chromium apps are told to reduce motion ([Electron.REDUCED_MOTION]). */
     val reduceMotion: Boolean = false,
+    /** A Gecko browser runs without its own sandbox ([Gecko.WITHOUT_SANDBOX]); ignored for other apps. */
+    val withoutBrowserSandbox: Boolean = false,
     /** The app's desktop file says `Terminal=true`: it runs in a terminal ([LaunchPlan.terminal]). */
     val terminal: Boolean = false,
     /**
@@ -155,6 +157,8 @@ data class LaunchPlan(
     val usrLinks: List<String>,
     /** Electron or a Chromium browser, started without zypak or cobalt ([Electron]). */
     val isElectron: Boolean,
+    /** A Gecko browser started without its own sandbox ([LaunchOptions.withoutBrowserSandbox]). */
+    val withoutBrowserSandbox: Boolean = false,
     /** Flatdroid's zypak for [HostDirs.zypakStandIn] ([Electron.zypakStandIn]); null when the app starts by its binary. */
     val zypakStandIn: String? = null,
     /** The session is labwc's instead of Xvnc's: the app takes Wayland, runs in a terminal, or is an X11 app on Xwayland ([xwaylandApp]). */
@@ -345,6 +349,8 @@ class LaunchPlanner(
             }
         }
 
+        val gecko = alpine == null && options.withoutBrowserSandbox && Gecko.isGecko(app.files)
+        val geckoEnvironment = if (gecko) Gecko.WITHOUT_SANDBOX else emptyMap()
         val environment = LaunchEnvironment.build(
             appId = appId,
             triplet = LaunchEnvironment.triplet(arch),
@@ -352,7 +358,8 @@ class LaunchPlanner(
             metadataEnvironment = runtime.metadata.environment + app.metadata.environment,
             glDefault = glDefault,
             extensionLdPaths = ldPaths,
-            overrides = options.environment,
+            // The user's own variables still win.
+            overrides = geckoEnvironment + options.environment,
             kdePlatformTheme = DesktopConfig.KDE_PLATFORM_THEMES.any { File(runtime.files, it).exists() },
             sessionBus = dirs.sessionBus != null,
             lang = if (options.languageTags.isEmpty()) LaunchEnvironment.GENERIC_LOCALE
@@ -411,6 +418,7 @@ class LaunchPlanner(
                 // Alpine's /bin, /lib and /sbin are folders of their own, bound beside /usr.
                 usrLinks = if (alpine != null) emptyList() else USR_LINKS.filter { File(runtime.files, it).exists() },
                 isElectron = isElectron,
+                withoutBrowserSandbox = gecko,
                 zypakStandIn = zypakStandIn,
                 wayland = waylandSession,
                 xwayland = xwayland,

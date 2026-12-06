@@ -254,8 +254,8 @@ Notable apps which have been tested by the Flatdroid team (me), and their status
 | App | Status | Note |
 |---|---|---|
 | Obsidian (`md.obsidian.Obsidian`) | Works | |
-| Firefox based browsers<br>Firefox (`org.mozilla.firefox`), Floorp (`one.ablaze.floorp`), LibreWolf (`io.gitlab.librewolf-community`), Zen (`app.zen_browser.zen`), etc. | Works w/ Fixes | You need to manually disable Firefox's sandboxes (allow web pages the same access as the app), after that they work. |
-| Chromium based browsers<br>Google Chrome (`com.google.Chrome`), Brave (`com.brave.Browser`), Ungoogled Chromium (`io.github.ungoogled_software.ungoogled_chromium`), etc. | Works | As with Firefox the sandbox is disabled, but Flatdroid does this for you. |
+| Gecko based browsers<br>Firefox (`org.mozilla.firefox`), Floorp (`one.ablaze.floorp`), LibreWolf (`io.gitlab.librewolf-community`), Zen (`app.zen_browser.zen`), etc. | Works | Flatdroid disables Firefox's sandboxes (allow web pages the same access as the app), after that they work. Some phones also need `MOZ_SHM_NO_SEALS=1`. |
+| Chromium based browsers<br>Google Chrome (`com.google.Chrome`), Brave (`com.brave.Browser`), Ungoogled Chromium (`io.github.ungoogled_software.ungoogled_chromium`), etc. | Works | As with Firefox the sandbox is automatically disabled. |
 | Gear Lever (`it.mijorus.gearlever`) | Works w/ Fixes | Don't expect all AppImages to work well |
 | LibreOffice (`org.libreoffice.LibreOffice`) | Works | |
 | ONLYOFFICE (`org.onlyoffice.desktopeditors`) | Works | |

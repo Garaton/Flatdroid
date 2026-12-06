@@ -8,13 +8,17 @@ import org.junit.Test
 class TouchGesturesTest {
     private class Recorder : PointerOutput {
         val events = mutableListOf<String>()
-        override fun click(button: Int, x: Float, y: Float) { events += "click $button ${x.toInt()},${y.toInt()}" }
-        override fun press(button: Int, x: Float, y: Float) { events += "press $button ${x.toInt()},${y.toInt()}" }
-        override fun move(x: Float, y: Float) { events += "move ${x.toInt()},${y.toInt()}" }
-        override fun release(x: Float, y: Float) { events += "release ${x.toInt()},${y.toInt()}" }
-        override fun scroll(x: Float, y: Float, down: Int, right: Int) { events += "scroll ${x.toInt()},${y.toInt()} down $down right $right" }
-        override fun held() { events += "held" }
-        override fun look(dx: Float, dy: Float) { events += "look ${dx.toInt()},${dy.toInt()}" }
+        /** Hovers apart, so the other tests see only what acts; [withHovers] has both in order. */
+        val withHovers = mutableListOf<String>()
+        override fun click(button: Int, x: Float, y: Float) { record("click $button ${x.toInt()},${y.toInt()}") }
+        override fun press(button: Int, x: Float, y: Float) { record("press $button ${x.toInt()},${y.toInt()}") }
+        override fun move(x: Float, y: Float) { record("move ${x.toInt()},${y.toInt()}") }
+        override fun release(x: Float, y: Float) { record("release ${x.toInt()},${y.toInt()}") }
+        override fun scroll(x: Float, y: Float, down: Int, right: Int) { record("scroll ${x.toInt()},${y.toInt()} down $down right $right") }
+        override fun held() { record("held") }
+        override fun hover(x: Float, y: Float) { withHovers += "hover ${x.toInt()},${y.toInt()}" }
+        private fun record(event: String) { events += event; withHovers += event }
+        override fun look(dx: Float, dy: Float) { record("look ${dx.toInt()},${dy.toInt()}") }
     }
 
     private val out = Recorder()
@@ -37,6 +41,44 @@ class TouchGesturesTest {
         touch.move(160f, 370f) // 60 px right: one notch left
         touch.up(160f, 370f)
         assertEquals(listOf("scroll 100,500 down 2 right 0", "scroll 100,500 down 0 right -1"), out.events)
+    }
+
+    @Test
+    fun thePointerHoversAtTheFingerUntilADragScrollsThenWhereTheFingerLifted() {
+        touch.down(100f, 500f)
+        touch.move(102f, 498f) // a tremble: the pointer follows
+        touch.move(100f, 480f) // scrolling starts: the pointer stays, as any move ends some apps' scroll
+        touch.move(100f, 420f)
+        touch.up(100f, 400f)
+        touch.flingTo(100f, 300f)
+        touch.scrollEnded()
+        assertEquals(
+            listOf(
+                "hover 100,500", "hover 102,498",
+                "scroll 100,500 down 1 right 0", "scroll 100,500 down 1 right 0", "scroll 100,500 down 2 right 0",
+                "hover 100,400",
+            ),
+            out.withHovers,
+        )
+    }
+
+    @Test
+    fun aScrollEndAfterANewTouchDoesntMoveThePointer() {
+        touch.down(100f, 500f)
+        touch.move(100f, 400f)
+        touch.up(100f, 400f)
+        touch.down(300f, 300f)
+        touch.scrollEnded()
+        assertEquals("hover 300,300", out.withHovers.last())
+    }
+
+    @Test
+    fun steeringDoesntHover() {
+        touch.steering = true
+        touch.down(100f, 200f)
+        touch.move(103f, 200f)
+        touch.up(103f, 200f)
+        assertEquals(listOf("click 0 100,200"), out.withHovers)
     }
 
     @Test

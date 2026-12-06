@@ -44,6 +44,19 @@ class AppSettingsTest {
     }
 
     @Test
+    fun browserSandboxIsOffUntilTheUserTurnsItOn() {
+        val file = File(tmp.root, "b.properties")
+        // Installs from before the setting have no key: without the sandbox, as the browser needs.
+        assertTrue(AppSettingsStore(file).load().withoutBrowserSandbox)
+        AppSettingsStore(file).save(AppSettings(withoutBrowserSandbox = false))
+        assertFalse(AppSettingsStore(file).load().withoutBrowserSandbox)
+        // An imported file can't turn the sandbox off on this device.
+        val imported = AppSettingsStore.imported("browser.withoutSandbox=true\n".toByteArray(), file.readBytes())
+        file.writeBytes(imported)
+        assertFalse(AppSettingsStore(file).load().withoutBrowserSandbox)
+    }
+
+    @Test
     fun x11OnWaylandFollowsTheLevelUntilSet() {
         val file = File(tmp.root, "w.properties")
         val hardened = SecurityLevel.HARDENED.settings.appDefaults

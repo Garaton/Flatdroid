@@ -978,6 +978,7 @@ class FlatpakLauncher(private val context: Context) {
             extraSyscalls = if (developerOptions) settings.blocksExtraSyscalls else security.extraSyscallFilter,
             limitDevices = security.limitDevices,
             reduceMotion = user?.reduceMotion == true,
+            withoutBrowserSandbox = settings.withoutBrowserSandbox,
             terminal = InstalledApps(context).runsInTerminal(appId),
             shell = shellSession,
             alpine = alpine,

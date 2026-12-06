@@ -58,6 +58,7 @@ import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskService
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.flatpak.InstalledApps
+import com.garathon.flatdroid.flatpak.WebEngine
 import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.shortcuts.ShortcutActivity
 import com.garathon.flatdroid.shortcuts.QuietLaunch
@@ -744,8 +745,8 @@ class MainActivity : ComponentActivity() {
                 // Again after every copy, export, import or reset.
                 LaunchedEffect(app.id, storageTasks.generation, savedSizes) { home.measureStorage(app.id) }
                 val appBusy = storageTasks.busyWith(app.id)
-                val showsWebContent by produceState(false, app.id) {
-                    value = withContext(Dispatchers.IO) { InstalledApps(this@MainActivity).showsWebContent(app.id) }
+                val webEngine by produceState<WebEngine?>(null, app.id) {
+                    value = withContext(Dispatchers.IO) { InstalledApps(this@MainActivity).webEngine(app.id) }
                 }
                 val details by produceState<AppDetails?>(null, app.id) {
                     value = withContext(Dispatchers.IO) { InstalledApps(this@MainActivity).details(app.id) }
@@ -762,7 +763,7 @@ class MainActivity : ComponentActivity() {
                         // An uninstall waits in the queue behind what runs (this app too).
                         canUninstall = true,
                         developerOptions = developerOptions,
-                        showsWebContent = showsWebContent,
+                        webEngine = webEngine,
                         hasCamera = remember { AndroidCameras.present(this@MainActivity) },
                         // Asks the camera service, so off the main thread; none until it answers.
                         cameraResolutions = produceState(emptyMap<Int, List<AndroidCameras.Resolution>>()) {

@@ -130,6 +130,11 @@ class ViewerKeys(
     private val latched = linkedSetOf<Int>()
     /** A latch was set or released (to redraw the row). */
     var onLatchChanged: (() -> Unit)? = null
+    /** A modifier was latched or held down on the row, or let go ([modifiersOn] changed or may have). */
+    var onModifiersChanged: (() -> Unit)? = null
+
+    /** A modifier on the row is latched or held: the next key goes with it. */
+    val modifiersOn: Boolean get() = latched.isNotEmpty() || held.isNotEmpty()
 
     /** The latches went to the key being held: [applied] (pressed for it) are released with it. */
     private var latchTaken = false
@@ -144,6 +149,7 @@ class ViewerKeys(
     fun toggle(modifier: Int) {
         if (!latched.remove(modifier)) latched += modifier
         onLatchChanged?.invoke()
+        onModifiersChanged?.invoke()
     }
 
     /**
@@ -152,6 +158,7 @@ class ViewerKeys(
      */
     fun hold(modifier: Int) {
         held[modifier] = false
+        onModifiersChanged?.invoke()
     }
 
     /**
@@ -161,6 +168,7 @@ class ViewerKeys(
     fun release(modifier: Int, tapped: Boolean) {
         val used = held.remove(modifier) ?: return
         if (used) send(false, modifier) else if (tapped) toggle(modifier)
+        onModifiersChanged?.invoke()
     }
 
     fun down(keysym: Int) {
@@ -187,6 +195,7 @@ class ViewerKeys(
             latchTaken = false
             latched.clear()
             onLatchChanged?.invoke()
+            onModifiersChanged?.invoke()
         }
     }
 

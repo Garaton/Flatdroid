@@ -10,7 +10,7 @@
 set -eu
 
 PROOT_REPO=https://github.com/termux/proot.git
-PROOT_COMMIT=0e4287546a7df1a7f4395c75f7eca8b62d5f2cc9 # master, 2026-11-23 (after v5.1.107.102)
+PROOT_COMMIT=c0b2d098469a64a88c0a7e240b1a1dc252988cdb # master, 2026-11-24 (after v5.1.107.102)
 TALLOC_VERSION=2.5.0
 TALLOC_SHA256=912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007
 API=24

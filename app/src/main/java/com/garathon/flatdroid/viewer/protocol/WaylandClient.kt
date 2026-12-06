@@ -10,6 +10,7 @@ import android.system.StructPollfd
 import com.garathon.flatdroid.util.PipeOutputStream
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.clipboard.ImageTypes
+import com.garathon.flatdroid.viewer.input.TextField
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileDescriptor
@@ -230,6 +231,10 @@ interface ImageClipboard {
  *   its own and scrolls as a touchpad does (axis source finger), in steps of [SCROLL_STEP] of the
  *   app's pixels, [scrollEnd] when the scroll stops. What a step does is up to the app (GTK 4 moves
  *   about twice its pixels, a terminal by the line); the viewer starts from [stepPixels] and learns each app's own.
+ * - **Android's keyboard as the session's input method** ([onTextField]): the compositor tells which
+ *   text field an app has focused and the text around its cursor (`zwp_input_method_v2`), and
+ *   [editText] composes, commits and deletes text there, as a desktop input method does. Only apps
+ *   that take an input method (text-input) say so; for the others the keyboard presses keys.
  * - **How many windows are open:** the compositor's list of toplevels (`ext_foreign_toplevel_list_v1`)
  *   is followed, and [onWindows] gets the count once the windows already there were listed, then at
  *   each change. Windows are counted, not seen: one minimised or off screen counts.
@@ -253,6 +258,8 @@ class WaylandClient(
     private val maximizeNewWindows: Boolean = false,
     /** Images on the clipboard, both ways (with [text] only). Null for text only. */
     private val images: ImageClipboard? = null,
+    /** The focused text field changed, or null: none (on this client's thread). Null to leave text fields alone. */
+    private val onTextField: ((TextField?) -> Unit)? = null,
 ) {
     private val socket = LocalSocket()
     private val sender: ExecutorService = Executors.newSingleThreadExecutor()
@@ -335,6 +342,21 @@ class WaylandClient(
     private var managerListed = false
     /** The compositor's handles of the windows now open, and what it said of each. */
     private val handles = HashMap<Int, Handle>()
+
+    private var inputMethodName = 0
+    private var inputMethod = 0
+    /** How many of the input method's `done` events came: each commit names it. */
+    private var methodDone = 0
+    /** The input method's state as sent since its last `done` (applied at the next). */
+    private var methodActive = false
+    private var fieldText = ""
+    /** The app told the text around the cursor since the field was focused (some never do). */
+    private var fieldTextKnown = false
+    private var fieldCursor = 0
+    private var fieldAnchor = 0
+    private var fieldHint = 0
+    private var fieldPurpose = 0
+    private var fieldCause = CAUSE_INPUT_METHOD
 
     private class Handle(val new: Boolean) {
         var parent = 0
@@ -586,6 +608,7 @@ class WaylandClient(
                     type == KEYBOARD_MANAGER -> keyboardName = name
                     type == POINTER_MANAGER -> pointerName = name
                     type == TOPLEVEL_LIST -> toplevelsName = name
+                    type == INPUT_METHOD_MANAGER -> inputMethodName = name
                     type == TOPLEVEL_MANAGER -> {
                         managerName = name
                         managerVersion = event.int()
@@ -604,6 +627,7 @@ class WaylandClient(
                 handles[handle] = Handle(new = managerListed)
             }
             event.target in handles -> handleEvent(event)
+            event.target == inputMethod && inputMethod != 0 -> inputMethodEvent(event)
             event.target == toplevelsSync && toplevelsSync != 0 -> {
                 windowsKnown = true
                 reportWindows()
@@ -786,6 +810,73 @@ class WaylandClient(
         }
     }
 
+    /** The input method's events: the field's state, applied at `done`. */
+    private fun inputMethodEvent(event: WaylandWire.Event) {
+        when (event.opcode) {
+            METHOD_ACTIVATE -> {
+                // A newly focused field: its state starts over.
+                methodActive = true
+                fieldText = ""
+                fieldTextKnown = false
+                fieldCursor = 0
+                fieldAnchor = 0
+                fieldHint = 0
+                fieldPurpose = 0
+            }
+            METHOD_DEACTIVATE -> methodActive = false
+            METHOD_SURROUNDING_TEXT -> {
+                fieldText = event.string()
+                fieldTextKnown = true
+                fieldCursor = event.int()
+                fieldAnchor = event.int()
+            }
+            METHOD_TEXT_CHANGE_CAUSE -> fieldCause = event.int()
+            METHOD_CONTENT_TYPE -> {
+                fieldHint = event.int()
+                fieldPurpose = event.int()
+            }
+            METHOD_DONE -> {
+                methodDone++
+                val field = if (!methodActive) null
+                    else TextField.fromProtocol(
+                        fieldText, fieldCursor, fieldAnchor, fieldHint, fieldPurpose,
+                        byOther = fieldCause != CAUSE_INPUT_METHOD, textKnown = fieldTextKnown,
+                    )
+                fieldCause = CAUSE_INPUT_METHOD
+                onTextField?.invoke(field)
+            }
+            METHOD_UNAVAILABLE -> {
+                DebugLog.w("Wayland client: the compositor already has an input method")
+                send(WaylandWire.message(inputMethod, METHOD_DESTROY))
+                inputMethod = 0
+                onTextField?.invoke(null)
+            }
+        }
+    }
+
+    /**
+     * Changes the focused field's text, applied together: the composing text shown so far goes,
+     * [deleteBefore] and [deleteAfter] UTF-8 bytes around the cursor are deleted, [commit] is
+     * inserted, and [preedit] is shown as the new composing text (none: null or empty).
+     */
+    fun editText(deleteBefore: Int = 0, deleteAfter: Int = 0, commit: String? = null, preedit: String? = null) = post {
+        if (inputMethod == 0) return@post
+        // A message holds at most a few thousand bytes: a long text goes in parts, each committed.
+        // An empty one is sent too: it asks the app for its text field's state.
+        val parts = commit?.let { if (it.isEmpty()) listOf(it) else textParts(it) }.orEmpty()
+        if (deleteBefore > 0 || deleteAfter > 0) send(WaylandWire.message(inputMethod, METHOD_DELETE_SURROUNDING_TEXT, deleteBefore, deleteAfter))
+        for ((i, part) in parts.withIndex()) {
+            send(WaylandWire.message(inputMethod, METHOD_COMMIT_STRING, part))
+            if (i < parts.lastIndex) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+        }
+        if (!preedit.isNullOrEmpty()) {
+            val text = textParts(preedit).first()
+            val end = TextField.utf8Length(text)
+            send(WaylandWire.message(inputMethod, METHOD_SET_PREEDIT_STRING, text, end, end))
+        }
+        send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+    }
+
     private fun reportWindows() {
         DebugLog.i { "Wayland client: ${windows.size} windows" }
         onWindows?.invoke(windows.size)
@@ -821,6 +912,13 @@ class WaylandClient(
             // At once: until a pointer exists the seat has none, and the compositor's pointer can't
             // be followed ([WaylandFrames]).
             ensurePointer()
+        }
+        if (onTextField != null && seat != 0 && inputMethodName != 0) {
+            val manager = id()
+            bind(inputMethodName, INPUT_METHOD_MANAGER, manager)
+            inputMethod = id()
+            send(WaylandWire.message(manager, METHOD_MANAGER_GET_INPUT_METHOD, seat, inputMethod))
+            DebugLog.i("Wayland client: Android's keyboard is the input method")
         }
         if (onWindows != null && toplevelsName != 0) {
             toplevels = id()
@@ -925,8 +1023,11 @@ class WaylandClient(
     }
 
     private companion object {
-        /** A touch scroll step, in the app's pixels: small enough to look smooth where an app scrolls by the pixel. */
-        const val SCROLL_STEP = 2f
+        /**
+         * A touch scroll step, in the app's pixels: small enough to look smooth where an app scrolls
+         * by the pixel. 0.5 made a fling's distance in Gecko vary by up to a screen.
+         */
+        const val SCROLL_STEP = 1f
         /** How many times a step's pixels apps typically move ([stepPixels]). */
         const val TYPICAL_STEP_FACTOR = 4f
         const val BUFFER = 64 * 1024
@@ -969,6 +1070,7 @@ class WaylandClient(
         const val POINTER_MANAGER = "zwlr_virtual_pointer_manager_v1"
         const val TOPLEVEL_LIST = "ext_foreign_toplevel_list_v1"
         const val TOPLEVEL_MANAGER = "zwlr_foreign_toplevel_manager_v1"
+        const val INPUT_METHOD_MANAGER = "zwp_input_method_manager_v2"
         /** The first with a window's parent. */
         const val MANAGER_VERSION = 3
 
@@ -1035,7 +1137,45 @@ class WaylandClient(
         const val HANDLE_SET_MAXIMIZED = 0
         const val HANDLE_ACTIVATE = 4
         const val HANDLE_DESTROY = 7
+        const val METHOD_MANAGER_GET_INPUT_METHOD = 0
+        const val METHOD_COMMIT_STRING = 0
+        const val METHOD_SET_PREEDIT_STRING = 1
+        const val METHOD_DELETE_SURROUNDING_TEXT = 2
+        const val METHOD_COMMIT = 3
+        const val METHOD_DESTROY = 6
+        const val METHOD_ACTIVATE = 0
+        const val METHOD_DEACTIVATE = 1
+        const val METHOD_SURROUNDING_TEXT = 2
+        const val METHOD_TEXT_CHANGE_CAUSE = 3
+        const val METHOD_CONTENT_TYPE = 4
+        const val METHOD_DONE = 5
+        const val METHOD_UNAVAILABLE = 6
+        const val CAUSE_INPUT_METHOD = 0
         const val STATE_MAXIMIZED = 0
         const val STATE_FULLSCREEN = 3
     }
+}
+
+/** The most UTF-8 bytes of text in one message (text-input's limit for the text around the cursor). */
+internal const val MAX_TEXT_BYTES = 4000
+
+/** [text] in parts of at most [limit] UTF-8 bytes, never cutting a character. */
+internal fun textParts(text: String, limit: Int = MAX_TEXT_BYTES): List<String> {
+    val parts = ArrayList<String>()
+    var start = 0
+    var bytes = 0
+    var i = 0
+    while (i < text.length) {
+        val codePoint = text.codePointAt(i)
+        val size = TextField.utf8Length(String(Character.toChars(codePoint)))
+        if (bytes + size > limit) {
+            parts += text.substring(start, i)
+            start = i
+            bytes = 0
+        }
+        bytes += size
+        i += Character.charCount(codePoint)
+    }
+    if (start < text.length) parts += text.substring(start)
+    return parts
 }

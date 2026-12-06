@@ -203,6 +203,11 @@ data class AppSettings(
     /** X11 for an app that takes both (by default such an app gets Wayland). */
     val forceX11: Boolean = false,
     /**
+     * A Gecko browser runs without its own sandbox ([com.garathon.flatdroid.launcher.Gecko]), which
+     * it needs here to show pages. On by default, ignored for other apps.
+     */
+    val withoutBrowserSandbox: Boolean = true,
+    /**
      * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
      * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting; null
      * follows [defaults] ([offersX11]; a missing key, as before it had a default, is null). The
@@ -423,6 +428,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
                 .associateWith { props.getProperty(KEY_ENV_PREFIX + it) },
             launchArgs = LaunchArgs.parse(props.getProperty(KEY_LAUNCH_ARGS).orEmpty()),
             forceX11 = props.getProperty(KEY_FORCE_X11) == "true",
+            withoutBrowserSandbox = props.getProperty(KEY_WITHOUT_BROWSER_SANDBOX) != "false",
             xwayland = props.getProperty(KEY_XWAYLAND)?.toBooleanStrictOrNull(),
             standaloneXChoice = props.getProperty(KEY_STANDALONE_X)?.toBooleanStrictOrNull(),
             continueWhileHidden = props.getProperty(KEY_CONTINUE_HIDDEN) == "true",
@@ -466,6 +472,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         for ((name, value) in settings.environment) props.setProperty(KEY_ENV_PREFIX + name, value)
         if (settings.launchArgs.isNotEmpty()) props.setProperty(KEY_LAUNCH_ARGS, LaunchArgs.format(settings.launchArgs))
         if (settings.forceX11) props.setProperty(KEY_FORCE_X11, "true")
+        if (!settings.withoutBrowserSandbox) props.setProperty(KEY_WITHOUT_BROWSER_SANDBOX, "false")
         settings.xwayland?.let { props.setProperty(KEY_XWAYLAND, it.toString()) }
         settings.standaloneXChoice?.let { props.setProperty(KEY_STANDALONE_X, it.toString()) }
         settings.interfaceSizeChoice?.let { props.setProperty(KEY_INTERFACE_SIZE, it.toString()) }
@@ -492,8 +499,8 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
          * An app's settings file from an import, [imported], with the settings that widen what the
          * app can reach left as they are on this device ([local], its current file, or null for
          * none): whole /dev (with Binder), all of shared storage, the microphone and camera without
-         * asking, the network, the clipboard, the system call filter, its home, its environment and its launch arguments. A shared
-         * settings file can't turn them on. The usage statistics stay as they are too.
+         * asking, the network, the clipboard, the system call filter, its home, its environment, its
+         * launch arguments and a browser's own sandbox. A shared settings file can't turn them on. The usage statistics stay as they are too.
          */
         fun imported(imported: ByteArray, local: ByteArray?): ByteArray {
             fun widensReach(key: String) =
@@ -532,6 +539,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private const val KEY_ENV_PREFIX = "env."
         private const val KEY_LAUNCH_ARGS = "launch.args"
         private const val KEY_FORCE_X11 = "display.x11"
+        private const val KEY_WITHOUT_BROWSER_SANDBOX = "browser.withoutSandbox"
         private const val KEY_XWAYLAND = "display.xwayland"
         private const val KEY_STANDALONE_X = "display.xvnc"
         private const val KEY_INTERFACE_SIZE = "display.interfaceSize"
@@ -548,7 +556,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private val USAGE_KEYS = setOf(KEY_LAUNCHES, KEY_USED)
         private val WIDENING_KEYS = setOf(
             KEY_WHOLE_DEV, KEY_SDCARD, KEY_MICROPHONE_ALWAYS, KEY_CAMERA_ALWAYS, KEY_NETWORK, KEY_EXTRA_SYSCALLS, KEY_HOME_MODE,
-            KEY_SHARE_HIDDEN_FILES, KEY_CLIPBOARD, KEY_LAUNCH_ARGS,
+            KEY_SHARE_HIDDEN_FILES, KEY_CLIPBOARD, KEY_LAUNCH_ARGS, KEY_WITHOUT_BROWSER_SANDBOX,
         )
     }
 }

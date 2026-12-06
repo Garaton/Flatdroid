@@ -12,6 +12,8 @@ interface PointerOutput {
     fun release(x: Float, y: Float)
     /** Wheel notches at the point: positive [down] scrolls the content down, positive [right] right. */
     fun scroll(x: Float, y: Float, down: Int, right: Int)
+    /** The pointer goes to the finger without a button, as a mouse hovers there. */
+    fun hover(x: Float, y: Float)
     /** The hold was recognised (the moment to vibrate). */
     fun held()
     /** While [TouchGestures.steering]: the finger travelled [dx], [dy] (screen px); the pointer moves by as much. */
@@ -27,6 +29,11 @@ interface PointerOutput {
  * [slop]: movement (px) that still counts as holding still; [scrollStep]: finger travel (px) per
  * wheel notch, which may change between moves. A drag let go with speed goes on through [flingTo]
  * (the viewer moves a virtual finger on, slowing down).
+ *
+ * The pointer hovers where the finger is from the moment it touches until a drag scrolls. A
+ * scroll's notches all go to where the drag started, and the pointer stays there until the scroll
+ * has ended ([scrollEnded]), then goes to where the finger lifted: a pointer move between the
+ * notches ends some apps' scroll (Gecko's stops at once).
  *
  * While [steering] (the app has hidden its pointer and moves it back itself, as a game does to
  * turn the view by the mouse), a drag moves the pointer by the finger's travel ([PointerOutput.look])
@@ -54,6 +61,9 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
     private var sentRight = 0
     private var lastX = 0f
     private var lastY = 0f
+    /** Where the finger lifted from a scroll: the pointer goes there when the scroll has ended. */
+    private var liftX = 0f
+    private var liftY = 0f
     /** Where the finger was at the last [PointerOutput.look]. */
     private var lookX = 0f
     private var lookY = 0f
@@ -77,12 +87,15 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
         lastX = x; lastY = y
         scrollX = 0f; scrollY = 0f
         sentDown = 0; sentRight = 0
+        if (!steering) output.hover(x, y)
     }
 
     fun move(x: Float, y: Float) {
         lastX = x; lastY = y
         when (state) {
-            State.DOWN -> if (moved(x, y)) {
+            State.DOWN -> if (!moved(x, y)) {
+                if (!steering) output.hover(x, y)
+            } else {
                 // Either starts where the finger crossed the slop: no jump of a slop's worth.
                 if (steering) {
                     state = State.STEERING
@@ -127,6 +140,11 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
         }
     }
 
+    /** A drag's scroll, and its fling, have ended (the app was told): the pointer goes to where the finger lifted. */
+    fun scrollEnded() {
+        if (state == State.SCROLLED && !steering) output.hover(liftX, liftY)
+    }
+
     fun holdRecognised() {
         if (state != State.DOWN) return
         state = State.HELD
@@ -140,6 +158,7 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
             State.DRAGGING -> output.release(x, y)
             State.SCROLLING -> {
                 lastX = x; lastY = y
+                liftX = x; liftY = y
                 sendNotches(x, y)
                 state = State.SCROLLED
                 return

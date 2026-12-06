@@ -1,5 +1,5 @@
 diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
-index 11f27bd..cbaab27 100644
+index 256dfee..d6f2b80 100644
 --- a/src/extension/link2symlink/link2symlink.c
 +++ b/src/extension/link2symlink/link2symlink.c
 @@ -10,7 +10,7 @@
@@ -7,22 +7,11 @@ index 11f27bd..cbaab27 100644
  #include <ctype.h>     /* isdigit, */
  #include <stdbool.h>   /* bool, true, false, */
 -#include <dirent.h>    /* DT_LNK, IFTODT, */
-+#include <dirent.h>    /* DT_LNK, DT_UNKNOWN, */
++#include <dirent.h>    /* DT_LNK, DT_UNKNOWN, IFTODT, */
  #include <talloc.h>    /* talloc_*, */
  
  #include "cli/note.h"
-@@ -41,10 +41,6 @@
- #define RENAME_EXCHANGE (1 << 1)
- #endif
- 
--#ifndef IFTODT
--#define IFTODT(mode) (((mode) & S_IFMT) >> 12)
--#endif
--
- static int decrement_intermediate_count(Tracee *tracee, const char original[PATH_MAX],
- 					const char intermediate[PATH_MAX]);
- 
-@@ -1204,40 +1200,36 @@ static void forget_removed_link(Extension *extension)
+@@ -1848,30 +1848,16 @@ static void forget_removed_link(Extension *extension)
  }
  
  /**
@@ -60,43 +49,46 @@ index 11f27bd..cbaab27 100644
  }
  
  /**
-  * Give the faked hard links listed by the getdents(2) or getdents64(2)
-- * @tracee has just performed the type lstat(2) reports for them, instead
-- * of DT_LNK, the type of the symbolic links they really are.  Programs
-- * that rely on d_type -- "find -type f", ripgrep, Rust's
-- * DirEntry::file_type(), Python's DirEntry.is_symlink() -- otherwise see
-- * a symbolic link where lstat(2) sees a regular file, then skip it or
-- * trip over the contradiction.
-+ * @tracee has just performed the type DT_UNKNOWN, instead of DT_LNK, the
-+ * type of the symbolic links they really are.  Programs that rely on
-+ * d_type -- "find -type f", ripgrep, Rust's DirEntry::file_type(),
-+ * Python's DirEntry.is_symlink() -- otherwise see a symbolic link where
-+ * lstat(2) sees a regular file, then skip it or trip over the
-+ * contradiction.  On DT_UNKNOWN they call lstat(2), which this extension
-+ * answers with the file.
-+ *
-+ * DT_UNKNOWN rather than the type of the file: finding the file costs a
-+ * readlink(2) of the intermediate and an lstat(2) of the file, both in
-+ * the l2s directory.  Once that directory holds many files (a Flatpak
-+ * installation: hundreds of thousands), each lookup there takes a large
-+ * fraction of a millisecond on a phone, and a walk of Flatpak's
-+ * repository took eight times as long.  Telling a faked hard link costs
-+ * one readlink(2) of the listed entry, and only programs that need the
-+ * type pay for the lookups.
+@@ -1887,12 +1873,22 @@ static int get_faked_hard_link_type(const char path[PATH_MAX])
+  *   names it had listed them by, while removing those names renamed
+  *   them, so a final file was left behind.
   *
-  * Intermediates are left alone: they are symbolic links to statx(2),
-  * hence to most recent programs, even though the stat(2) family reports
-@@ -1333,11 +1325,10 @@ static int handle_getdents_exit(Tracee *tracee)
- 		if (status < 0 || status >= PATH_MAX)
- 			continue;
+- * - The faked hard links get the type lstat(2) reports for them,
+- *   instead of DT_LNK, the type of the symbolic links they really are.
+- *   Programs that rely on d_type -- "find -type f", ripgrep, Rust's
+- *   DirEntry::file_type(), Python's DirEntry.is_symlink() -- otherwise
+- *   see a symbolic link where lstat(2) sees a regular file, then skip
+- *   it or trip over the contradiction.
++ * - The faked hard links get the type DT_UNKNOWN, instead of DT_LNK,
++ *   the type of the symbolic links they really are.  Programs that rely
++ *   on d_type -- "find -type f", ripgrep, Rust's DirEntry::file_type(),
++ *   Python's DirEntry.is_symlink() -- otherwise see a symbolic link
++ *   where lstat(2) sees a regular file, then skip it or trip over the
++ *   contradiction.  On DT_UNKNOWN they call lstat(2), which this
++ *   extension answers with the file.
++ *
++ *   DT_UNKNOWN rather than the type of the file: finding the file costs
++ *   a readlink(2) of the intermediate and an lstat(2) of the file, both
++ *   in the l2s directory.  Once that directory holds many files (a
++ *   Flatpak installation: hundreds of thousands), each lookup there
++ *   takes a large fraction of a millisecond on a phone, and a walk of
++ *   Flatpak's repository took eight times as long.  Telling a faked
++ *   hard link costs one readlink(2) of the listed entry, and only
++ *   programs that need the type pay for the lookups.
+  *
+  * This syscall is never failed: an entry that can't be checked is left
+  * as the kernel reported it.  When every entry it returned is left out,
+@@ -1999,11 +1995,8 @@ static int handle_getdents_exit(Tracee *tracee)
+ 			if (status >= 0 && status < PATH_MAX) {
+ 				if (is_internal_file(path, type))
+ 					left_out = true;
+-				else if (type == DT_LNK) {
+-					status = get_faked_hard_link_type(path);
+-					if (status >= 0 && status != DT_LNK)
+-						new_type = status;
+-				}
++				else if (type == DT_LNK && is_faked_hard_link(path))
++					new_type = DT_UNKNOWN;
+ 			}
+ 		}
  
--		status = get_faked_hard_link_type(path);
--		if (status < 0 || status == DT_LNK)
-+		if (!is_faked_hard_link(path))
- 			continue;
- 
--		buffer[offset + type_offset] = status;
-+		buffer[offset + type_offset] = DT_UNKNOWN;
- 
- 		if (first_modified == length)
- 			first_modified = offset + type_offset;

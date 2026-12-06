@@ -23,6 +23,7 @@ import com.garathon.flatdroid.R
 import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.flatpak.AppDetails
 import com.garathon.flatdroid.flatpak.InstalledApp
+import com.garathon.flatdroid.flatpak.WebEngine
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.settings.AppSettingsDraft
 import com.garathon.flatdroid.storage.sizes.AppStorage
@@ -45,8 +46,8 @@ import com.garathon.flatdroid.ui.theme.FlatdroidTheme
  * asked). [sharedHome] is the shared home as the user knows it; with access to all of shared
  * storage ([broadAccess]) an app can also get /sdcard. [storage] is null while measured;
  * [canChangeFiles] is false while the app runs or its files are copied; with [canUninstall] the
- * uninstall is offered (it waits in the queue behind whatever runs). [showsWebContent]: an Electron
- * app or a Chromium browser.
+ * uninstall is offered (it waits in the queue behind whatever runs). [webEngine]: how the app shows
+ * web content, if it does (null also while read).
  */
 class AppSettingsEnv(
     val app: InstalledApp,
@@ -56,7 +57,7 @@ class AppSettingsEnv(
     val canChangeFiles: Boolean,
     val canUninstall: Boolean,
     val developerOptions: Boolean,
-    val showsWebContent: Boolean,
+    val webEngine: WebEngine?,
     val hasCamera: Boolean,
     val cameraResolutions: Map<Int, List<AndroidCameras.Resolution>>,
     val onRequestMicrophone: () -> Unit,
@@ -167,7 +168,7 @@ private fun AppSettingsScreenPreview() {
             env = AppSettingsEnv(
                 app = InstalledApp("org.xfce.mousepad", "Mousepad", null, null), details = null,
                 storage = AppStorage(9_000_000, 12_345_678, 4_096, 65_536), canChangeFiles = true, canUninstall = true,
-                developerOptions = true, showsWebContent = false, hasCamera = true,
+                developerOptions = true, webEngine = null, hasCamera = true,
                 cameraResolutions = mapOf(15 to listOf(AndroidCameras.Resolution(720)), 30 to listOf(AndroidCameras.Resolution(720))),
                 onRequestMicrophone = {}, onRequestCamera = {}, permissionAnswer = null, onPermissionHandled = {}, onUninstall = { _, _ -> }, onAddShortcut = {},
                 sharedHome = "Documents/Flatdroid", broadAccess = true, onStorage = {}, onOpenHome = {},

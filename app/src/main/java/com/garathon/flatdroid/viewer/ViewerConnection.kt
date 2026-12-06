@@ -19,6 +19,7 @@ import com.garathon.flatdroid.viewer.frames.SharedPixels
 import com.garathon.flatdroid.viewer.frames.TileFrames
 import com.garathon.flatdroid.viewer.input.Keysyms
 import com.garathon.flatdroid.viewer.input.ScrollSpeed
+import com.garathon.flatdroid.viewer.input.TextField
 import com.garathon.flatdroid.viewer.protocol.Display
 import com.garathon.flatdroid.viewer.protocol.Framebuffer
 import com.garathon.flatdroid.viewer.protocol.RfbClient
@@ -63,6 +64,8 @@ interface ViewerSink {
      * is in the middle of the screen.
      */
     fun pointerHidden(hidden: Boolean) {}
+    /** The app's focused text field changed ([TextField]), or null: none, or the app doesn't say. */
+    fun textField(field: TextField?) {}
     /** The connection ended; [error] says why when it wasn't closed on purpose. */
     fun closed(error: String?)
 }
@@ -124,7 +127,7 @@ object ViewerConnection {
         val saved = speedKey?.let { speeds() }
         speed = ScrollSpeed(speedKey?.let { saved?.getProperty(it) })
         speedAcross = ScrollSpeed(speedKey?.let { saved?.getProperty("$it$ACROSS") })
-        // The client a copy came through, so a copy from a connection already closed is dropped.
+        // The client a copy or a text field came through, so one from a connection already closed is dropped.
         var copiesFrom: WaylandClient? = null
         val input = waylandSocket?.let { socket ->
             // The windows are counted for the app HiddenPause was attached to (every app, not only those that pause while hidden).
@@ -137,6 +140,7 @@ object ViewerConnection {
                     context, ::androidImage,
                     onCopied = { uri -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboardImage(uri) } },
                 ).takeIf { shareClipboard },
+                onTextField = { field -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.textField(field) } },
             ).apply { start() }
         }
         copiesFrom = input
@@ -564,16 +568,31 @@ object ViewerConnection {
      */
     const val WHEEL_NOTCH = 100f
 
-    /** Scrolls [down] and [right] steps at ([x], [y]) ([WaylandClient.scroll]). */
+    /**
+     * Scrolls [down] and [right] steps at ([x], [y]) ([WaylandClient.scroll]). In the same queue as
+     * [pointer]: the pointer moved after a step must come after it.
+     */
     fun scrollSteps(x: Int, y: Int, down: Int, right: Int) {
         input()
         val fb = display?.framebuffer ?: return
-        waylandClient?.scroll(x, y, fb.width, fb.height, down, right)
+        val client = waylandClient ?: return
+        send { client.scroll(x, y, fb.width, fb.height, down, right) }
+    }
+
+    /**
+     * Edits the app's focused text field ([WaylandClient.editText]): Android's keyboard composes,
+     * commits and deletes there. In the keys' queue: a key pressed between edits stays between them.
+     */
+    fun editText(deleteBefore: Int, deleteAfter: Int, commit: String?, preedit: String?) {
+        input()
+        val client = waylandClient ?: return
+        send { client.editText(deleteBefore, deleteAfter, commit, preedit) }
     }
 
     /** A touch scroll in steps stopped. */
     fun scrollEnd() {
-        waylandClient?.scrollEnd()
+        val client = waylandClient ?: return
+        send { client.scrollEnd() }
     }
 
     /** Android's clipboard has new text: announced (also to a connection still being made); read only when an app pastes. */

@@ -26,6 +26,7 @@ import android.view.ViewConfiguration
 import android.widget.OverScroller
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import com.garathon.flatdroid.settings.Resolution
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.debug.DebugMeter
@@ -34,6 +35,8 @@ import com.garathon.flatdroid.viewer.input.KeyInput
 import com.garathon.flatdroid.viewer.input.Keysyms
 import com.garathon.flatdroid.viewer.input.MAX_TYPED
 import com.garathon.flatdroid.viewer.input.PointerOutput
+import com.garathon.flatdroid.viewer.input.TextBridge
+import com.garathon.flatdroid.viewer.input.TextField
 import com.garathon.flatdroid.viewer.input.ScrollMeter
 import com.garathon.flatdroid.viewer.input.ScrollSpeed
 import com.garathon.flatdroid.viewer.input.TouchGestures
@@ -58,7 +61,16 @@ import kotlin.math.roundToInt
 class ViewerView(context: Context, private val connection: ViewerConnection) : View(context), ViewerSink, PointerOutput {
     var onClosed: ((String?) -> Unit)? = null
     /** Key presses, with the extra keys row's latched Ctrl and Alt. */
-    val keys = ViewerKeys(connection::key, connection::typed)
+    val keys = ViewerKeys(
+        { down, keysym ->
+            if (down) keyToApp(keysym)
+            connection.key(down, keysym)
+        },
+        { down, keysym ->
+            if (down) keyToApp(keysym)
+            connection.typed(down, keysym)
+        },
+    )
     /** Keysyms sent for keys held down, by key code: the release sends the same one. */
     private val heldKeys = HashMap<Int, Int>()
     /** Modifiers pressed for a key whose event only said they were on, by key code: released with it. */
@@ -96,7 +108,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     var followPercent: Int? = null
     /**
      * With [followPercent], the screen follows only the part of the view above the keyboard and the
-     * extra keys (a terminal app, used through the keyboard): it gets smaller instead of being panned.
+     * extra keys (a terminal app, used through the keyboard): it gets smaller instead of being panned,
+     * once the keyboard is in place, and stays at the top meanwhile.
      */
     var fitAboveCover = false
     /** The size last asked of the server, so a refused one isn't asked again. */
@@ -580,7 +593,9 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         offsetY = when {
             h > height -> offsetY.coerceIn(room - h, 0f)
             moved -> offsetY.coerceIn(min(0f, room - h), height - h)
-            zoom < 1f || fitAboveCover -> (room - h) / 2
+            // A terminal stays at the top while the keyboard slides over it, then gets smaller.
+            fitAboveCover -> 0f
+            zoom < 1f -> (room - h) / 2
             else -> (height - h) / 2
         }
         // Unscaled, on whole pixels: half a pixel off (a frame one pixel narrower than the view, centred)
@@ -660,6 +675,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 // A touch stops a fling, as in Android's lists; a scroll in steps goes on without a stop.
                 stopFling()
                 removeCallbacks(stepScrollStop)
+                removeCallbacks(hoverAfterScroll)
                 stopPanFling()
                 stopPlacing()
                 (velocity ?: VelocityTracker.obtain().also { velocity = it }).clear()
@@ -741,15 +757,21 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * A scroll in steps ended: the app is told it stopped only [STEP_STOP_DELAY_MS] later. Told at
      * once, toolkits that scroll on by themselves after a touchpad lifts (GTK 4) would glide on
      * from the last steps' speed, past where the finger left the content. A new touch meanwhile
-     * takes the stop back.
+     * takes the stop back. Then the pointer goes to where the finger lifted ([TouchGestures.scrollEnded]).
      */
     private fun endStepScroll() {
-        if (!connection.scrollsInSteps) return
+        if (!connection.scrollsInSteps) return gestures.scrollEnded()
         removeCallbacks(stepScrollStop)
         postDelayed(stepScrollStop, STEP_STOP_DELAY_MS)
     }
 
-    private val stepScrollStop = Runnable { connection.scrollEnd() }
+    private val stepScrollStop = Runnable {
+        connection.scrollEnd()
+        // A moment later: an app still ending its scroll ignored a move sent with the stop.
+        postDelayed(hoverAfterScroll, HOVER_AFTER_STOP_MS)
+    }
+
+    private val hoverAfterScroll = Runnable { gestures.scrollEnded() }
 
     private fun stopFling() {
         // A fling in steps cut short: the app is told the scroll stopped.
@@ -820,9 +842,47 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     private fun pointer(buttons: Int, x: Float, y: Float) {
+        hoverX = -1
+        if (buttons != 0 && appButtons == 0) pressToApp(tap = true)
+        appButtons = buttons
         flushRelease()
         val (rx, ry) = remote(x, y)
         connection.pointer(buttons, rx, ry)
+    }
+
+    /**
+     * Something may be selected in the app (a hold or drag, a double tap, a mouse, keys with a
+     * modifier): an empty edit would replace it, so the cursor isn't asked for ([askCursor]). Over
+     * once the keyboard edits, which replaces a selection anyway.
+     */
+    private var selectionPossible = false
+    /** When the last tap went down ([click]). */
+    private var lastTapAt = 0L
+    /** After a lone tap, the keyboard asks the app where its cursor went ([TextBridge.askCursor]). */
+    private val askCursor = Runnable { if (!selectionPossible) bridge?.askCursor() }
+
+    /** Buttons held in the app by touch: [pressToApp] once when the first goes down. */
+    private var appButtons = 0
+
+    /**
+     * A button or key goes down in the app: what the keyboard composes is typed first
+     * ([TextBridge.letGo]), and a pending [askCursor] waits for the next tap.
+     */
+    private fun pressToApp(tap: Boolean) {
+        removeCallbacks(askCursor)
+        bridge?.letGo(tap)
+    }
+
+    /** A key goes down in the app ([pressToApp]); with a modifier it may select. */
+    private fun keyToApp(keysym: Int) {
+        if (keys.modifiersOn || Keysyms.isModifier(keysym)) selectionPossible = true
+        pressToApp(tap = false)
+    }
+
+    /** The keyboard's edits to the app's text field: any but asking for the cursor replaces a selection. */
+    private fun editText(deleteBefore: Int, deleteAfter: Int, commit: String?, preedit: String?) {
+        if (commit != "" || deleteBefore > 0 || deleteAfter > 0 || !preedit.isNullOrEmpty()) selectionPossible = false
+        connection.editText(deleteBefore, deleteAfter, commit, preedit)
     }
 
     /** A tap's release still to be sent ([click]). */
@@ -843,12 +903,21 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * the release first ([flushRelease]).
      */
     override fun click(button: Int, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        // The second or third tap of a double or triple tap selects in most apps.
+        val lone = button == 0 && now - lastTapAt > MULTI_TAP_MS && !keys.modifiersOn
+        lastTapAt = now
+        if (!lone) selectionPossible = true
         touch(0, x, y)
         touch(1 shl button, x, y)
         val delay = ViewerDebug.clickReleaseMs(context.cacheDir) ?: CLICK_RELEASE_MS
+        if (lone) postDelayed(askCursor, delay + ASK_CURSOR_MS)
         val (rx, ry) = remote(x, y)
         val here = steering
-        val release = Runnable { if (here) connection.pointerBy(0, 0, 0, frameWidth, frameHeight) else connection.pointer(0, rx, ry) }
+        val release = Runnable {
+            appButtons = 0
+            if (here) connection.pointerBy(0, 0, 0, frameWidth, frameHeight) else connection.pointer(0, rx, ry)
+        }
         if (delay == 0L) {
             release.run()
         } else {
@@ -858,6 +927,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     override fun press(button: Int, x: Float, y: Float) {
+        // A hold or a drag: it may select.
+        selectionPossible = true
         touch(0, x, y)
         mouseButtons = 1 shl button
         touch(mouseButtons, x, y)
@@ -873,13 +944,23 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     /**
      * The app's pointer is hidden ([pointerHidden]), as a game's is while it steers by it: a finger's
      * drag moves it by its travel ([look]) instead of scrolling, and taps and holds act where it is,
-     * so a tap doesn't swing the view to the finger.
+     * so a tap doesn't swing the view to the finger. Not while a text field is focused: editors hide
+     * the pointer while typing, and a tap there places the cursor.
      */
     private var steering = false
+    /** The app hid its pointer ([pointerHidden]). */
+    private var pointerHiddenByApp = false
+
+    private fun updateSteering() {
+        steering = pointerHiddenByApp && textField == null
+        gestures.steering = steering
+    }
 
     /** A touch gesture's pointer at [x], [y], or where the pointer is while [steering]. */
     private fun touch(buttons: Int, x: Float, y: Float) {
         if (!steering) return pointer(buttons, x, y)
+        if (buttons != 0 && appButtons == 0) pressToApp(tap = true)
+        appButtons = buttons
         flushRelease()
         connection.pointerBy(buttons, 0, 0, frameWidth, frameHeight)
     }
@@ -901,6 +982,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     override fun scroll(x: Float, y: Float, down: Int, right: Int) {
+        // The pointer goes where the scroll is: the next hover moves it again.
+        hoverX = -1
         flushRelease()
         measureDown.sent(down)
         measureAcross.sent(right)
@@ -925,17 +1008,89 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
+    /** Where the last [hover] put the pointer, in the framebuffer (-1: elsewhere since): a still finger sends nothing more. */
+    private var hoverX = -1
+    private var hoverY = -1
+
+    override fun hover(x: Float, y: Float) {
+        if (steering) return
+        val (rx, ry) = remote(x, y)
+        if (rx == hoverX && ry == hoverY) return
+        hoverX = rx; hoverY = ry
+        flushRelease()
+        connection.pointer(mouseButtons, rx, ry)
+    }
+
     // ---- Keyboard
 
     override fun onCheckIsTextEditor() = true
 
+    /** The app's focused text field, as the compositor tells it; null for none, or an app that doesn't say. */
+    private var textField: TextField? = null
+    /** The keyboard's connection to [textField], while it has one. */
+    private var bridge: TextBridge? = null
+
+    /** Whether the keyboard was last started for keys because a modifier was on. */
+    private var keysForModifiers = false
+    /**
+     * Keys with a modifier may have changed the field in a way the app doesn't report (GTK 3
+     * reports no selection, so a Ctrl+A goes unseen): the keyboard starts without its text, until
+     * the app tells it again.
+     */
+    private var fieldUnsure = false
+
+    init {
+        // A latched or held Ctrl, Alt or Shift needs keys, not text: the keyboard is switched over.
+        keys.onModifiersChanged = {
+            if (keys.modifiersOn != keysForModifiers && textField?.inputType != null) {
+                if (!keys.modifiersOn) fieldUnsure = true
+                restartKeyboard()
+            }
+        }
+    }
+
+    /**
+     * The keyboard works on the app's text field ([TextBridge]) when the app tells which one it is
+     * and that it takes words (not a terminal); it presses keys otherwise ([KeyInput]).
+     */
+    override fun textField(field: TextField?) {
+        val before = textField?.inputType
+        if ((field == null) != (textField == null) || field?.inputType != before) {
+            DebugLog.i { "Viewer: ${if (field == null) "no text field" else "a text field (purpose ${field.purpose}, hint ${field.hint})"}" }
+        }
+        textField = field
+        updateSteering()
+        if (field != null) fieldUnsure = false
+        if (field?.inputType != before) return restartKeyboard()
+        if (field != null) bridge?.appChanged(field)
+    }
+
+    private fun restartKeyboard() {
+        context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_ENTER_ACTION or EditorInfo.IME_ACTION_NONE
+        val field = textField
+        val type = field?.inputType
+        keysForModifiers = keys.modifiersOn
+        if (field != null && type != null && !keys.modifiersOn) {
+            val known = if (fieldUnsure) TextField(hint = field.hint, purpose = field.purpose, textKnown = field.textKnown) else field
+            outAttrs.inputType = type
+            outAttrs.initialSelStart = minOf(known.anchor, known.cursor)
+            outAttrs.initialSelEnd = maxOf(known.anchor, known.cursor)
+            // A hidden field's text isn't learnt by the keyboard.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (type and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+                outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+            return TextBridge(this, keys, known, ::editText).also { bridge = it }
+        }
+        bridge = null
         // Visible-password text: most keyboards then offer no suggestions or autocorrection,
         // which would otherwise retype words the app already received.
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            EditorInfo.IME_FLAG_NO_ENTER_ACTION or EditorInfo.IME_ACTION_NONE
         return KeyInput(this, keys) { onLongText?.invoke(it) }
     }
 
@@ -1002,6 +1157,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     private fun mouse(event: MotionEvent): Boolean {
         mouseInUse = true
+        if (event.buttonState != 0) selectionPossible = true
         mouseButtons = buttons(event.buttonState)
         // An app that holds the pointer gets only relative moves, which a captured mouse gives. With
         // an X server's frames its own move of the hidden pointer says so; labwc tells nothing of it
@@ -1025,8 +1181,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * Released when the app shows its pointer again, and by Android when Flatdroid loses focus.
      */
     override fun pointerHidden(hidden: Boolean) {
-        steering = hidden
-        gestures.steering = hidden
+        pointerHiddenByApp = hidden
+        updateSteering()
     }
 
     override fun pointerLock(locked: Boolean) {
@@ -1101,6 +1257,10 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
          * Cortex-A53 took 100 ms in every try, 75 ms in most, 50 ms and less rarely.
          */
         private const val CLICK_RELEASE_MS = 100L
+        /** Taps closer together than this are a double or triple tap (GTK's double click is 400 ms). */
+        private const val MULTI_TAP_MS = 500L
+        /** How long after a lone tap's release the app is asked where its cursor went: past a double tap's second tap. */
+        private const val ASK_CURSOR_MS = 450L
         /** After the last notch, how long the content may still move (apps that scroll smoothly animate it). */
         private const val SCROLL_SETTLE_MS = 600L
         /** Notches sent this long after the content last moved: it had reached its end. */
@@ -1109,6 +1269,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         private const val PROFILE_RETRY_MS = 50L
         /** Longer than GTK 4 looks back for a touchpad's speed when it lifts (150 ms). */
         private const val STEP_STOP_DELAY_MS = 250L
+        /** How long after a scroll's stop the pointer goes to where the finger lifted ([TouchGestures.scrollEnded]). */
+        private const val HOVER_AFTER_STOP_MS = 50L
         /** The keyboard has stopped moving when the covered height stays this long. */
         private const val COVER_SETTLE_MS = 150L
         /** The frame's way back to where it lay, once the keyboard has closed. */

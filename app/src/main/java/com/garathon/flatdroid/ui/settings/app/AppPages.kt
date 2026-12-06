@@ -48,6 +48,7 @@ import com.garathon.flatdroid.R
 import com.garathon.flatdroid.audio.MicStreamer
 import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.flatpak.AppDetails
+import com.garathon.flatdroid.flatpak.WebEngine
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.settings.VideoMode
 import com.garathon.flatdroid.settings.HomeMode
@@ -207,9 +208,15 @@ private fun AppHeader(s: AppPageState, modifier: Modifier) {
                 Text(stringResource(R.string.shortcut_add))
             }
         }
-        if (s.env.showsWebContent) {
+        // A Gecko browser only while it runs without its sandbox (its own setting).
+        val webContent = when (s.env.webEngine) {
+            WebEngine.CHROMIUM -> R.string.app_settings_web_content
+            WebEngine.GECKO -> R.string.app_settings_web_content_gecko.takeIf { s.settings.withoutBrowserSandbox }
+            null -> null
+        }
+        if (webContent != null) {
             Text(
-                stringResource(R.string.app_settings_web_content), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                stringResource(webContent), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = Spacing.row),
             )
         }
@@ -609,6 +616,14 @@ fun AppPermissionsPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_p
             stringResource(R.string.app_settings_clipboard_hint),
             onReset = if (s.settings.clipboard != null) ({ s.editSettings { copy(clipboard = null) } }) else null,
         )
+        if (s.env.webEngine == WebEngine.GECKO) {
+            SwitchRow(
+                s.settings.withoutBrowserSandbox, { v -> s.editSettings { copy(withoutBrowserSandbox = v) } },
+                stringResource(R.string.app_settings_browser_sandbox),
+                stringResource(R.string.app_settings_browser_sandbox_hint),
+                onReset = if (!s.settings.withoutBrowserSandbox) ({ s.editSettings { copy(withoutBrowserSandbox = true) } }) else null,
+            )
+        }
         // Any app, whether or not it asks for all devices; off by default.
         SwitchRow(
             s.settings.wholeDev, { v -> s.editSettings { copy(wholeDev = v) } },

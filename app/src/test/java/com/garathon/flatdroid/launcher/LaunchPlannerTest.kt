@@ -87,6 +87,39 @@ class LaunchPlannerTest {
     }
 
     @Test
+    fun geckoBrowserRunsWithoutItsSandboxUnlessTurnedOff() {
+        runtimeWithGl()
+        val id = "org.example.Browser"
+        val files = inst.app(id, metadata = appMetadata(id, "browser"))
+        File(files, "bin").mkdirs()
+        // Not Gecko: none of its variables.
+        assertEquals(null, Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = true))).environment["MOZ_DISABLE_CONTENT_SANDBOX"])
+
+        File(files, "lib/browser").mkdirs()
+        File(files, "lib/browser/${Gecko.LIBRARY}").writeText("")
+        val plan = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = true, environment = mapOf("MOZ_DISABLE_RDD_SANDBOX" to "0"))))
+        assertTrue(plan.withoutBrowserSandbox)
+        assertEquals("1", plan.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
+        assertEquals("1", plan.environment["MOZ_DISABLE_UTILITY_SANDBOX"])
+        // The user's own variables win.
+        assertEquals("0", plan.environment["MOZ_DISABLE_RDD_SANDBOX"])
+
+        val off = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = false)))
+        assertFalse(off.withoutBrowserSandbox)
+        assertEquals(null, off.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
+    }
+
+    @Test
+    fun geckoIsFoundWhereBrowsersKeepIt() {
+        fun with(path: String) = File(tmp.root, "g-${path.replace('/', '-')}").apply { File(this, path).apply { parentFile.mkdirs() }.writeText("") }
+        assertTrue(Gecko.isGecko(with("lib/firefox/libxul.so")))
+        assertTrue(Gecko.isGecko(with("browser/libxul.so")))
+        assertTrue(Gecko.isGecko(with("lib/libxul.so")))
+        assertFalse(Gecko.isGecko(with("lib/firefox/browser/libxul.so")))
+        assertFalse(Gecko.isGecko(with("lib/firefox/libmozgtk.so")))
+    }
+
+    @Test
     fun ldCacheIsBuiltOnceThenOnlyBound() {
         val runtime = runtimeWithGl()
         inst.runtime("org.freedesktop.Platform.GL.default", "26.08")

@@ -903,6 +903,9 @@
     <string name="launch_dumpable">Flatdroid couldn\'t make its own process non-dumpable, so an app could read Flatdroid\'s memory. Not starting.</string>
     <string name="launch_filter_refused">Flatdroid couldn\'t put its system call filter in place, so it started nothing.</string>
     <string name="app_settings_web_content">This app shows web content without Chromium\'s sandbox: a page it opens can reach everything the app can.</string>
+    <string name="app_settings_web_content_gecko">This app shows web content without its browser sandbox: a page it opens can reach everything the app can.</string>
+    <string name="app_settings_browser_sandbox">Without the browser sandbox</string>
+    <string name="app_settings_browser_sandbox_hint">Tabs crash with it, so pages need this. A page can then reach everything the app can.</string>
     <string name="app_settings_audio_requested_off">The app asks for sound; your security level keeps it off until you turn it on.</string>
     <string name="app_settings_clipboard">Clipboard</string>
     <string name="app_settings_clipboard_hint">Copy and paste between the app and Android.</string>
