@@ -5,6 +5,7 @@ import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.session.helpers.WaylandVnc
+import com.garathon.flatdroid.settings.UserSettings
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.LineBuffer
 import com.garathon.flatdroid.util.appScope
@@ -41,6 +42,8 @@ sealed interface SessionState {
         val shareClipboard: Boolean = true,
         /** What the Wayland output refreshes at, per second; null to leave it. */
         val outputRefresh: Int? = null,
+        /** Up to how many frames a second the display sends: the viewer asks Android for a refresh that fast ([com.garathon.flatdroid.viewer.DisplayRefresh]). */
+        val frameRate: Int = UserSettings.DEFAULT_FRAME_RATE,
         /** An X11 app on Xwayland: the viewer maximises its later main windows ([com.garathon.flatdroid.launcher.LaunchPlan.xwaylandApp]). */
         val maximizeNewWindows: Boolean = false,
         /** No window is open and the app was paused for it ([HiddenPause.windows]): the user may let it go on or stop it. */

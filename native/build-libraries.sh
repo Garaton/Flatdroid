@@ -3,7 +3,7 @@
 #
 #   build-libraries.sh <abi> <ndk dir> <output dir> [library...]
 #
-# abi: arm64-v8a or x86_64. library: fdsec, fdshm, fdview, fdshare, fdframe, fdwalk or fdv4l2; all of them
+# abi: arm64-v8a or x86_64. library: fdsec, fdshm, fdgl, fdview, fdshare, fdframe, fdwalk or fdv4l2; all of them
 # when none is named.
 set -eu
 
@@ -11,7 +11,7 @@ set -eu
 ABI=$1 NDK=$2 OUT=$3
 shift 3
 HERE=$(cd "$(dirname "$0")" && pwd)
-[ $# -gt 0 ] || set -- fdsec fdshm fdview fdshare fdframe fdwalk fdv4l2
+[ $# -gt 0 ] || set -- fdsec fdshm fdgl fdview fdshare fdframe fdwalk fdv4l2
 
 for library in "$@"; do
     "$HERE/$library/build.sh" "$ABI" "$NDK" "$OUT"

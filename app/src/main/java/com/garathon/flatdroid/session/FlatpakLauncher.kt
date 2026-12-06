@@ -88,6 +88,7 @@ import com.garathon.flatdroid.settings.Rendering
 import com.garathon.flatdroid.settings.Resampler
 import com.garathon.flatdroid.settings.SecuritySettings
 import com.garathon.flatdroid.settings.UserSettings
+import com.garathon.flatdroid.viewer.DisplayRefresh
 import com.garathon.flatdroid.setup.AlpineSetup
 import com.garathon.flatdroid.setup.ApkProgress
 import com.garathon.flatdroid.setup.ApkSummary
@@ -368,7 +369,7 @@ class FlatpakLauncher(private val context: Context) {
         checkBindSources(plan)
 
         SessionController.starting(appId, context.getString(R.string.session_starting_display))
-        val frameRate = userSettings?.frameRate ?: UserSettings.DEFAULT_FRAME_RATE
+        val frameRate = userSettings?.frameRateFor(DisplayRefresh.fastest(context)) ?: UserSettings.DEFAULT_FRAME_RATE
         val resampler = userSettings?.resampler ?: Resampler.FAST
         var app: ProotProcess? = null
         // When the app first started running, for the time it was used.
@@ -542,6 +543,7 @@ class FlatpakLauncher(private val context: Context) {
                         waylandSocket = File(helpers.waylandDir, GuestPaths.WAYLAND_SOCKET).path.takeIf { plan.wayland },
                         shareClipboard = settings.sharesClipboard,
                         outputRefresh = frameRate.takeIf { plan.wayland && it <= SessionScript.MAX_OUTPUT_REFRESH },
+                        frameRate = frameRate,
                         maximizeNewWindows = plan.xwaylandApp,
                     ),
                 )

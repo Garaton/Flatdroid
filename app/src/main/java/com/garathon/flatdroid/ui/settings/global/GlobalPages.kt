@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +68,7 @@ import com.garathon.flatdroid.ui.common.renderingNames
 import com.garathon.flatdroid.ui.common.TextRow
 import com.garathon.flatdroid.ui.common.rememberFlathubLinksAllowed
 import com.garathon.flatdroid.ui.theme.Spacing
+import com.garathon.flatdroid.viewer.DisplayRefresh
 
 /** A number or name with what it is below it (the Overview pages' usage). */
 @Composable
@@ -307,9 +309,16 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
         }
     }
     SettingsCard {
-        SwitchRow(
-            s.settings.frameRate60, { v -> s.editSettings { copy(frameRate60 = v) } },
-            stringResource(R.string.settings_frame_rate_60), stringResource(R.string.settings_frame_rate_60_hint),
+        val context = LocalContext.current
+        val resources = LocalResources.current
+        val refreshRates = remember { DisplayRefresh.refreshRates(context) }
+        DropdownRow(
+            selected = s.settings.chosenFrameRate,
+            options = DisplayRefresh.frameRates(refreshRates, s.settings.chosenFrameRate),
+            onSelect = { v -> s.editSettings { copy(chosenFrameRate = v) } },
+            label = { rate -> resources.getString(R.string.settings_frame_rate_value, rate) },
+            title = stringResource(R.string.settings_frame_rate),
+            hint = stringResource(R.string.settings_frame_rate_hint),
         )
         TextRow(
             content = s.draft.customFrameRate,
@@ -317,12 +326,6 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
             title = stringResource(R.string.settings_custom_frame_rate),
             hint = stringResource(R.string.settings_custom_frame_rate_hint, UserSettings.CUSTOM_FRAME_RATES.first, UserSettings.CUSTOM_FRAME_RATES.last),
             isError = !s.draft.customFrameRateValid,
-            enabled = !s.settings.uncappedFrameRate,
-            developer = true,
-        )
-        SwitchRow(
-            s.settings.uncappedFrameRate, { v -> s.editSettings { copy(uncappedFrameRate = v) } },
-            stringResource(R.string.settings_uncapped_frame_rate), stringResource(R.string.settings_uncapped_frame_rate_hint),
             developer = true,
         )
     }

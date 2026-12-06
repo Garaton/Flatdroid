@@ -19,6 +19,7 @@ import com.garathon.flatdroid.settings.FlatpakTheme
 import com.garathon.flatdroid.settings.Resampler
 import com.garathon.flatdroid.settings.SecuritySettings
 import com.garathon.flatdroid.settings.UserSettings
+import com.garathon.flatdroid.viewer.DisplayRefresh
 import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.viewer.ViewerSize
@@ -65,7 +66,7 @@ class AlpineShell(private val context: Context) {
         val password = if (externalViewer) VncPassword.random(length = WaylandVnc.PASSWORD_LENGTH) else null
         val (viewWidth, viewHeight) = ViewerSize.expected(context, bar = !externalViewer)
         val (width, height) = app.size(viewWidth, viewHeight)
-        val frameRate = user?.frameRate ?: UserSettings.DEFAULT_FRAME_RATE
+        val frameRate = user?.frameRateFor(DisplayRefresh.fastest(context)) ?: UserSettings.DEFAULT_FRAME_RATE
         SessionController.starting(ID, context.getString(R.string.session_starting_display))
         helpers.writeFiles(
             SessionHelpers.Files(
@@ -116,6 +117,7 @@ class AlpineShell(private val context: Context) {
                     waylandSocket = File(helpers.waylandDir, GuestPaths.WAYLAND_SOCKET).path,
                     shareClipboard = app.sharesClipboard,
                     outputRefresh = frameRate.takeIf { it <= SessionScript.MAX_OUTPUT_REFRESH },
+                    frameRate = frameRate,
                 ),
             )
             val code = shell.waitFor()

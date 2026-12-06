@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.session.helpers
 
 import com.garathon.flatdroid.camera.CameraScript
+import com.garathon.flatdroid.proot.Fdgl
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.Fdshm
 import com.garathon.flatdroid.proot.GuestPaths
@@ -86,12 +87,12 @@ object SessionScript {
     const val GUEST_XWAYLAND = "$GUEST_VNC_DIR/xwayland"
 
     /**
-     * Xwayland as labwc starts it, without MIT-SHM: the app and the helpers run in separate proots,
+     * Xwayland as labwc starts it, on Mesa (labwc's stand-ins, [Fdgl], would stop it), without MIT-SHM: the app and the helpers run in separate proots,
      * whose emulated SysV shared memory they can't share (Xvnc runs without it for the same reason).
      * Only clients with the session's cookie ([GuestPaths.X_AUTHORITY]) get in: wlroots also
      * listens on an abstract socket, which `-nolisten local` can't drop, as it isn't Xwayland's own.
      */
-    const val XWAYLAND_WRAPPER = "#!/bin/sh\nexec /usr/bin/Xwayland \"$@\" -extension MIT-SHM -auth ${GuestPaths.X_AUTHORITY}\n"
+    const val XWAYLAND_WRAPPER = "#!/bin/sh\nunset LD_LIBRARY_PATH\nexec /usr/bin/Xwayland \"$@\" -extension MIT-SHM -auth ${GuestPaths.X_AUTHORITY}\n"
     /** A terminal app's terminal: foot's configuration, its fonts, and where its command writes the terminal's name ([Fdsec.holdTerminal]). */
     const val GUEST_FOOT_CONFIG = "$GUEST_VNC_DIR/foot.ini"
     const val GUEST_TERMINAL_FONTS = "$GUEST_VNC_DIR/fonts.conf"
@@ -194,10 +195,28 @@ object SessionScript {
         |  mode=${'$'}geometry
         |  [ "${'$'}frame_rate" -le $MAX_OUTPUT_REFRESH ] && mode="${'$'}geometry@${'$'}{frame_rate}Hz"
         |  wl_mode="--output HEADLESS-1 --custom-mode ${'$'}mode --scale ${'$'}scale"
+        |  # labwc with its libraries first from $1 (empty: Mesa's). It draws with pixman, so Flatdroid's
+        |  # EGL and GLES stand-ins do instead of Mesa's, which only Xwayland needs.
+        |  labwc_on() {
+        |    LD_LIBRARY_PATH=${'$'}1 LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WLR_BACKENDS=headless \
+        |      WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 $NO_INTERNET /usr/bin/labwc -C $GUEST_LABWC_DIR &
+        |    display=${'$'}!
+        |  }
+        |  labwc_on ${Fdgl.ALPINE_DIR}
+        |  # A wlroots that needs a function the stand-ins lack stops at once ("symbol not found", 127): on Mesa then.
+        |  i=0
+        |  while [ ! -S ${GuestPaths.WAYLAND_DIR}/${GuestPaths.WAYLAND_SOCKET} ] && kill -0 "${'$'}display" 2>/dev/null && [ "${'$'}i" -lt 300 ]; do
+        |    i=${'$'}((i + 1))
+        |    sleep 0.05
+        |  done
+        |  if ! kill -0 "${'$'}display" 2>/dev/null; then
+        |    wait "${'$'}display"
+        |    if [ ${'$'}? -eq 127 ]; then
+        |      echo "flatdroid: labwc can't load the EGL stand-ins, starting it on Mesa"
+        |      labwc_on ""
+        |    fi
+        |  fi
         |  # The output has its mode before the display is ready: the viewer's first frame has its size.
-        |  LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WLR_BACKENDS=headless WLR_RENDERER=pixman \
-        |    WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 $NO_INTERNET /usr/bin/labwc -C $GUEST_LABWC_DIR &
-        |  display=${'$'}!
         |  wait_socket ${GuestPaths.WAYLAND_DIR}/${GuestPaths.WAYLAND_SOCKET} "the Wayland compositor"
         |  LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WAYLAND_DISPLAY=${GuestPaths.WAYLAND_SOCKET} \
         |    $NO_INTERNET /usr/bin/wlr-randr ${'$'}wl_mode

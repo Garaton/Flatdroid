@@ -257,6 +257,7 @@ class ViewerActivity : ComponentActivity() {
         })
         view.requestFocus()
         ViewerConnection.attach(view)
+        DisplayRefresh.ask(window, this, session.frameRate)
         ViewerConnection.open(this, socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.maximizeNewWindows)
         appLabel = if (session.appId == AlpineShell.ID) getString(R.string.alpine_shell) else session.appId
         if (session.appId != AlpineShell.ID) lifecycleScope.launch(Dispatchers.IO) {

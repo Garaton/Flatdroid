@@ -77,12 +77,14 @@ data class UserSettings(
     val externalViewer: Boolean = false,
     /** The external VNC viewer's package; null when none is chosen yet. */
     val vncViewer: String? = null,
-    /** Xvnc sends up to 60 frames a second instead of 30: smoother, more CPU when the picture moves. */
-    val frameRate60: Boolean = false,
-    /** Developer setting: Xvnc's frame rate, overriding [frameRate60]; null when not set. */
+    /**
+     * Up to how many frames a second the display sends ([frameRateFor]): Xvnc's `-FrameRate`,
+     * labwc's output refresh, and above the display's refresh the viewer asks Android for a faster
+     * one ([com.garathon.flatdroid.viewer.DisplayRefresh]). More is smoother, with more CPU when the picture moves.
+     */
+    val chosenFrameRate: Int = DEFAULT_FRAME_RATE,
+    /** Developer setting: the frame rate, overriding [chosenFrameRate] and the display's limit; null when not set. */
     val customFrameRate: Int? = null,
-    /** Developer setting: as many frames as Xvnc can send, overriding the others. */
-    val uncappedFrameRate: Boolean = false,
     /** Developer setting: let Flatpak install vendor GPU runtimes (masked otherwise; see [commands]). */
     val installGpuRuntimes: Boolean = false,
     /** Developer setting: the audio player's buffer in milliseconds; null for [DEFAULT_AUDIO_LATENCY_MS]. */
@@ -128,7 +130,7 @@ data class UserSettings(
 
     /** The settings a performance level sets, as they are now. */
     val performance: PerformanceSettings get() = PerformanceSettings(
-        appResolution = appResolution, appInterfaceSize = appInterfaceSize, frameRate60 = frameRate60,
+        appResolution = appResolution, appInterfaceSize = appInterfaceSize, frameRate = chosenFrameRate,
         lowLatencyAudio = lowLatencyAudio, highQualityAudio = highQualityAudio, cameraResolution = cameraResolution,
         cameraFrameRate = cameraFrameRate, screenScale = screenScale, reduceMotion = reduceMotion,
     )
@@ -137,7 +139,7 @@ data class UserSettings(
 
     /** These settings with [p]'s performance settings. */
     fun withPerformance(p: PerformanceSettings): UserSettings = copy(
-        appResolution = p.appResolution, appInterfaceSize = p.appInterfaceSize, frameRate60 = p.frameRate60,
+        appResolution = p.appResolution, appInterfaceSize = p.appInterfaceSize, chosenFrameRate = p.frameRate,
         lowLatencyAudio = p.lowLatencyAudio, highQualityAudio = p.highQualityAudio, cameraResolution = p.cameraResolution,
         cameraFrameRate = p.cameraFrameRate, screenScale = p.screenScale, reduceMotion = p.reduceMotion,
     )
@@ -153,14 +155,13 @@ data class UserSettings(
     /** A Wayland session needs wayvnc: only for the external viewer ([com.garathon.flatdroid.setup.PackageGroup.VNC]). */
     val wayvnc: Boolean get() = externalViewer
 
-    /** Xvnc's `-FrameRate`. The developer settings count only while developer options are on. */
-    val frameRate: Int
-        get() = when {
-            developerOptions && uncappedFrameRate -> UNCAPPED_FRAME_RATE
-            developerOptions && customFrameRate != null -> customFrameRate
-            frameRate60 -> 60
-            else -> DEFAULT_FRAME_RATE
-        }
+    /**
+     * The frame rate a session gets on a display refreshing at most [fastestRefresh] times a second:
+     * no faster than it shows (settings can come from another device). The developer setting counts
+     * only while developer options are on, and isn't limited.
+     */
+    fun frameRateFor(fastestRefresh: Int): Int =
+        if (developerOptions && customFrameRate != null) customFrameRate else minOf(chosenFrameRate, fastestRefresh).coerceAtLeast(1)
 
     /**
      * Whether windows get title bars: with an external viewer, which has no other way to close a
@@ -199,11 +200,10 @@ data class UserSettings(
     companion object {
         const val DEFAULT_FRAME_RATE = 30
         /**
-         * "Uncapped": Xvnc 1.16 has no unlimited value (`-FrameRate 0` makes it exit once a viewer
-         * connects), and 1000 is above anything it reaches.
+         * The developer frame rate's range. Xvnc 1.16 has no unlimited value (`-FrameRate 0` makes
+         * it exit once a viewer connects): 1000 is above anything it reaches.
          */
-        const val UNCAPPED_FRAME_RATE = 1000
-        val CUSTOM_FRAME_RATES = 1..UNCAPPED_FRAME_RATE
+        val CUSTOM_FRAME_RATES = 1..1000
         /**
          * Android's power saving output ignores the asked latency; on the low latency one this
          * played without underruns on a slow phone, and its lowest value didn't always.
@@ -254,9 +254,10 @@ class UserSettingsStore(private val file: File) {
             reduceMotion = props.getProperty(KEY_REDUCE_MOTION) == "true",
             appRendering = Rendering.entries.firstOrNull { it.key == props.getProperty(KEY_APP_RENDERING) } ?: Rendering.AUTOMATIC,
             vncViewer = props.getProperty(KEY_VNC_VIEWER)?.takeIf { it.isNotBlank() },
-            frameRate60 = props.getProperty(KEY_FRAME_RATE_60) == "true",
+            // Before the choice of rates, a switch for 60 instead of 30. The developer "Uncapped" is gone (ignored).
+            chosenFrameRate = props.getProperty(KEY_FRAME_RATE)?.toIntOrNull()?.takeIf { it in UserSettings.CUSTOM_FRAME_RATES }
+                ?: if (props.getProperty(KEY_FRAME_RATE_60) == "true") 60 else UserSettings.DEFAULT_FRAME_RATE,
             customFrameRate = props.getProperty(KEY_CUSTOM_FRAME_RATE)?.toIntOrNull()?.takeIf { it in UserSettings.CUSTOM_FRAME_RATES },
-            uncappedFrameRate = props.getProperty(KEY_UNCAPPED_FRAME_RATE) == "true",
             installGpuRuntimes = props.getProperty(KEY_GPU_RUNTIMES) == "true",
             customAudioLatencyMs = props.getProperty(KEY_AUDIO_LATENCY)?.toIntOrNull()?.takeIf { it in UserSettings.AUDIO_LATENCIES_MS },
             lowLatencyAudio = props.getProperty(KEY_LOW_LATENCY_AUDIO) == "true",
@@ -316,9 +317,8 @@ class UserSettingsStore(private val file: File) {
         if (settings.reduceMotion) props.setProperty(KEY_REDUCE_MOTION, "true")
         if (settings.appRendering != Rendering.AUTOMATIC) props.setProperty(KEY_APP_RENDERING, settings.appRendering.key)
         settings.vncViewer?.let { props.setProperty(KEY_VNC_VIEWER, it) }
-        if (settings.frameRate60) props.setProperty(KEY_FRAME_RATE_60, "true")
+        if (settings.chosenFrameRate != UserSettings.DEFAULT_FRAME_RATE) props.setProperty(KEY_FRAME_RATE, settings.chosenFrameRate.toString())
         settings.customFrameRate?.let { props.setProperty(KEY_CUSTOM_FRAME_RATE, it.toString()) }
-        if (settings.uncappedFrameRate) props.setProperty(KEY_UNCAPPED_FRAME_RATE, "true")
         if (settings.installGpuRuntimes) props.setProperty(KEY_GPU_RUNTIMES, "true")
         settings.customAudioLatencyMs?.let { props.setProperty(KEY_AUDIO_LATENCY, it.toString()) }
         if (settings.lowLatencyAudio) props.setProperty(KEY_LOW_LATENCY_AUDIO, "true")
@@ -375,9 +375,10 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_DEVELOPER = "ui.developerOptions"
         private const val KEY_VNC_VIEWER = "vnc.viewer"
         private const val KEY_EXTERNAL_VIEWER = "vnc.external"
+        /** Read only: the switch [KEY_FRAME_RATE] replaced. */
         private const val KEY_FRAME_RATE_60 = "vnc.frameRate60"
+        private const val KEY_FRAME_RATE = "display.frameRate"
         private const val KEY_CUSTOM_FRAME_RATE = "vnc.frameRate"
-        private const val KEY_UNCAPPED_FRAME_RATE = "vnc.frameRateUncapped"
         private const val KEY_GPU_RUNTIMES = "flatpak.gpuRuntimes"
         private const val KEY_AUDIO_LATENCY = "audio.latencyMs"
         private const val KEY_LOW_LATENCY_AUDIO = "audio.lowLatency"

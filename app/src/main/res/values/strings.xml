@@ -439,12 +439,11 @@
     <string name="settings_viewer_external_warning">WARNING: The display is reachable on localhost:%1$d of this phone, so any app can try to connect. While Flatdroid\'s viewer uses an unreachable private socket.</string>
     <string name="settings_viewer_none">None chosen</string>
     <string name="settings_viewer_missing">%1$s (not installed)</string>
-    <string name="settings_frame_rate_60">60 FPS mode</string>
-    <string name="settings_frame_rate_60_hint">Changes the default 30 FPS to 60 FPS, significantly increases CPU usage.</string>
-    <string name="settings_custom_frame_rate">Frame rate</string>
-    <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides any other FPS setting. Clear this field to go back to 30/60 FPS.</string>
-    <string name="settings_uncapped_frame_rate">Uncapped frame rate</string>
-    <string name="settings_uncapped_frame_rate_hint">As many frames as the display can send.</string>
+    <string name="settings_frame_rate">Frame rate</string>
+    <string name="settings_frame_rate_hint">Up to how many frames a second apps show. More is smoother but significantly increases CPU usage.</string>
+    <string name="settings_frame_rate_value">%1$d FPS</string>
+    <string name="settings_custom_frame_rate">Custom frame rate</string>
+    <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides the frame rate above, even past the screen\'s refresh rate. Clear this field to go back to it.</string>
     <string name="settings_gpu_runtimes">Install GPU runtimes</string>
     <string name="settings_gpu_runtimes_hint">Lets Flatpak install vendor GPU and video decoding runtimes (NVIDIA, VAAPI) with apps. Flatdroid renders in software and doesn\'t use them, off saves space. Turning this off removes these runtimes.</string>
     <string name="developer_setting">Developer setting</string>

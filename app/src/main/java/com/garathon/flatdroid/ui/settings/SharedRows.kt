@@ -218,7 +218,7 @@ val SecuritySaver: Saver<SecuritySettings, Any> = listSaver(
 val PerformanceSaver: Saver<PerformanceSettings, Any> = listSaver(
     save = {
         listOf(
-            it.appResolution.name, it.appInterfaceSize, it.frameRate60, it.lowLatencyAudio, it.highQualityAudio,
+            it.appResolution.name, it.appInterfaceSize, it.frameRate, it.lowLatencyAudio, it.highQualityAudio,
             it.cameraResolution, it.cameraFrameRate, it.screenScale, it.reduceMotion,
         )
     },
@@ -226,7 +226,7 @@ val PerformanceSaver: Saver<PerformanceSettings, Any> = listSaver(
         PerformanceSettings(
             appResolution = Resolution.valueOf(it[0] as String),
             appInterfaceSize = it[1] as Int,
-            frameRate60 = it[2] as Boolean,
+            frameRate = it[2] as Int,
             lowLatencyAudio = it[3] as Boolean,
             highQualityAudio = it[4] as Boolean,
             cameraResolution = it[5] as Int,

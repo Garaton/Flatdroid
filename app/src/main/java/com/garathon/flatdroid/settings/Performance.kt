@@ -14,7 +14,7 @@ import com.garathon.flatdroid.camera.ScreenStreamer
 data class PerformanceSettings(
     val appResolution: Resolution = AppDefaults.DEFAULT_RESOLUTION,
     val appInterfaceSize: Int = AppDefaults.DEFAULT_INTERFACE_SIZE,
-    val frameRate60: Boolean = false,
+    val frameRate: Int = UserSettings.DEFAULT_FRAME_RATE,
     val lowLatencyAudio: Boolean = false,
     val highQualityAudio: Boolean = false,
     val cameraResolution: Int = AndroidCameras.DEFAULT_RESOLUTION,
@@ -45,7 +45,7 @@ enum class PerformanceLevel(
         PerformanceSettings(
             appResolution = Resolution.FULL,
             appInterfaceSize = 150,
-            frameRate60 = true,
+            frameRate = 60,
             lowLatencyAudio = true,
             highQualityAudio = true,
             cameraResolution = 1080,

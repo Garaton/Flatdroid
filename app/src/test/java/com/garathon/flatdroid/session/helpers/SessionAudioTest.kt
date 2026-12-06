@@ -94,6 +94,11 @@ class SessionAudioTest {
         val labwc = lines.filter { "/usr/bin/labwc" in it }
         assertEquals(1, labwc.size)
         assertTrue(labwc.single().endsWith(" --no-inet -- /usr/bin/labwc -C /run/flatdroid/vnc/labwc &"))
+        // On the EGL stand-ins, and on Mesa only when they can't load.
+        assertTrue("labwc_on /run/flatdroid/gl" in lines)
+        assertTrue("if [ ${'$'}? -eq 127 ]; then" in lines)
+        assertTrue("LD_LIBRARY_PATH=${'$'}1 LD_PRELOAD=/run/flatdroid/fdshm.so" in text)
+        assertTrue("unset LD_LIBRARY_PATH\nexec /usr/bin/Xwayland" in SessionScript.XWAYLAND_WRAPPER)
         // labwc no longer starts wayvnc for Flatdroid's viewer, which takes labwc's frames itself.
         assertTrue(" -S " !in labwc.single())
         assertTrue("-u /run/flatdroid/vnc/vnc.sock" !in text)

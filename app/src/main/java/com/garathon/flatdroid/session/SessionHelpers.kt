@@ -15,6 +15,7 @@ import com.garathon.flatdroid.alpine.GuestFiles
 import com.garathon.flatdroid.camera.CameraScript
 import com.garathon.flatdroid.launcher.AppEnding
 import com.garathon.flatdroid.launcher.ProotExit
+import com.garathon.flatdroid.proot.Fdgl
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.GuestPaths
 import com.garathon.flatdroid.proot.ProotProcess
@@ -144,7 +145,8 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
             pipewireDir.path to CameraScript.GUEST_PIPEWIRE_DIR,
             File(sessionDir, BUS_CONFIG).path to SessionBus.GUEST_CONFIG,
             File(sessionDir, PROXY_ARGS).path to SessionBus.GUEST_PROXY_ARGS,
-        ) + (if (sound) listOf(File(sessionDir, PULSE_SCRIPT).path to SessionScript.GUEST_PULSE_SCRIPT) else emptyList()) +
+        ) + Fdgl.LIBRARIES.map { (library, name) -> env.nativeLibrary(library).path to "${Fdgl.ALPINE_DIR}/$name" } +
+            (if (sound) listOf(File(sessionDir, PULSE_SCRIPT).path to SessionScript.GUEST_PULSE_SCRIPT) else emptyList()) +
             // The terminal's fonts: Android's own, read-only on the device (an app can't list the helpers' files).
             (if (terminal && ANDROID_FONTS.isDirectory) listOf(ANDROID_FONTS.path to SessionScript.GUEST_ANDROID_FONTS) else emptyList())
         return env.start(command, binds, asAppUser = true, filter = filter) { line ->

@@ -42,8 +42,8 @@ class UserSettingsTest {
         store.save(UserSettings(GuestFiles.ALL_LANGUAGES))
         assertEquals(UserSettings(GuestFiles.ALL_LANGUAGES), store.load())
         val all = UserSettings(
-            "de;en", developerOptions = true, vncViewer = "com.gaurav.avnc", frameRate60 = true, customFrameRate = 45,
-            uncappedFrameRate = true, installGpuRuntimes = true, customAudioLatencyMs = 30,
+            "de;en", developerOptions = true, vncViewer = "com.gaurav.avnc", chosenFrameRate = 90, customFrameRate = 45,
+            installGpuRuntimes = true, customAudioLatencyMs = 30,
             lowLatencyAudio = true, highQualityAudio = true, sharedHome = "/storage/emulated/0/Download/Home", theme = InterfaceTheme.AMOLED,
             externalViewer = true, mobileData = MobileData.NEVER, appTime = AppTime.LAST_OPENED, cameraResolution = 480, cameraFrameRate = 15, screenScale = 25,
             appRendering = Rendering.GL, reduceMotion = true, alpineShellUser = AlpineShellUser.APP_USER,
@@ -124,15 +124,31 @@ class UserSettingsTest {
     }
 
     @Test
-    fun frameRateIs30Unless60OrADeveloperSettingIsChosen() {
+    fun frameRateIsTheChosenOneUpToTheDisplaysUnlessTheDeveloperOneIsSet() {
         val base = UserSettings("en")
-        assertEquals(30, base.frameRate)
-        assertEquals(60, base.copy(frameRate60 = true).frameRate)
-        // Developer settings count only while developer options are on.
-        assertEquals(60, base.copy(frameRate60 = true, customFrameRate = 45).frameRate)
-        assertEquals(45, base.copy(frameRate60 = true, customFrameRate = 45, developerOptions = true).frameRate)
-        assertEquals(UserSettings.UNCAPPED_FRAME_RATE, base.copy(customFrameRate = 45, uncappedFrameRate = true, developerOptions = true).frameRate)
-        assertEquals(30, base.copy(uncappedFrameRate = true).frameRate)
+        assertEquals(30, base.frameRateFor(60))
+        assertEquals(120, base.copy(chosenFrameRate = 120).frameRateFor(120))
+        // Settings from a faster display: no faster than this one shows.
+        assertEquals(60, base.copy(chosenFrameRate = 120).frameRateFor(60))
+        // The developer rate counts only while developer options are on, and isn't limited.
+        assertEquals(60, base.copy(chosenFrameRate = 60, customFrameRate = 500).frameRateFor(60))
+        assertEquals(500, base.copy(chosenFrameRate = 60, customFrameRate = 500, developerOptions = true).frameRateFor(60))
+    }
+
+    @Test
+    fun theOld60FrameSwitchBecomesTheChosenRateAndUncappedIsDropped() {
+        val file = File(tmp.root, "settings.properties")
+        val store = UserSettingsStore(file)
+        file.writeText("flatpak.languages=en\nperformance.level=custom\nvnc.frameRate60=true\nvnc.frameRateUncapped=true\n")
+        val loaded = store.load()!!
+        assertEquals(60, loaded.chosenFrameRate)
+        store.save(loaded)
+        assertTrue("display.frameRate=60" in file.readText())
+        assertTrue("vnc.frameRate60" !in file.readText() && "Uncapped" !in file.readText())
+        file.writeText("flatpak.languages=en\nperformance.level=custom\n")
+        assertEquals(30, store.load()!!.chosenFrameRate)
+        file.writeText("flatpak.languages=en\nperformance.level=custom\ndisplay.frameRate=120\nvnc.frameRate60=true\n")
+        assertEquals(120, store.load()!!.chosenFrameRate)
     }
 
     @Test
@@ -174,7 +190,7 @@ class UserSettingsTest {
         file.writeText("flatpak.languages=en\nperformance.level=battery\napps.interfaceSize=200\n")
         assertEquals(PerformanceLevel.BATTERY.settings, store.load()!!.performance)
         // One setting changed is Custom, kept as it is.
-        val custom = PerformanceLevel.QUALITY.settings.copy(frameRate60 = false)
+        val custom = PerformanceLevel.QUALITY.settings.copy(frameRate = 30)
         store.save(UserSettings("en").withPerformance(custom))
         assertNull(store.load()!!.performanceLevel)
         assertEquals(custom, store.load()!!.performance)

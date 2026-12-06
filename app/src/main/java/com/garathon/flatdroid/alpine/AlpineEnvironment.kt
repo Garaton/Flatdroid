@@ -148,6 +148,9 @@ class AlpineEnvironment private constructor(private val context: Context) {
     /** Whether this kernel's statx lacks the mount ID ([Fdstatx]); the kernel doesn't change while Flatdroid runs. */
     private val statxLibraryNeeded by lazy { Fdstatx.needed(Os.uname().release) }
 
+    /** A library Flatdroid ships, in nativeLibraryDir (read-only). */
+    fun nativeLibrary(name: String): File = File(libDir, name)
+
     fun paths(): ProotPaths = ProotPaths(
         proot = File(libDir, "libproot.so").path,
         loader = File(libDir, "libproot-loader.so").path,
