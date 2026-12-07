@@ -73,7 +73,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 ## Code conventions
 
-- Kotlin for the app; POSIX sh for guest glue (Alpine setup, helper start-up); C only for native helpers (proot build, `fdsec`, `fdshm` with `fdmemfd`, `fdstatx` and `fdlegacy`, `fdv4l2`, `fdgl`, labwc's EGL and GLES stand-ins), the viewer's frames (`fdview`, and `fdshare` before Android 10), camera frames (`fdframe`) and file walks and checks (`fdwalk`, `fdcheck`, `fdsnap`).
+- Kotlin for the app; POSIX sh for guest glue (Alpine setup, helper start-up); C only for native helpers (proot build, `fdsec`, `fdshm` with `fdmemfd`, `fdstatx` and `fdlegacy`, `fdv4l2` with `fduevent`, `fdgl`, labwc's EGL and GLES stand-ins), the viewer's frames (`fdview`, and `fdshare` before Android 10), camera frames (`fdframe`) and file walks and checks (`fdwalk`, `fdcheck`, `fdsnap`).
 - C where a benchmark on a slow phone (Cortex-A53) shows it beats Kotlin, unless the action is very rare. NEON is fine for hot per-frame work, with a plain C path for x86_64. Thread pools (Kotlin or pthreads) have at most 4 threads; background nice-to-have work (size walks) runs on one.
 - No new process, package or always-running thread for a nice-to-have. A new process states its measured cost and what else it serves. Measuring code (timings, frame counters) stays behind `BuildConfig.DEBUG` (`util/debug`), out of release builds.
 - Fix a class of apps, not one app: when the kind of app can be detected or the fix is harmless for others, build it into Flatdroid. Only a fix for a single app goes into `AppFixes.md`.

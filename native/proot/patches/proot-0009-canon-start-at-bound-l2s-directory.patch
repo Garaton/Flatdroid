@@ -1,0 +1,85 @@
+diff --git a/src/path/canon.c b/src/path/canon.c
+index 3629458..46408cd 100644
+--- a/src/path/canon.c
++++ b/src/path/canon.c
+@@ -29,6 +29,7 @@
+ #include <string.h>    /* string(3), */
+ #include <assert.h>    /* assert(3), */
+ #include <stdio.h>     /* sscanf(3), */
++#include <stdlib.h>    /* getenv(3), */
+ 
+ #include "path/canon.h"
+ #include "path/path.h"
+@@ -198,6 +199,63 @@ static inline int substitute_binding_stat(Tracee *tracee, Finality finality, boo
+ 	return (S_ISLNK(statl.st_mode) ? 1 : 0);
+ }
+ 
++/**
++ * Answer where the walk of the absolute @user_path can start.  A faked
++ * hard link of the link2symlink extension points by its host path to
++ * "<l2s directory>/<name>", c.f. PROOT_L2S_DIR, and so does each step
++ * of its chain.  When that directory is bound at that same path, the
++ * walk starts there, in @guest_path, and only <name> is left: the
++ * guest path of a binding is canonical already, and walking it from
++ * "/" made each of its components cost an lstat(2) of its whole host
++ * path -- most of what following such a link costs.  Otherwise this
++ * function answers @user_path, and @guest_path is left alone.
++ */
++static const char *skip_to_l2s_directory(const Tracee *tracee, const char *user_path,
++					 char guest_path[PATH_MAX])
++{
++	static bool known = false;
++	static char l2s_directory[PATH_MAX];
++	static size_t length = 0;
++	const Binding *binding;
++	const char *name;
++
++	if (!known) {
++		const char *value = getenv("PROOT_L2S_DIR");
++
++		known = true;
++		if (value != NULL && value[0] == '/' && strlen(value) < PATH_MAX) {
++			length = strlen(value);
++			while (length > 1 && value[length - 1] == '/')
++				length--;
++			memcpy(l2s_directory, value, length);
++			l2s_directory[length] = '\0';
++			if (length == 1)
++				length = 0;
++		}
++	}
++
++	if (length == 0
++	    || strncmp(user_path, l2s_directory, length) != 0
++	    || user_path[length] != '/')
++		return user_path;
++
++	/* A single component, the name of an entry.  */
++	name = user_path + length + 1;
++	if (name[0] == '\0' || strchr(name, '/') != NULL)
++		return user_path;
++
++	/* The binding this path falls in is the l2s directory itself:
++	 * nothing is bound under it at this name.  */
++	binding = get_binding(tracee, GUEST, user_path);
++	if (   binding == NULL
++	    || binding->guest.length != length
++	    || strncmp(binding->guest.path, l2s_directory, length) != 0)
++		return user_path;
++
++	strcpy(guest_path, l2s_directory);
++	return name - 1;
++}
++
+ /**
+  * Same as canonicalize(), but when @root isn't NULL, the resolution is
+  * scoped to @root -- a canonicalized guest path -- as for openat2(2)
+@@ -241,6 +299,8 @@ static int canonicalize_in(Tracee *tracee, const char *root, const char *user_pa
+ 
+ 	/* Canonicalize recursely 'user_path' into 'guest_path'.  */
+ 	cursor = user_path;
++	if (root == NULL && user_path[0] == '/')
++		cursor = skip_to_l2s_directory(tracee, user_path, guest_path);
+ 	finality = NOT_FINAL;
+ 	while (!IS_FINAL(finality)) {
+ 		Comparison comparison;

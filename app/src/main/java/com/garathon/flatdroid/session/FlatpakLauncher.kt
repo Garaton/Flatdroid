@@ -469,10 +469,10 @@ class FlatpakLauncher(private val context: Context) {
             val hidden = if (security.hideHelperProcesses) HelperProcesses.procPaths(ProotRunner.runningPids()) else emptyList()
             // /proc entries Android doesn't let apps read, where Flatdroid knows the real value (the kernel's version, say).
             val procStandIns = env.realProcStandIns()
-            // The library that answers on device mode's cameras, preloaded first into every app and
-            // Alpine program, with cameras or without: it stands in for the device event socket
-            // Android refuses, without which libudev gives no monitor and libusb doesn't start
-            // (programs that go on unchecked crash) (Fdv4l2).
+            // Preloaded first into every app and Alpine program: the library that answers on device
+            // mode's cameras, or without them its device event socket alone. Android refuses that
+            // socket, and without it libudev gives no monitor and libusb doesn't start (programs
+            // that go on unchecked crash) (Fdv4l2).
             // Preloaded into a Flatpak's processes: memfd_create's fallback on kernels without memfd
             // (Fdshm), and the wait calls Android's app filter doesn't trap on x86_64 (Fdlegacy).
             val libDir = File(env.paths().fdshm).parentFile
@@ -488,12 +488,12 @@ class FlatpakLauncher(private val context: Context) {
                 binds = plan.binds.copy(
                     fakeProc = procStandIns,
                     cameraBinds = cameraBinds,
-                    fdv4l2 = true,
+                    eventSocket = true,
                 ).let { binds ->
                     if (hidden.isEmpty()) binds else binds.copy(hiddenProc = hidden, emptyDir = emptyDir.path)
                 }.let { binds -> AppPreload.withLibraries(binds, appPreloads, preloadList.path) },
                 environment = plan.environment + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) +
-                    (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD])),
+                    (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD], cameras = cameraBinds.isNotEmpty())),
             )
             plan = forSession(plan)
             SessionController.log("[flatdroid] " + describeFilter(plan.filter, hidden.size))

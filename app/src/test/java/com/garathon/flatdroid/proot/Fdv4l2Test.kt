@@ -57,9 +57,11 @@ class Fdv4l2Test {
 
     @Test
     fun theLibraryComesBeforeTheAppsOwnPreload() {
-        assertEquals("/.flatdroid/fdv4l2.so", Fdv4l2.preload(null))
-        assertEquals("/.flatdroid/fdv4l2.so", Fdv4l2.preload("  "))
-        assertEquals("/.flatdroid/fdv4l2.so:/app/lib/libx.so", Fdv4l2.preload("/app/lib/libx.so"))
+        assertEquals("/.flatdroid/fdv4l2.so", Fdv4l2.preload(null, cameras = true))
+        assertEquals("/.flatdroid/fdv4l2.so", Fdv4l2.preload("  ", cameras = true))
+        assertEquals("/.flatdroid/fdv4l2.so:/app/lib/libx.so", Fdv4l2.preload("/app/lib/libx.so", cameras = true))
+        assertEquals("/.flatdroid/fduevent.so", Fdv4l2.preload(null, cameras = false))
+        assertEquals("/.flatdroid/fduevent.so:/app/lib/libx.so", Fdv4l2.preload(" /app/lib/libx.so ", cameras = false))
     }
 
     @Test

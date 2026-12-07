@@ -1,9 +1,8 @@
 package com.garathon.flatdroid.proot
 
 /**
- * Flatdroid's V4L2 devices (`native/fdv4l2/fdv4l2.c`, shipped as [LIBRARY]), preloaded into every
- * app (for the device event socket Android refuses, as well) and used by apps whose camera runs in
- * device mode: each Android camera is a `/dev/video*` device in the app's root, a
+ * Flatdroid's V4L2 devices (`native/fdv4l2/fdv4l2.c`, shipped as [LIBRARY]), preloaded into apps
+ * whose camera runs in device mode: each Android camera is a `/dev/video*` device in the app's root, a
  * pipe of frames the library answers V4L2's calls on, with a media controller device
  * (`/dev/media*`) for libcamera and a control pipe through which the library says which format the
  * app chose. It reads the cameras from [CAMERAS_PATH]. Apps that find cameras through udev or
@@ -16,6 +15,15 @@ object Fdv4l2 {
 
     /** Where it is bound in a Flatpak's root, beside fdsec ([Fdsec.APP_PATH]). */
     const val APP_PATH = "/.flatdroid/fdv4l2.so"
+
+    /**
+     * Its device event socket alone (`native/fdv4l2/fduevent.c`), preloaded into every other app:
+     * Android refuses that socket, and libudev then gives no monitor, which programs use unchecked
+     * (libusb doesn't start, and scanner backends crash). [LIBRARY] has it too. Only `socket()` is
+     * wrapped, so the C library's other calls keep their behavior (cancellation points among them).
+     */
+    const val UEVENT_LIBRARY = "libfduevent.so"
+    const val UEVENT_APP_PATH = "/.flatdroid/fduevent.so"
     const val CAMERAS_PATH = "/.flatdroid/cameras"
 
     /** The character devices' major numbers: V4L2's, and one for the media devices (theirs is given out at boot). */
@@ -75,8 +83,12 @@ object Fdv4l2 {
     private const val ON = "on"
     private const val OFF = "off"
 
-    /** LD_PRELOAD with the library first and the app's own [current] value, if any, after it. */
-    fun preload(current: String?): String = listOfNotNull(APP_PATH, current?.trim()?.takeIf { it.isNotEmpty() }).joinToString(":")
+    /**
+     * LD_PRELOAD with the library first ([cameras] in device mode: [APP_PATH], otherwise
+     * [UEVENT_APP_PATH]) and the app's own [current] value, if any, after it.
+     */
+    fun preload(current: String?, cameras: Boolean): String =
+        listOfNotNull(if (cameras) APP_PATH else UEVENT_APP_PATH, current?.trim()?.takeIf { it.isNotEmpty() }).joinToString(":")
 
     /** An entry of [tree]: a directory, a file with its text, or a symbolic link to a path in the app's root. */
     sealed class Entry {

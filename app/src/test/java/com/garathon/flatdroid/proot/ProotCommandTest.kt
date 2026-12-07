@@ -16,6 +16,7 @@ class ProotCommandTest {
         fdsec = "/lib/libfdsec.so",
         fdshm = "/lib/libfdshm.so",
         fdv4l2 = "/lib/libfdv4l2.so",
+        fduevent = "/lib/libfduevent.so",
     )
     private val binds = AlpineBinds(
         resolvConf = "/files/alpine/generated/resolv.conf",
@@ -289,10 +290,14 @@ class ProotCommandTest {
             listOf("--bind=/lib/libfdv4l2.so:/.flatdroid/fdv4l2.so", "--bind=/lib/libfdsec.so:/.flatdroid/fdsec"),
             argv.subList(video + 7, video + 9),
         )
+        // Only the camera library with cameras, even when the event socket's stand-in is asked for too.
+        assertTrue(ProotCommand.flatpak(paths, binds.copy(eventSocket = true), emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv.none { "fduevent" in it })
         // None without cameras in device mode.
-        assertTrue(ProotCommand.flatpak(paths, flatpakBinds, emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv.none { "fdv4l2" in it || "/dev/video" in it })
-        // An Alpine program's root has the library without cameras.
-        assertTrue("--bind=/lib/libfdv4l2.so:/.flatdroid/fdv4l2.so" in ProotCommand.flatpak(paths, flatpakBinds.copy(fdv4l2 = true), emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv)
+        assertTrue(ProotCommand.flatpak(paths, flatpakBinds, emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv.none { "fdv4l2" in it || "fduevent" in it || "/dev/video" in it })
+        // Without cameras a session's root has the event socket's stand-in alone.
+        val socketOnly = ProotCommand.flatpak(paths, flatpakBinds.copy(eventSocket = true), emptyMap(), listOf("/app/bin/x"), Fdsec.Filter()).argv
+        assertTrue("--bind=/lib/libfduevent.so:/.flatdroid/fduevent.so" in socketOnly)
+        assertTrue(socketOnly.none { "fdv4l2" in it })
     }
 
     @Test

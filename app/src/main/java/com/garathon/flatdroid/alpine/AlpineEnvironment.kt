@@ -159,6 +159,7 @@ class AlpineEnvironment private constructor(private val context: Context) {
         fdsec = File(libDir, Fdsec.LIBRARY).path,
         fdshm = File(libDir, Fdshm.LIBRARY).path,
         fdv4l2 = File(libDir, Fdv4l2.LIBRARY).path,
+        fduevent = File(libDir, Fdv4l2.UEVENT_LIBRARY).path,
         fdstatx = File(libDir, Fdstatx.LIBRARY).path.takeIf { statxLibraryNeeded },
     )
 
