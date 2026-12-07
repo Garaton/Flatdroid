@@ -86,10 +86,10 @@ object ScrollMeter {
 
     /**
      * How many rows (or columns) the content moved from [before] to [after] (profiles of [rows]
-     * lines): up (or left) when [up] (scrolled down or right), by [min] to [max] lines. Null when a move of [max] couldn't line up (too much of the
-     * content would be gone), or when no move in that range lines the two
-     * up clearly better than any other (the content changed otherwise, or repeats itself, as lines
-     * that look alike do), so a doubtful match never counts.
+     * lines): up (or left) when [up] (scrolled down or right), by [min] to [max] lines. Null when a
+     * move of [max] couldn't line up (too much of the content would be gone), or when no move in
+     * that range lines the two up clearly better than any other (the content changed otherwise, or
+     * repeats itself, as lines that look alike do), so a doubtful match never counts.
      *
      * Only the part that scrolls is compared ([Area]). First every move on every fourth row; then, on
      * every row, around the best and around the best other match.

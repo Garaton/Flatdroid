@@ -27,8 +27,9 @@ import java.util.concurrent.TimeUnit
 /**
  * Flatdroid's side of [ImageService]: binds it when a picture needs it, keeps it for [IDLE_MS]
  * after the last one, or not at all once the screen that needed it is left ([release]) (Android
- * then ends its process), and ends it at once when a call takes too long. Pictures go there and back through pipes: the helper sees nothing else. Calls block, so
- * they are made off the main thread (where the connection arrives); there they get null.
+ * then ends its process), and ends it at once when a call takes too long. Pictures go there and
+ * back through pipes: the helper sees nothing else. Calls block, so they are made off the main
+ * thread (where the connection arrives); there they get null.
  */
 object IsolatedImages {
     /** Calls at once, which the helper decodes on as many threads. */

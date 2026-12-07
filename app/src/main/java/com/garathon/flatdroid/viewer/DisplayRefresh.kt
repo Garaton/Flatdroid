@@ -19,7 +19,10 @@ object DisplayRefresh {
     /** A display mode: its size and refresh (per second). */
     data class Mode(val id: Int, val width: Int, val height: Int, val refresh: Float)
 
-    /** The frame rates offered: [BASE_RATES] up to the display's fastest of [refreshRates] (60 when unknown), its faster ones and its fastest, and [selected]. */
+    /**
+     * The frame rates offered: [BASE_RATES] up to the display's fastest of [refreshRates] (60 when
+     * unknown), its faster ones and its fastest, and [selected].
+     */
     fun frameRates(refreshRates: List<Int>, selected: Int): List<Int> {
         val fastest = refreshRates.maxOrNull() ?: 60
         return (BASE_RATES.filter { it <= fastest } + refreshRates.filter { it > BASE_RATES.last() } + fastest + selected).distinct().sorted()

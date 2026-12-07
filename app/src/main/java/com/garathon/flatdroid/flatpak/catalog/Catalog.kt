@@ -109,16 +109,16 @@ object Catalog {
         return File(env.flatpakDir, "appstream/flathub/${env.arch}/active")
     }
 
+    /** Whether Flatpak has downloaded Flathub's catalog (a refresh did, or an install from Flathub). */
+    fun isDownloaded(context: Context): Boolean = File(source(context), APPSTREAM).isFile
+
     /**
      * Which catalog the index must come from: Flatpak's version of it (the commit `active` points
      * to) and the languages it was read in.
      */
-    /** Whether Flatpak has downloaded Flathub's catalog (a refresh did, or an install from Flathub). */
-    fun isDownloaded(context: Context): Boolean = File(source(context), APPSTREAM).isFile
-
     private fun version(context: Context): String? {
+        if (!isDownloaded(context)) return null
         val active = source(context)
-        if (!File(active, APPSTREAM).isFile) return null
         val commit = runCatching { File(Os.readlink(active.path)).name }.getOrNull() ?: active.canonicalFile.name
         return "$commit|${languages().joinToString(",")}"
     }

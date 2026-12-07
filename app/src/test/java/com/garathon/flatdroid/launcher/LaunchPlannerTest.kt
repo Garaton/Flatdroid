@@ -98,14 +98,12 @@ class LaunchPlannerTest {
         File(files, "lib/browser").mkdirs()
         File(files, "lib/browser/${Gecko.LIBRARY}").writeText("")
         val plan = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = true, environment = mapOf("MOZ_DISABLE_RDD_SANDBOX" to "0"))))
-        assertTrue(plan.withoutBrowserSandbox)
         assertEquals("1", plan.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
         assertEquals("1", plan.environment["MOZ_DISABLE_UTILITY_SANDBOX"])
         // The user's own variables win.
         assertEquals("0", plan.environment["MOZ_DISABLE_RDD_SANDBOX"])
 
         val off = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = false)))
-        assertFalse(off.withoutBrowserSandbox)
         assertEquals(null, off.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
     }
 

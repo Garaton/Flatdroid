@@ -1,7 +1,7 @@
 diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
 --- a/src/extension/link2symlink/link2symlink.c
 +++ b/src/extension/link2symlink/link2symlink.c
-@@ -71,8 +71,25 @@
+@@ -71,8 +71,27 @@
  	 * Empty otherwise.  */
  	char removed_link[PATH_MAX];
  	char removed_intermediate[PATH_MAX];
@@ -18,6 +18,8 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 +		word_t name;
 +		dev_t dev;
 +		ino_t ino;
++		dev_t copy_dev;
++		ino_t copy_ino;
 +	} relink;
  } Link2SymlinkConfig;
  
@@ -27,17 +29,17 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  /**
   * Return the configuration of this @extension, allocating it first if
   * @allocate is true.  This function returns NULL if there's none.
-@@ -2627,6 +2644,9 @@
+@@ -2627,6 +2646,9 @@
  		remember_opened_link(extension, translated_path);
  }
  
 +static void remember_relink(Extension *extension, const char *proc_path,
-+			const struct stat *stats, word_t name);
++			const struct stat *stats, const struct stat *copy, word_t name);
 +
  /**
   * Handler for linkat(..., "/proc/X/fd/Y", ..., AT_SYMLINK_FOLLOW)
   *
-@@ -2638,7 +2658,8 @@
+@@ -2638,7 +2660,8 @@
   *   <0 if operation failed
   *      (Syscall should be marked as failed without further actions)
   */
@@ -47,12 +49,14 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  	/* Read source path, return if it doesn't belong to /proc  */
  	char proc_path[128];
  	ssize_t size = read_string(tracee, proc_path, peek_reg(tracee, CURRENT, SYSARG_2), sizeof(proc_path));
-@@ -2725,13 +2746,146 @@
+@@ -2725,13 +2748,160 @@
  		}
  	}
  
 -	/* Copy successful, nothing more to be done for this syscall  */
 +	/* Copy successful  */
++	struct stat copy;
++	bool copy_known = (fstat(target_fd, &copy) == 0);
  	close(source_fd);
  	close(target_fd);
 +
@@ -62,20 +66,21 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 +	 * QTemporaryFile::fileName()) would be read back empty.  When the
 +	 * descriptor is the tracee's own, it is reopened on the name once
 +	 * this syscall is done, c.f. relink_chained_exit().  */
-+	remember_relink(extension, proc_path, &stats, peek_reg(tracee, CURRENT, SYSARG_4));
++	if (copy_known)
++		remember_relink(extension, proc_path, &stats, &copy, peek_reg(tracee, CURRENT, SYSARG_4));
  	return 1;
  }
  
  /**
 + * Remember the descriptor of @tracee that @proc_path -- a host
 + * "/proc/<pid>/fd/<fd>" naming the file @stats describes -- names, its
-+ * offset and flags, to reopen it on the copy at @name -- the address of
-+ * a host path in the tracee's memory -- once linkat(2) is done.  Nothing
-+ * happens when the descriptor isn't the tracee's own, or when its
-+ * details can't be read.
++ * offset and flags, to reopen it on the copy @copy describes, at @name
++ * -- the address of a host path in the tracee's memory -- once
++ * linkat(2) is done.  Nothing happens when the descriptor isn't the
++ * tracee's own, or when its details can't be read.
 + */
 +static void remember_relink(Extension *extension, const char *proc_path,
-+			const struct stat *stats, word_t name)
++			const struct stat *stats, const struct stat *copy, word_t name)
 +{
 +	Tracee *tracee = TRACEE(extension);
 +	Link2SymlinkConfig *config;
@@ -125,6 +130,8 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 +	config->relink.name   = name;
 +	config->relink.dev    = stats->st_dev;
 +	config->relink.ino    = stats->st_ino;
++	config->relink.copy_dev = copy->st_dev;
++	config->relink.copy_ino = copy->st_ino;
 +}
 +
 +/**
@@ -154,6 +161,18 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 +}
 +
 +/**
++ * Whether descriptor @fd of @tracee is the file @dev and @ino name.
++ */
++static bool is_tracee_file(const Tracee *tracee, int fd, dev_t dev, ino_t ino)
++{
++	struct stat stats;
++	char path[64];
++
++	snprintf(path, sizeof(path), "/proc/%d/fd/%d", tracee->pid, fd);
++	return stat(path, &stats) == 0 && stats.st_dev == dev && stats.st_ino == ino;
++}
++
++/**
 + * Once the chained openat(2) of relink_sysexit() is done, put its
 + * descriptor in place of the one that was linked, at the same offset,
 + * and close it.  The linkat(2) succeeds either way: when the copy can't
@@ -163,8 +182,6 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 +{
 +	Tracee *tracee = TRACEE(extension);
 +	Link2SymlinkConfig *config = get_config(extension, false);
-+	struct stat own;
-+	char path[64];
 +	word_t opened;
 +
 +	if (config == NULL || config->relink.stage != RELINK_DUP)
@@ -176,17 +193,16 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 +		return;
 +
 +	/* Another thread may have closed the descriptor meanwhile, and
-+	 * its number gone to another file: leave that one alone.  */
-+	snprintf(path, sizeof(path), "/proc/%d/fd/%d", tracee->pid, config->relink.fd);
-+	if (stat(path, &own) != 0 || own.st_dev != config->relink.dev || own.st_ino != config->relink.ino) {
-+		register_chained_syscall(tracee, PR_close, opened, 0, 0, 0, 0, 0);
-+		force_chain_final_result(tracee, 0);
-+		return;
++	 * its number gone to another file: leave that one alone.  It may
++	 * also have put another file at the name, or another path in its
++	 * memory where the name was read from: only the copy replaces the
++	 * descriptor.  */
++	if (   is_tracee_file(tracee, config->relink.fd, config->relink.dev, config->relink.ino)
++	    && is_tracee_file(tracee, (int) opened, config->relink.copy_dev, config->relink.copy_ino)) {
++		register_chained_syscall(tracee, PR_dup3, opened, config->relink.fd,
++					(config->relink.flags & O_CLOEXEC) ? O_CLOEXEC : 0, 0, 0, 0);
++		register_chained_syscall(tracee, PR_lseek, config->relink.fd, config->relink.offset, SEEK_SET, 0, 0, 0);
 +	}
-+
-+	register_chained_syscall(tracee, PR_dup3, opened, config->relink.fd,
-+				(config->relink.flags & O_CLOEXEC) ? O_CLOEXEC : 0, 0, 0, 0);
-+	register_chained_syscall(tracee, PR_lseek, config->relink.fd, config->relink.offset, SEEK_SET, 0, 0, 0);
 +	register_chained_syscall(tracee, PR_close, opened, 0, 0, 0, 0, 0);
 +	force_chain_final_result(tracee, 0);
 +}
@@ -195,7 +211,7 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
   * Handler for this @extension.  It is triggered each time an @event
   * occurred.  See ExtensionEvent for the meaning of @data1 and @data2.
   */
-@@ -2883,7 +3037,7 @@
+@@ -2883,7 +3053,7 @@
  			 * Handle linkat(..., "/proc/X/fd/Y", ..., AT_SYMLINK_FOLLOW)
  			 */
  			if (peek_reg(tracee, CURRENT, SYSARG_5) & AT_SYMLINK_FOLLOW) {
@@ -204,7 +220,7 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  				if (status < 0)
  					return status;
  				if (status == 1) {
-@@ -2922,6 +3076,8 @@
+@@ -2922,6 +3092,8 @@
  	}
  
  	case SYSCALL_EXIT_END: {
@@ -213,7 +229,7 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  		return handle_sysexit_end(extension);
  	}
  
-@@ -2930,6 +3086,11 @@
+@@ -2930,6 +3102,11 @@
  		word_t sysnum = get_sysnum(tracee, ORIGINAL);
  		word_t chained_sysnum = get_sysnum(tracee, CURRENT);
  

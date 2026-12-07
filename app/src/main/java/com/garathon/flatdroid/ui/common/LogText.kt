@@ -4,7 +4,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -25,17 +26,23 @@ import androidx.compose.ui.text.font.FontFamily
  * selected, and the selection stays where it was. The field scrolls itself with [scroll] (give
  * it a bounded height), so a long press selects in place. A selection's end dragged past the
  * top or bottom scrolls the log along with it, which the field doesn't do itself.
+ *
+ * The text is laid out and drawn whole: a few hundred thousand characters hold the main thread
+ * for seconds on a slow phone, so a long log is shown by its end ([LogTail]). It isn't kept
+ * through a restart of the screen (the log comes back from where it is kept).
  */
 @Composable
 fun LogText(text: String, scroll: ScrollState, modifier: Modifier = Modifier) {
-    val state = rememberTextFieldState(text)
+    val state = remember { TextFieldState(text) }
     LaunchedEffect(text) {
         val shown = state.text
         if (shown.toString() == text) return@LaunchedEffect
+        // A log grows at its end and loses lines at its start: the selection moves with the text it is on.
+        val dropped = droppedLines(shown, text)
         state.edit {
-            // A log only grows: the new lines go on the end, leaving the selection alone.
-            if (text.startsWith(shown)) {
-                append(text, shown.length, text.length)
+            if (dropped != null) {
+                delete(0, dropped)
+                append(text, length, text.length)
             } else {
                 val (start, end) = selection.start to selection.end
                 replace(0, length, text)
@@ -94,3 +101,43 @@ fun FollowEnd(scroll: ScrollState, key: Any?, key2: Any? = null) {
 }
 
 private const val END_SLACK_PX = 8
+
+/**
+ * How many characters at the start of [shown], whole lines, [text] no longer has, when the rest of
+ * [shown] starts [text] (lines went at the start and maybe came at the end); null when it doesn't.
+ */
+internal fun droppedLines(shown: CharSequence, text: String): Int? {
+    val old = shown.toString()
+    var start = 0
+    while (true) {
+        if (text.regionMatches(0, old, start, old.length - start)) return start
+        val next = old.indexOf('\n', start)
+        if (next < 0) return null
+        start = next + 1
+    }
+}
+
+/**
+ * The end of a log, as much as [LogText] shows at once: its last lines, at most [maxLines] and
+ * [maxChars] characters (a longer last line is cut at its start). [hidden] lines came before.
+ */
+class LogTail(val text: String, val hidden: Int) {
+    companion object {
+        /** Lines laid out in about a tenth of a second on a slow phone (verify). */
+        const val MAX_LINES = 300
+        const val MAX_CHARS = 16_000
+
+        fun of(lines: List<String>, maxLines: Int = MAX_LINES, maxChars: Int = MAX_CHARS): LogTail {
+            var first = lines.size
+            var chars = 0
+            while (first > 0 && lines.size - first < maxLines) {
+                val next = lines[first - 1].length + 1
+                if (chars + next > maxChars && first < lines.size) break
+                chars += next
+                first--
+            }
+            val text = lines.subList(first, lines.size).joinToString("\n")
+            return LogTail(if (text.length > maxChars) text.substring(text.length - maxChars) else text, first)
+        }
+    }
+}

@@ -27,14 +27,10 @@
  * straight to the kernel. Known misses: static binaries, system call instructions of a
  * program's own, and the C library's own internal closes (fclose of a stream opened on a device).
  *
- * Also socket(): Android refuses apps the kernel's device event socket (NETLINK_KOBJECT_UEVENT,
- * EACCES), and eudev's udev_monitor_new_from_netlink() then gives no monitor, which programs
- * watching for new cameras use unchecked (they crash in udev_monitor_enable_receiving). A
- * refused one becomes a routing netlink socket, which carries no device events: the monitor
- * exists and stays quiet (no camera comes or goes). libusb gets no context without a monitor,
- * which scanner backends then use unchecked too. Apps without cameras in device mode get that
- * socket() alone (fduevent.c): the wrappers here make raw system calls, so open, openat, close and
- * fcntl aren't cancellation points while this library is loaded.
+ * Also socket(), with the device event socket's stand-in (fduevent.h): programs watching for new
+ * cameras get a monitor that stays quiet (no camera comes or goes). Apps without cameras in device
+ * mode get that socket() alone (fduevent.c): the wrappers here make raw system calls, so open,
+ * openat, close and fcntl aren't cancellation points while this library is loaded.
  *
  * No C library, like fdsec and fdshm: raw system calls, so one library loads into any root's
  * programs. Only errno is the program's own (__errno_location, which glibc and musl export).
@@ -55,6 +51,8 @@
 #endif
 #include <stdarg.h>
 #include <stddef.h>
+
+#include "fduevent.h"
 
 #ifndef CONFIG
 #define CONFIG "/.flatdroid/cameras"
@@ -83,30 +81,6 @@
 extern int *__errno_location(void);
 
 /* ---------- system calls ---------- */
-
-static long syscall6(long n, long a, long b, long c, long d, long e, long f)
-{
-#if defined(__aarch64__)
-    register long x8 __asm__("x8") = n;
-    register long x0 __asm__("x0") = a;
-    register long x1 __asm__("x1") = b;
-    register long x2 __asm__("x2") = c;
-    register long x3 __asm__("x3") = d;
-    register long x4 __asm__("x4") = e;
-    register long x5 __asm__("x5") = f;
-    __asm__ volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory");
-    return x0;
-#elif defined(__x86_64__)
-    long ret;
-    register long r10 __asm__("r10") = d;
-    register long r8 __asm__("r8") = e;
-    register long r9 __asm__("r9") = f;
-    __asm__ volatile("syscall" : "=a"(ret) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
-    return ret;
-#else
-#error "unsupported architecture"
-#endif
-}
 
 #define sys1(n, a) syscall6(n, (long)(a), 0, 0, 0, 0, 0)
 #define sys2(n, a, b) syscall6(n, (long)(a), (long)(b), 0, 0, 0, 0)
@@ -1324,16 +1298,7 @@ static void *map_call(void *addr, unsigned long len, int prot, int flags, int fd
     return (void *)result(syscall6(__NR_mmap, (long)addr, (long)len, prot, flags, fd, offset));
 }
 
-#ifndef AF_NETLINK
-#define AF_NETLINK 16
-#endif
-
-static int socket_call(int domain, int type, int protocol)
-{
-    long fd = sys3(__NR_socket, domain, type, protocol);
-    if (fd == -EACCES && domain == AF_NETLINK && protocol == NETLINK_KOBJECT_UEVENT) fd = sys3(__NR_socket, domain, type, NETLINK_ROUTE);
-    return (int)result(fd);
-}
+static int socket_call(int domain, int type, int protocol) { return (int)result(uevent_socket(domain, type, protocol)); }
 
 V int socket(int domain, int type, int protocol) { return socket_call(domain, type, protocol); }
 

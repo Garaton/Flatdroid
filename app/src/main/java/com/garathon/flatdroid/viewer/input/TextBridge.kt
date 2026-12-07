@@ -250,17 +250,27 @@ class TextBridge(
         b = b.coerceIn(0, mirror.length)
         val before = mirror.substring((a - beforeLength).coerceAtLeast(0), a)
         val after = mirror.substring(b, (b + afterLength).coerceAtMost(mirror.length))
-        if (before.isEmpty() && after.isEmpty()) {
-            // The copy is empty while the cursor is unsure: the app's own keys delete.
-            if (sync.unsure) {
+        // More than the copy holds, around a cursor with nothing composed: the app's text goes on
+        // past the copy (GTK 3 tells only the cursor's line, so a line's start is the copy's), or
+        // the copy is empty while the cursor is unsure. The app's own Backspace and Delete keys
+        // delete, as a hardware keyboard's: as many as the copy's characters, and one for each
+        // character beyond it.
+        if ((before.length < beforeLength || after.length < afterLength) && composingStart() < 0 && a == b) {
+            val back = before.codePointCount(0, before.length) + (beforeLength - before.length).coerceAtLeast(0)
+            val forward = after.codePointCount(0, after.length) + (afterLength - after.length).coerceAtLeast(0)
+            // Unsure, the copy already waits for the app: the keys are the bridge's own. Otherwise
+            // they go as any key does, and the copy waits for where the app's cursor went ([letGo]).
+            val own = sync.unsure
+            if (own) {
                 sync.keysSent()
                 ownKeys = true
-                repeat(beforeLength.coerceIn(0, MAX_MOVES)) { keys.tap(Keysyms.BACKSPACE) }
-                repeat(afterLength.coerceIn(0, MAX_MOVES)) { keys.tap(Keysyms.DELETE) }
-                ownKeys = false
             }
+            repeat(back.coerceIn(0, MAX_MOVES)) { keys.tap(Keysyms.BACKSPACE) }
+            repeat(forward.coerceIn(0, MAX_MOVES)) { keys.tap(Keysyms.DELETE) }
+            if (own) ownKeys = false
             return true
         }
+        if (before.isEmpty() && after.isEmpty()) return true
         // The composing text stays shown (an edit without it would end it). A word taken up is
         // deleted with the rest, then shown as composing.
         val (wordBefore, wordAfter) = takeUpEdit()

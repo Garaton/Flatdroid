@@ -157,8 +157,6 @@ data class LaunchPlan(
     val usrLinks: List<String>,
     /** Electron or a Chromium browser, started without zypak or cobalt ([Electron]). */
     val isElectron: Boolean,
-    /** A Gecko browser started without its own sandbox ([LaunchOptions.withoutBrowserSandbox]). */
-    val withoutBrowserSandbox: Boolean = false,
     /** Flatdroid's zypak for [HostDirs.zypakStandIn] ([Electron.zypakStandIn]); null when the app starts by its binary. */
     val zypakStandIn: String? = null,
     /** The session is labwc's instead of Xvnc's: the app takes Wayland, runs in a terminal, or is an X11 app on Xwayland ([xwaylandApp]). */
@@ -418,7 +416,6 @@ class LaunchPlanner(
                 // Alpine's /bin, /lib and /sbin are folders of their own, bound beside /usr.
                 usrLinks = if (alpine != null) emptyList() else USR_LINKS.filter { File(runtime.files, it).exists() },
                 isElectron = isElectron,
-                withoutBrowserSandbox = gecko,
                 zypakStandIn = zypakStandIn,
                 wayland = waylandSession,
                 xwayland = xwayland,

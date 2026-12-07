@@ -155,7 +155,7 @@ val libraryTasks = architectures.keys.associateWith { abi ->
         script = rootProject.file("native/build-libraries.sh")
         // Each library's folder: its sources and build script, without the host tests.
         sources.from(rootProject.fileTree("native") {
-            include("fd*/build.sh", "fd*/*.c")
+            include("fd*/build.sh", "fd*/*.c", "fd*/*.h")
             exclude("fd*/*-test.c", "fd*/*-nostatx.c")
         })
         ndkDirectory = androidComponents.sdkComponents.ndkDirectory

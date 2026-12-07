@@ -39,6 +39,17 @@ import com.garathon.flatdroid.ui.common.LogText
 import com.garathon.flatdroid.ui.common.rememberFlathubLinksAllowed
 import kotlinx.coroutines.launch
 import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.pluralStringResource
+import com.garathon.flatdroid.ui.common.IconAction
+import com.garathon.flatdroid.ui.common.LogTail
 
 /** A download is about to start on a metered connection (mobile data, mostly): the user decides, or it waits for Wi-Fi ([onWait]). */
 @Composable
@@ -253,18 +264,33 @@ fun UseLaunchDialog(sensor: Sensor, appName: String, onAnswer: (allow: Boolean) 
     )
 }
 
-/** Output lines, selectable so they can be copied into a bug report. */
+/**
+ * Output lines, selectable so they can be copied into a bug report. Only the log's end is shown
+ * ([LogTail]): Copy all copies the whole log.
+ */
 @Composable
 fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val tail = remember(lines) { LogTail.of(lines) }
     // Opens at the end, where the latest output is.
     LaunchedEffect(Unit) { scroll.scrollTo(scroll.maxValue) }
     FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            LogText(lines.joinToString("\n").ifEmpty { "—" }, scroll, Modifier.heightIn(max = 480.dp))
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (tail.hidden > 0) pluralStringResource(R.plurals.log_hidden_lines, tail.hidden, tail.hidden) else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconAction(Icons.Filled.ContentCopy, R.string.log_copy_all, { copyLog(context, title, lines) })
+                }
+                LogText(tail.text.ifEmpty { "—" }, scroll, Modifier.heightIn(max = 480.dp))
+            }
         },
         dismissButton = {
             Row {
@@ -277,3 +303,20 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
         scrollText = false,
     )
 }
+
+/**
+ * The whole log on Android's clipboard, or as much of its end as fits: Android takes about 1 MB
+ * at most through it ([MAX_COPY_CHARS]).
+ */
+private fun copyLog(context: Context, label: String, lines: List<String>) {
+    val text = lines.joinToString("\n").let { if (it.length > MAX_COPY_CHARS) it.substring(it.length - MAX_COPY_CHARS) else it }
+    try {
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+    } catch (_: RuntimeException) {
+        Toast.makeText(context, R.string.viewer_copy_too_large, Toast.LENGTH_LONG).show()
+    }
+}
+
+/** Two bytes a character in the clipboard's transaction, with room to spare under its 1 MB. */
+private const val MAX_COPY_CHARS = 200_000
+

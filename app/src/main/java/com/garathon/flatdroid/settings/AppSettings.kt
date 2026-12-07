@@ -500,7 +500,8 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
          * app can reach left as they are on this device ([local], its current file, or null for
          * none): whole /dev (with Binder), all of shared storage, the microphone and camera without
          * asking, the network, the clipboard, the system call filter, its home, its environment, its
-         * launch arguments and a browser's own sandbox. A shared settings file can't turn them on. The usage statistics stay as they are too.
+         * launch arguments and a browser's own sandbox. A shared settings file can't turn them on.
+         * The usage statistics stay as they are too.
          */
         fun imported(imported: ByteArray, local: ByteArray?): ByteArray {
             fun widensReach(key: String) =

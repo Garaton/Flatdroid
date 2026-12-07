@@ -87,8 +87,9 @@ object SessionScript {
     const val GUEST_XWAYLAND = "$GUEST_VNC_DIR/xwayland"
 
     /**
-     * Xwayland as labwc starts it, on Mesa (labwc's stand-ins, [Fdgl], would stop it), without MIT-SHM: the app and the helpers run in separate proots,
-     * whose emulated SysV shared memory they can't share (Xvnc runs without it for the same reason).
+     * Xwayland as labwc starts it, on Mesa (labwc's stand-ins, [Fdgl], would stop it), without
+     * MIT-SHM: the app and the helpers run in separate proots, whose emulated SysV shared memory
+     * they can't share (Xvnc runs without it for the same reason).
      * Only clients with the session's cookie ([GuestPaths.X_AUTHORITY]) get in: wlroots also
      * listens on an abstract socket, which `-nolisten local` can't drop, as it isn't Xwayland's own.
      */
