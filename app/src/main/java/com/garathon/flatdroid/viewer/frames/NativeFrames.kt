@@ -32,9 +32,17 @@ import java.io.InputStream
  * alone, and is ordinary rendering to Android, so the system's frame-based CPU boosts still see
  * the app working (frames handed to the compositor without a queue lost them: measured, the
  * session's processes moved to slow cores). Nothing is shown until [useSurface]. Android 10 and later.
+ *
+ * From Android 11 the surface asks for [frameRate]: a display that lowers its refresh when not
+ * touched (to 60 on a 120 Hz one) otherwise caps updates there. Android counts the request only
+ * while the surface gets frames, so a still picture keeps the slower refresh (verify both on such
+ * a display).
  */
 @RequiresApi(Build.VERSION_CODES.Q)
-class NativeFrames private constructor(private val descriptor: ParcelFileDescriptor?) : PixelSink, FrameDrawer, SharedFrame {
+class NativeFrames private constructor(
+    private val descriptor: ParcelFileDescriptor?,
+    private val frameRate: Int,
+) : PixelSink, FrameDrawer, SharedFrame {
     /** The connection read from; -1 for frames the compositor copies into shared memory ([share]). */
     private val fd = descriptor?.fd ?: -1
 
@@ -162,7 +170,11 @@ class NativeFrames private constructor(private val descriptor: ParcelFileDescrip
             control.release()
             return false
         }
-        SurfaceControl.Transaction().setVisibility(control, true).setLayer(control, 1).apply()
+        val showing = SurfaceControl.Transaction().setVisibility(control, true).setLayer(control, 1)
+        if (frameRate > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            showing.setFrameRate(control, frameRate.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
+        showing.apply()
         this.control = control
         this.surface = queue
         // What there is so far, unless an update is being read (its post then shows all of it).
@@ -200,17 +212,17 @@ class NativeFrames private constructor(private val descriptor: ParcelFileDescrip
 
     companion object {
         /** A [NativeFrames] reading [socket], or null where it can't run (the caller checks for Android 10). */
-        fun open(socket: LocalSocket): NativeFrames? {
+        fun open(socket: LocalSocket, frameRate: Int): NativeFrames? {
             return runCatching {
                 System.loadLibrary("fdview")
-                NativeFrames(ParcelFileDescriptor.dup(socket.fileDescriptor))
+                NativeFrames(ParcelFileDescriptor.dup(socket.fileDescriptor), frameRate)
             }.onFailure { DebugLog.w { "Viewer: no native frames: $it" } }.getOrNull()
         }
 
         /** A [NativeFrames] the compositor copies into ([share]), or null where it can't run. */
-        fun shared(): NativeFrames? = runCatching {
+        fun shared(frameRate: Int): NativeFrames? = runCatching {
             System.loadLibrary("fdview")
-            NativeFrames(null)
+            NativeFrames(null, frameRate)
         }.onFailure { DebugLog.w { "Viewer: no native frames: $it" } }.getOrNull()
 
         @JvmStatic private external fun readByte(fd: Int, frame: Long): Int

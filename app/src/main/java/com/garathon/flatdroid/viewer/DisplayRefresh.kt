@@ -10,7 +10,8 @@ import kotlin.math.roundToInt
  * The phone display's refresh rates, for the frame rate setting
  * ([com.garathon.flatdroid.settings.UserSettings.chosenFrameRate]): the rates it offers, and the
  * display mode the viewer asks for when a session sends more frames than the display shows now.
- * Android otherwise picks the refresh itself, often 60 on a faster display.
+ * Android otherwise picks the refresh itself, often 60 on a faster display. From Android 11 the
+ * viewer's frames also ask for the frame rate (NativeFrames), which lasts past this.
  */
 object DisplayRefresh {
     /** Offered on every display (up to its fastest refresh), below the display's own faster ones. */

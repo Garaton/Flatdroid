@@ -449,6 +449,14 @@
     <string name="settings_frame_rate_hint">Up to how many frames a second apps show. More is smoother but significantly increases CPU usage.</string>
     <string name="settings_custom_frame_rate">Custom frame rate</string>
     <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides the frame rate above, even past the screen\'s refresh rate. Clear this field to go back to it.</string>
+    <string name="settings_profiler">Profiler</string>
+    <string name="settings_profiler_hint">Adds a button to the viewer\'s bar that shows updates a second, then the CPU and memory of the app and its helpers. Reading them costs some CPU while shown.</string>
+    <string name="viewer_profiler">Profiler</string>
+    <string name="profiler_updates">%1$d updates/s, %2$d shown/s</string>
+    <string name="profiler_app">App</string>
+    <string name="profiler_helpers">Helpers</string>
+    <string name="profiler_flatdroid">Flatdroid</string>
+    <string name="profiler_unreadable">unreadable</string>
     <string name="settings_gpu_runtimes">Install GPU runtimes</string>
     <string name="settings_gpu_runtimes_hint">Lets Flatpak install vendor GPU and video decoding runtimes (NVIDIA, VAAPI) with apps. Flatdroid renders in software and doesn\'t use them, off saves space. Turning this off removes these runtimes.</string>
     <string name="developer_setting">Developer setting</string>

@@ -328,6 +328,11 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
             isError = !s.draft.customFrameRateValid,
             developer = true,
         )
+        SwitchRow(
+            s.settings.profiler, { v -> s.editSettings { copy(profiler = v) } },
+            stringResource(R.string.settings_profiler), stringResource(R.string.settings_profiler_hint),
+            developer = true,
+        )
     }
 }
 

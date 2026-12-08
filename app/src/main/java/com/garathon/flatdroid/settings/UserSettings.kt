@@ -6,6 +6,7 @@ import com.garathon.flatdroid.camera.ScreenStreamer
 import com.garathon.flatdroid.flatpak.tasks.FlatpakCommands
 import com.garathon.flatdroid.session.AlpineShellUser
 import com.garathon.flatdroid.util.io.writeTextAtomically
+import com.garathon.flatdroid.viewer.profiler.ProfilerView
 import java.io.File
 import java.io.StringWriter
 import java.util.Properties
@@ -85,6 +86,10 @@ data class UserSettings(
     val chosenFrameRate: Int = DEFAULT_FRAME_RATE,
     /** Developer setting: the frame rate, overriding [chosenFrameRate] and the display's limit; null when not set. */
     val customFrameRate: Int? = null,
+    /** Developer setting: the viewer's bar has the profiler's button ([showsProfiler]). */
+    val profiler: Boolean = false,
+    /** What the profiler shows, kept from the last viewer so the next one opens the same. */
+    val profilerView: ProfilerView = ProfilerView.OFF,
     /** Developer setting: let Flatpak install vendor GPU runtimes (masked otherwise; see [commands]). */
     val installGpuRuntimes: Boolean = false,
     /** Developer setting: the audio player's buffer in milliseconds; null for [DEFAULT_AUDIO_LATENCY_MS]. */
@@ -160,6 +165,9 @@ data class UserSettings(
      * no faster than it shows (settings can come from another device). The developer setting counts
      * only while developer options are on, and isn't limited.
      */
+    /** The profiler's button is in the viewer's bar: a developer setting, off with developer options. */
+    val showsProfiler: Boolean get() = developerOptions && profiler
+
     fun frameRateFor(fastestRefresh: Int): Int =
         if (developerOptions && customFrameRate != null) customFrameRate else minOf(chosenFrameRate, fastestRefresh).coerceAtLeast(1)
 
@@ -258,6 +266,8 @@ class UserSettingsStore(private val file: File) {
             chosenFrameRate = props.getProperty(KEY_FRAME_RATE)?.toIntOrNull()?.takeIf { it in UserSettings.CUSTOM_FRAME_RATES }
                 ?: if (props.getProperty(KEY_FRAME_RATE_60) == "true") 60 else UserSettings.DEFAULT_FRAME_RATE,
             customFrameRate = props.getProperty(KEY_CUSTOM_FRAME_RATE)?.toIntOrNull()?.takeIf { it in UserSettings.CUSTOM_FRAME_RATES },
+            profiler = props.getProperty(KEY_PROFILER) == "true",
+            profilerView = ProfilerView.of(props.getProperty(KEY_PROFILER_VIEW)),
             installGpuRuntimes = props.getProperty(KEY_GPU_RUNTIMES) == "true",
             customAudioLatencyMs = props.getProperty(KEY_AUDIO_LATENCY)?.toIntOrNull()?.takeIf { it in UserSettings.AUDIO_LATENCIES_MS },
             lowLatencyAudio = props.getProperty(KEY_LOW_LATENCY_AUDIO) == "true",
@@ -319,6 +329,8 @@ class UserSettingsStore(private val file: File) {
         settings.vncViewer?.let { props.setProperty(KEY_VNC_VIEWER, it) }
         if (settings.chosenFrameRate != UserSettings.DEFAULT_FRAME_RATE) props.setProperty(KEY_FRAME_RATE, settings.chosenFrameRate.toString())
         settings.customFrameRate?.let { props.setProperty(KEY_CUSTOM_FRAME_RATE, it.toString()) }
+        if (settings.profiler) props.setProperty(KEY_PROFILER, "true")
+        if (settings.profilerView != ProfilerView.OFF) props.setProperty(KEY_PROFILER_VIEW, settings.profilerView.key)
         if (settings.installGpuRuntimes) props.setProperty(KEY_GPU_RUNTIMES, "true")
         settings.customAudioLatencyMs?.let { props.setProperty(KEY_AUDIO_LATENCY, it.toString()) }
         if (settings.lowLatencyAudio) props.setProperty(KEY_LOW_LATENCY_AUDIO, "true")
@@ -379,6 +391,8 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_FRAME_RATE_60 = "vnc.frameRate60"
         private const val KEY_FRAME_RATE = "display.frameRate"
         private const val KEY_CUSTOM_FRAME_RATE = "vnc.frameRate"
+        private const val KEY_PROFILER = "display.profiler"
+        private const val KEY_PROFILER_VIEW = "display.profilerView"
         private const val KEY_GPU_RUNTIMES = "flatpak.gpuRuntimes"
         private const val KEY_AUDIO_LATENCY = "audio.latencyMs"
         private const val KEY_LOW_LATENCY_AUDIO = "audio.lowLatency"
