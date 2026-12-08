@@ -84,6 +84,25 @@ class ScrollSpeed(saved: String? = null) {
     private fun plausible(share: Float) = share in 1 / PLAUSIBLE..PLAUSIBLE
 
     companion object {
+        /**
+         * Where an app's speed is kept: by app and display, as one app scrolls a different distance
+         * a step on Wayland, on Xwayland ([xwayland]: an X11 app in a Wayland session) and on the
+         * standalone X server.
+         */
+        fun key(appId: String, wayland: Boolean, xwayland: Boolean) =
+            "$appId.${if (!wayland) "x11" else if (xwayland) "xwayland" else "wayland"}"
+
+        /**
+         * The speed kept under [key] (read through [saved]), or for an app on Xwayland without one,
+         * the speed kept under its Wayland key before the two were apart, learnt again from there
+         * (an app with Force X11 shared it with its Wayland runs).
+         */
+        fun load(key: String, saved: (String) -> String?): ScrollSpeed {
+            saved(key)?.let { return ScrollSpeed(it) }
+            if (!key.endsWith(".xwayland")) return ScrollSpeed()
+            return saved(key.removeSuffix(".xwayland") + ".wayland")?.let { ScrollSpeed(it).unsettled() } ?: ScrollSpeed()
+        }
+
         /** Measurements in a row that settle the speed when they agree within [AGREE] of it. */
         const val SETTLE_COUNT = 3
         const val AGREE = 0.15f

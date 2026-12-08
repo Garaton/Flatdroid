@@ -687,6 +687,9 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 velocity?.addMovement(event)
                 // A notch's worth of the framebuffer, at the current zoom: the content follows the finger.
                 setScrollSteps()
+                // Only in steps: moves apart from them keep apps scrolling. Wheel notches come with
+                // the pointer's place in the same event, and a move between them ends Gecko's scroll.
+                gestures.pointerFollowsScroll = connection.scrollsInSteps
                 gestures.down(event.x, event.y)
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
@@ -1033,12 +1036,22 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private var hoverY = -1
 
     override fun hover(x: Float, y: Float) {
-        if (steering) return
+        hoverTo(x, y)
+    }
+
+    override fun scrollHover(x: Float, y: Float) {
+        if (hoverTo(x, y)) connection.primeScroll()
+    }
+
+    /** [hover]; true if the pointer was sent somewhere new. */
+    private fun hoverTo(x: Float, y: Float): Boolean {
+        if (steering) return false
         val (rx, ry) = remote(x, y)
-        if (rx == hoverX && ry == hoverY) return
+        if (rx == hoverX && ry == hoverY) return false
         hoverX = rx; hoverY = ry
         flushRelease()
         connection.pointer(mouseButtons, rx, ry)
+        return true
     }
 
     // ---- Keyboard

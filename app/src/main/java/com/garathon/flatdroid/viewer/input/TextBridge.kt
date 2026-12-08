@@ -47,6 +47,13 @@ class TextBridge(
     private var takenUp = false
     /** Keys sent by the bridge itself, whose answer it already waits for ([setSelection]). */
     private var ownKeys = false
+    /** The keyboard's Enter is on its way to the app ([commitText]). */
+    private var sendingEnter = false
+    /**
+     * What the app is unsure of came from the keyboard's own Enter: the cursor went to a line's
+     * start, so the keyboard keeps its suggestions ([waiting]).
+     */
+    private var entered = false
     /**
      * The app tells its text ([TextField.textKnown]). When it doesn't, the copy holds only what the
      * keyboard typed since the cursor last moved, the app's answers are left out, and what is
@@ -98,9 +105,11 @@ class TextBridge(
     /**
      * The keyboard is to offer no suggestions, as any would be for a place that may be wrong: the
      * app hasn't told yet where its cursor went, or (in an app that doesn't tell its text) a tap
-     * moved it and nothing was typed since.
+     * moved it and nothing was typed since. Not after the keyboard's own Enter ([entered]): a new
+     * line starts a word, and restarting the keyboard there twice dropped the keys typed meanwhile
+     * (Enters and letters, typed fast in a GTK 3 editor).
      */
-    val waiting: Boolean get() = if (textKnown) sync.unsure else tapped
+    val waiting: Boolean get() = if (textKnown) sync.unsure && !entered else tapped
 
     /** The app told a selection, which the copy shows. */
     val selected: Boolean get() = textKnown && !sync.unsure && Selection.getSelectionStart(mirror) != Selection.getSelectionEnd(mirror)
@@ -110,6 +119,9 @@ class TextBridge(
     val selectionEnd: Int get() = max(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror)).coerceAtLeast(0)
 
     override fun getEditable(): Editable = mirror
+
+    /** No capitals while the app hasn't told where its cursor is: the empty copy would read as a field's start. */
+    override fun getCursorCapsMode(reqModes: Int): Int = if (textKnown && sync.unsure) 0 else super.getCursorCapsMode(reqModes)
 
     /** The app reported its field: the copy follows when the report tells the app's state now ([FieldSync]). */
     fun appChanged(field: TextField) {
@@ -164,7 +176,9 @@ class TextBridge(
         // A keyboard's Enter, as text: the app takes it as a key (a single-line field acts on it).
         if (committed == "\n" && (composing().isEmpty() || takenUp)) {
             finishComposing()
+            sendingEnter = true
             keys.tap(Keysyms.RETURN)
+            sendingEnter = false
             report()
             return true
         }
@@ -211,6 +225,13 @@ class TextBridge(
      * the cursor, with nothing selected: the app can delete only around its cursor.
      */
     override fun setComposingRegion(start: Int, end: Int): Boolean {
+        // Past the copy's end: the keyboard hasn't seen the copy start over yet (after its own
+        // Enter, it marked its word where the line before would have put it). Finishing what is
+        // composed there would type it twice, once here and once by the keyboard's next commit.
+        if (max(start, end) > mirror.length) {
+            report()
+            return false
+        }
         val from = min(start, end).coerceIn(0, mirror.length)
         val to = max(start, end).coerceIn(0, mirror.length)
         // Already what it composes.
@@ -339,6 +360,7 @@ class TextBridge(
      */
     fun letGo(tap: Boolean, press: FieldSync.Press) {
         if (ownKeys) return
+        entered = sendingEnter
         if (composingStart() >= 0) finishComposing()
         if (textKnown) {
             sync.letGo(appState(), press)

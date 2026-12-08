@@ -21,10 +21,10 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.ArrayDeque
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -262,7 +262,7 @@ class WaylandClient(
     private val onTextField: ((TextField?) -> Unit)? = null,
 ) {
     private val socket = LocalSocket()
-    private val sender: ExecutorService = Executors.newSingleThreadExecutor()
+    private val sender: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     /**
      * Reads the app's copies ([onCopied]), one at a time: a thread only while there is one to read,
      * ended 10 s after the last.
@@ -347,6 +347,15 @@ class WaylandClient(
     private var inputMethod = 0
     /** How many of the input method's `done` events came: each commit names it. */
     private var methodDone = 0
+    /** How many times a field was focused: an edit is sent again only to its own field. */
+    private var methodActivations = 0
+    /** The keyboard's edit sent last, until the compositor tells it read it ([confirm]), and the input held since. */
+    private var unconfirmed: Edit? = null
+    private val heldInput = ArrayDeque<Held>()
+    /** Held input is let go after a gap ([release]): new input waits behind it. */
+    private var pausing = false
+    /** Where [send] puts messages to go in one write ([sendEdit]), when not null. */
+    private var batch: ByteArrayOutputStream? = null
     /** The input method's state as sent since its last `done` (applied at the next). */
     private var methodActive = false
     private var fieldText = ""
@@ -410,13 +419,13 @@ class WaylandClient(
     }
 
     /** [keysym] is pressed or released on the virtual keyboard. */
-    fun key(down: Boolean, keysym: Int) = post {
-        if (keyboards == 0 || (!down && keymap.key(keysym) == null)) return@post
+    fun key(down: Boolean, keysym: Int) = input(key = true) {
+        if (keyboards == 0 || (!down && keymap.key(keysym) == null)) return@input
         ensureKeyboard()
         val (code, level) = keymap.key(keysym) ?: run {
             keymap.add(keysym)
             sendKeymap()
-            keymap.key(keysym) ?: return@post
+            keymap.key(keysym) ?: return@input
         }
         // A character on Shift's level typed without Shift (a soft keyboard's capital): Shift for this press alone.
         val shift = down && level == 1 && held.none { it in SHIFTS }
@@ -454,8 +463,8 @@ class WaylandClient(
      * Scrolls [down] and [right] steps (positive: the content moves up and left), at ([x], [y]) of a
      * [width]×[height] framebuffer.
      */
-    fun scroll(x: Int, y: Int, width: Int, height: Int, down: Int, right: Int) = post {
-        if (pointers == 0) return@post
+    fun scroll(x: Int, y: Int, width: Int, height: Int, down: Int, right: Int) = input {
+        if (pointers == 0) return@input
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         // Every time: the pointer may have moved since (a tap elsewhere), and the scroll goes where it is.
@@ -467,11 +476,27 @@ class WaylandClient(
     }
 
     /**
+     * After the pointer moved during a scroll: a scroll of the least amount Wayland carries
+     * (1/256 of a pixel, down and across), so the next step counts in apps on Xwayland. GTK and
+     * Gecko there took the first step after each pointer move as none (a drag that moved the
+     * pointer before every step scrolled a GTK 3 editor about a line; with this, at least as far
+     * as with the pointer still). Only for an X11 app ([maximizeNewWindows]): unneeded in Wayland apps.
+     */
+    fun primeScroll() = input {
+        if (pointers == 0 || !maximizeNewWindows) return@input
+        val time = SystemClock.uptimeMillis().toInt()
+        send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_FINGER))
+        send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_VERTICAL, 1))
+        send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_HORIZONTAL, 1))
+        send(WaylandWire.message(pointer, POINTER_FRAME))
+    }
+
+    /**
      * The pointer at ([x], [y]) of a [width]×[height] output with RFB's [buttons] mask held (bits 0
      * to 2 the left, middle and right buttons, 3 to 6 a wheel notch up, down, left, right).
      */
-    fun pointer(buttons: Int, x: Int, y: Int, width: Int, height: Int) = post {
-        if (pointers == 0 || width <= 0 || height <= 0) return@post
+    fun pointer(buttons: Int, x: Int, y: Int, width: Int, height: Int) = input {
+        if (pointers == 0 || width <= 0 || height <= 0) return@input
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         send(WaylandWire.message(pointer, POINTER_MOTION_ABSOLUTE, time, x.coerceIn(0, width - 1), y.coerceIn(0, height - 1), width, height))
@@ -483,8 +508,8 @@ class WaylandClient(
      * view, X11 games through Xwayland) gets only relative motion; the compositor drops an absolute
      * move then, and sends no relative motion for one.
      */
-    fun pointerBy(buttons: Int, dx: Int, dy: Int) = post {
-        if (pointers == 0) return@post
+    fun pointerBy(buttons: Int, dx: Int, dy: Int) = input {
+        if (pointers == 0) return@input
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         if (dx != 0 || dy != 0) send(WaylandWire.message(pointer, POINTER_MOTION, time, fixed(dx.toFloat()), fixed(dy.toFloat())))
@@ -519,8 +544,8 @@ class WaylandClient(
     }
 
     /** The scroll stopped (the finger lifted without a fling, or the fling ended). */
-    fun scrollEnd() = post {
-        if (pointer == 0) return@post
+    fun scrollEnd() = input {
+        if (pointer == 0) return@input
         val time = SystemClock.uptimeMillis().toInt()
         send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_FINGER))
         send(WaylandWire.message(pointer, POINTER_AXIS_STOP, time, AXIS_VERTICAL))
@@ -565,6 +590,14 @@ class WaylandClient(
             canType = false
             runCatching { socket.close() }
         }
+    }
+
+    /**
+     * Input to the app, on the sender's thread: in order with the keyboard's edits, so it waits
+     * while one isn't confirmed yet ([sendEdit]). A key or tap must not overtake text sent before it.
+     */
+    private fun input(key: Boolean = false, action: () -> Unit) = post {
+        if (unconfirmed != null || pausing) heldInput.addLast(Held(key, action)) else action()
     }
 
     /** Sender's thread, unless closed; a failure only ends what it was doing. */
@@ -619,6 +652,7 @@ class WaylandClient(
                     }
                 }
             }
+            event.target == unconfirmed?.check -> confirm()
             event.target == syncCallback -> bind()
             event.target == managerSync && managerSync != 0 -> managerListed = true
             event.target == manager && manager != 0 && event.opcode == MANAGER_TOPLEVEL -> {
@@ -816,6 +850,7 @@ class WaylandClient(
             METHOD_ACTIVATE -> {
                 // A newly focused field: its state starts over.
                 methodActive = true
+                methodActivations++
                 fieldText = ""
                 fieldTextKnown = false
                 fieldCursor = 0
@@ -859,27 +894,88 @@ class WaylandClient(
      * [deleteAfter] UTF-8 bytes around the cursor are deleted (a step of its own), [commit] is
      * inserted, and [preedit] is shown as the new composing text (none: null or empty).
      */
-    fun editText(deleteBefore: Int = 0, deleteAfter: Int = 0, commit: String? = null, preedit: String? = null) = post {
-        if (inputMethod == 0) return@post
-        // A message holds at most a few thousand bytes: a long text goes in parts, each committed.
-        // An empty one is sent too: it asks the app for its text field's state.
-        val parts = commit?.let { if (it.isEmpty()) listOf(it) else textParts(it) }.orEmpty()
-        if (deleteBefore > 0 || deleteAfter > 0) {
-            // Committed on its own: Chromium drops a deletion that comes with the text replacing it
-            // (a picked suggestion was added after the word instead of replacing it).
-            send(WaylandWire.message(inputMethod, METHOD_DELETE_SURROUNDING_TEXT, deleteBefore, deleteAfter))
-            if (parts.isNotEmpty() || !preedit.isNullOrEmpty()) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+    fun editText(deleteBefore: Int = 0, deleteAfter: Int = 0, commit: String? = null, preedit: String? = null) = input {
+        if (inputMethod == 0) return@input
+        sendEdit(Edit(deleteBefore, deleteAfter, commit, preedit, methodActivations))
+    }
+
+    /**
+     * Sends [edit], named by the input method's `done` events so far, then a sync in the same
+     * write: a `done` that comes before its callback was sent before the compositor read the
+     * edit, which it then ignored as out of date ([confirm]). Input waits meanwhile ([input]).
+     */
+    private fun sendEdit(edit: Edit) {
+        val out = ByteArrayOutputStream()
+        batch = out
+        try {
+            // A message holds at most a few thousand bytes: a long text goes in parts, each committed.
+            // An empty one is sent too: it asks the app for its text field's state.
+            val parts = edit.commit?.let { if (it.isEmpty()) listOf(it) else textParts(it) }.orEmpty()
+            if (edit.deleteBefore > 0 || edit.deleteAfter > 0) {
+                // Committed on its own: Chromium drops a deletion that comes with the text replacing it
+                // (a picked suggestion was added after the word instead of replacing it).
+                send(WaylandWire.message(inputMethod, METHOD_DELETE_SURROUNDING_TEXT, edit.deleteBefore, edit.deleteAfter))
+                if (parts.isNotEmpty() || !edit.preedit.isNullOrEmpty()) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+            }
+            for ((i, part) in parts.withIndex()) {
+                send(WaylandWire.message(inputMethod, METHOD_COMMIT_STRING, part))
+                if (i < parts.lastIndex) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+            }
+            if (!edit.preedit.isNullOrEmpty()) {
+                val text = textParts(edit.preedit).first()
+                val end = TextField.utf8Length(text)
+                send(WaylandWire.message(inputMethod, METHOD_SET_PREEDIT_STRING, text, end, end))
+            }
+            send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+            edit.serial = methodDone
+            edit.check = id()
+            send(WaylandWire.message(DISPLAY, DISPLAY_SYNC, edit.check))
+        } finally {
+            batch = null
         }
-        for ((i, part) in parts.withIndex()) {
-            send(WaylandWire.message(inputMethod, METHOD_COMMIT_STRING, part))
-            if (i < parts.lastIndex) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+        socket.outputStream.write(out.toByteArray())
+        unconfirmed = edit
+    }
+
+    /**
+     * The compositor read the edit waiting for it: unless a `done` came first, it took it. One it
+     * ignored is sent again (as many times as [MAX_RESENDS]), still to the field it was for, then
+     * the input held meanwhile goes in order.
+     */
+    private fun confirm() {
+        val edit = unconfirmed ?: return
+        unconfirmed = null
+        if (methodDone != edit.serial && inputMethod != 0 && methodActive && methodActivations == edit.field) {
+            if (edit.resends < MAX_RESENDS) {
+                edit.resends++
+                DebugLog.i { "Wayland client: an edit was ignored as out of date, sent again (${edit.resends})" }
+                sendEdit(edit)
+                return
+            }
+            DebugLog.w { "Wayland client: an edit was ignored ${edit.resends + 1} times, left out" }
         }
-        if (!preedit.isNullOrEmpty()) {
-            val text = textParts(preedit).first()
-            val end = TextField.utf8Length(text)
-            send(WaylandWire.message(inputMethod, METHOD_SET_PREEDIT_STRING, text, end, end))
+        release()
+    }
+
+    /**
+     * Lets the input held behind an edit go, in order, until another edit waits. Input after a key
+     * waits [KEY_GAP_MS] more: GTK applies an edit as it reads it but a key only later, so an Enter
+     * and the next letter's edit read together put the letter on the line before.
+     */
+    private fun release() {
+        pausing = false
+        var afterKey = false
+        while (unconfirmed == null) {
+            val next = heldInput.peekFirst() ?: break
+            if (afterKey && !next.key) {
+                pausing = true
+                runCatching { sender.schedule({ runCatching(::release).onFailure { if (!closed) DebugLog.w { "Wayland client: $it" } } }, KEY_GAP_MS, TimeUnit.MILLISECONDS) }
+                return
+            }
+            heldInput.pollFirst()
+            runCatching(next.action).onFailure { if (!closed) DebugLog.w { "Wayland client: $it" } }
+            afterKey = next.key
         }
-        send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
     }
 
     private fun reportWindows() {
@@ -1024,10 +1120,24 @@ class WaylandClient(
     private fun fixed(value: Float) = (value * 256).roundToInt()
 
     private fun send(bytes: ByteArray) {
-        socket.outputStream.write(bytes)
+        batch?.write(bytes) ?: socket.outputStream.write(bytes)
+    }
+
+    /** Input held behind an edit ([input]): a [key] or other. */
+    private class Held(val key: Boolean, val action: () -> Unit)
+
+    /** An edit of the keyboard's to [field] (counted by [methodActivations]), sent with [serial] and checked by the sync [check]. */
+    private class Edit(val deleteBefore: Int, val deleteAfter: Int, val commit: String?, val preedit: String?, val field: Int) {
+        var serial = 0
+        var check = 0
+        var resends = 0
     }
 
     private companion object {
+        /** How many times an edit ignored as out of date is sent again: each needs another `done` to come first. */
+        const val MAX_RESENDS = 5
+        /** How long input held behind an edit waits after a key ([release]). */
+        const val KEY_GAP_MS = 30L
         /**
          * A touch scroll step, in the app's pixels: small enough to look smooth where an app scrolls
          * by the pixel. 0.5 made a fling's distance in Gecko vary by up to a screen.

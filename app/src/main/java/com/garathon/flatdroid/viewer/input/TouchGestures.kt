@@ -14,6 +14,8 @@ interface PointerOutput {
     fun scroll(x: Float, y: Float, down: Int, right: Int)
     /** The pointer goes to the finger without a button, as a mouse hovers there. */
     fun hover(x: Float, y: Float)
+    /** As [hover], while a drag scrolls ([TouchGestures.pointerFollowsScroll]): the next step must still count. */
+    fun scrollHover(x: Float, y: Float) = hover(x, y)
     /** The hold was recognised (the moment to vibrate). */
     fun held()
     /** While [TouchGestures.steering]: the finger travelled [dx], [dy] (screen px); the pointer moves by as much. */
@@ -33,7 +35,9 @@ interface PointerOutput {
  * The pointer hovers where the finger is from the moment it touches until a drag scrolls. A
  * scroll's notches all go to where the drag started, and the pointer stays there until the scroll
  * has ended ([scrollEnded]), then goes to where the finger lifted: a pointer move between the
- * notches ends some apps' scroll (Gecko's stops at once).
+ * notches ends some apps' scroll (Gecko's stops at once). With [pointerFollowsScroll], the
+ * pointer follows the finger as it scrolls instead, each step going to where the finger is (moved
+ * there first, on its own: [follow]), and a fling's steps to where it lifted.
  *
  * While [steering] (the app has hidden its pointer and moves it back itself, as a game does to
  * turn the view by the mouse), a drag moves the pointer by the finger's travel ([PointerOutput.look])
@@ -45,6 +49,13 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
     /** As [scrollStep], sideways (apps may scroll a different distance across than down). */
     var scrollStepAcross = scrollStep
 
+    /**
+     * The pointer follows the finger while it scrolls, so what is under it lights up as it would
+     * under a mouse ([follow]). For scrolls in steps; read at each [down].
+     */
+    var pointerFollowsScroll = false
+    private var following = false
+
     /** The app steers by the pointer: drags move it by their travel instead of scrolling. */
     var steering = false
 
@@ -54,6 +65,9 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
     private var state = State.IDLE
     private var downX = 0f
     private var downY = 0f
+    /** Where the scroll's steps go: where the drag started, or the finger while [following]. */
+    private var atX = 0f
+    private var atY = 0f
     /** Where scrolling started, and the notches sent since. */
     private var scrollX = 0f
     private var scrollY = 0f
@@ -85,6 +99,8 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
         state = State.DOWN
         downX = x; downY = y
         lastX = x; lastY = y
+        atX = x; atY = y
+        following = pointerFollowsScroll
         scrollX = 0f; scrollY = 0f
         sentDown = 0; sentRight = 0
         if (!steering) output.hover(x, y)
@@ -105,7 +121,10 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
                     scrollX = x; scrollY = y
                 }
             }
-            State.SCROLLING -> sendNotches(x, y)
+            State.SCROLLING -> {
+                if (following) follow(x, y)
+                sendNotches(x, y)
+            }
             State.STEERING -> look(x, y)
             State.HELD -> if (moved(x, y)) {
                 state = State.DRAGGING
@@ -121,6 +140,16 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
         }
     }
 
+    /**
+     * The pointer moves to the finger on its own, then the steps go where it already is: GTK 3 and
+     * 4 and Firefox drop a step whose own frame moves the pointer (a GTK 3 editor scrolled less
+     * than a line over a whole drag; with the moves apart, as far as with the pointer still).
+     */
+    private fun follow(x: Float, y: Float) {
+        atX = x; atY = y
+        output.scrollHover(x, y)
+    }
+
     private fun look(x: Float, y: Float) {
         output.look(x - lookX, y - lookY)
         lookX = x; lookY = y
@@ -134,7 +163,7 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
         val down = ((scrollY - y) / scrollStep).roundToInt() - sentDown
         val right = ((scrollX - x) / scrollStepAcross).roundToInt() - sentRight
         if (down != 0 || right != 0) {
-            output.scroll(downX, downY, down, right)
+            output.scroll(atX, atY, down, right)
             sentDown += down
             sentRight += right
         }
@@ -159,6 +188,7 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
             State.SCROLLING -> {
                 lastX = x; lastY = y
                 liftX = x; liftY = y
+                if (following) follow(x, y)
                 sendNotches(x, y)
                 state = State.SCROLLED
                 return

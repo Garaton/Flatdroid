@@ -66,13 +66,13 @@ class FieldSync {
 
     /**
      * The keyboard's edit took the app from [from] to [after], through [between] (GTK 3 answers a
-     * replacement in two steps).
+     * replacement in two steps). Kept while [unsure] too, when the copy holds only what the
+     * keyboard typed since: the answer may come after the next tap or key, and taken then for the
+     * app's state, a word typed on the line before an Enter was replaced on the line after it,
+     * deleting the Enter (typing a letter and Enter fast in a GTK 3 editor).
      */
     fun sent(after: State, now: Long, between: State? = null, from: State? = null) {
-        if (unsure) {
-            edited = true
-            return
-        }
+        if (unsure) edited = true
         for (state in listOfNotNull(from, between, after)) recent.addLast(state to now)
     }
 

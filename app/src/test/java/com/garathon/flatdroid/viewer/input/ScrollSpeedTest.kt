@@ -86,4 +86,22 @@ class ScrollSpeedTest {
         assertEquals(1f, ScrollSpeed("40 settled").share, 0f)
         assertTrue(ScrollSpeed("40 settled").measuring)
     }
+
+    @Test
+    fun eachDisplayKeepsItsOwnSpeedAndXwaylandStartsFromTheWaylandOne() {
+        assertEquals("org.xfce.mousepad.wayland", ScrollSpeed.key("org.xfce.mousepad", wayland = true, xwayland = false))
+        assertEquals("org.xfce.mousepad.xwayland", ScrollSpeed.key("org.xfce.mousepad", wayland = true, xwayland = true))
+        assertEquals("org.xfce.mousepad.x11", ScrollSpeed.key("org.xfce.mousepad", wayland = false, xwayland = false))
+        val saved = mapOf("org.xfce.mousepad.wayland" to "1.800 settled 2340 100.00")
+        // Kept before Xwayland had its own: learnt again from there.
+        val xwayland = ScrollSpeed.load("org.xfce.mousepad.xwayland", saved::get)
+        assertEquals(1.8f, xwayland.share, 0.001f)
+        assertFalse(xwayland.settled)
+        assertTrue(ScrollSpeed.load("org.xfce.mousepad.wayland", saved::get).settled)
+        // The standalone X server never shared it.
+        assertEquals(1f, ScrollSpeed.load("org.xfce.mousepad.x11", saved::get).share, 0f)
+        // Once Xwayland has its own, the Wayland one is left alone.
+        val own = saved + ("org.xfce.mousepad.xwayland" to "1.200 settled 2340 100.00")
+        assertEquals(1.2f, ScrollSpeed.load("org.xfce.mousepad.xwayland", own::get).share, 0.001f)
+    }
 }

@@ -123,10 +123,10 @@ object ViewerConnection {
         path = socketPath
         wayland = waylandSocket != null
         speedsFile = File(cacheDir, SCROLL_SPEEDS).also { moveOldSpeeds(File(cacheDir, OLD_SCROLL_SPEEDS), it) }
-        speedKey = appId?.let { "$it.${if (wayland) "wayland" else "x11"}" }
+        speedKey = appId?.let { ScrollSpeed.key(it, wayland, maximizeNewWindows) }
         val saved = speedKey?.let { speeds() }
-        speed = ScrollSpeed(speedKey?.let { saved?.getProperty(it) })
-        speedAcross = ScrollSpeed(speedKey?.let { saved?.getProperty("$it$ACROSS") })
+        speed = speedKey?.let { key -> ScrollSpeed.load(key) { saved?.getProperty(it) } } ?: ScrollSpeed()
+        speedAcross = speedKey?.let { key -> ScrollSpeed.load(key) { saved?.getProperty("$it$ACROSS") } } ?: ScrollSpeed()
         // The client a copy or a text field came through, so one from a connection already closed is dropped.
         var copiesFrom: WaylandClient? = null
         val input = waylandSocket?.let { socket ->
@@ -593,6 +593,12 @@ object ViewerConnection {
         val fb = display?.framebuffer ?: return
         val client = waylandClient ?: return
         send { client.scroll(x, y, fb.width, fb.height, down, right) }
+    }
+
+    /** The pointer moved during a touch scroll in steps: the next step still counts ([WaylandClient.primeScroll]). */
+    fun primeScroll() {
+        val client = waylandClient ?: return
+        send { client.primeScroll() }
     }
 
     /**

@@ -177,4 +177,18 @@ class FieldSyncTest {
         assertEquals(Verdict.LATE, sync.reportOf(State("previously another", 9), byOther = true))
         assertEquals(Verdict.IN_SYNC, sync.reportOf(State("previously another", 7), inSync = true))
     }
+
+    @Test
+    fun anAnswerToTypingWhileUnsureIsLateAfterTheNextKeyToo() {
+        val sync = FieldSync()
+        // A letter and Enter, twice, faster than the app answers.
+        sync.letGo(State("f", 1), Press.MOVE)
+        sync.sent(State("f", 1), now = 0, from = State("", 0))
+        sync.letGo(State("f", 1), Press.MOVE)
+        // The answer to the second letter, from the line before the second Enter.
+        assertEquals(Verdict.LATE, sync.reportOf(State("f", 1), now = 50))
+        assertTrue(sync.unsure)
+        // Once answers can no longer be on their way, a report is the app's state.
+        assertEquals(Verdict.ADOPT, sync.reportOf(State("f", 1), now = FieldSync.ANSWER_MS + 100))
+    }
 }

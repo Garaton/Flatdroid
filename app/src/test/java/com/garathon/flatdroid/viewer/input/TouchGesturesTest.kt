@@ -44,6 +44,25 @@ class TouchGesturesTest {
     }
 
     @Test
+    fun scrollingInStepsThePointerFollowsTheFingerAndAFlingStaysWhereItLifted() {
+        touch.pointerFollowsScroll = true
+        touch.down(100f, 500f)
+        touch.move(100f, 480f) // past the slop: scrolling starts here
+        touch.move(100f, 440f) // the pointer moves first, on its own, then the notch goes where it is
+        touch.move(100f, 420f) // no notch more: only the pointer moves
+        touch.up(100f, 400f)
+        touch.flingTo(100f, 300f) // the fling's notches go where the finger lifted
+        touch.scrollEnded()
+        assertEquals(
+            listOf(
+                "hover 100,500", "hover 100,440", "scroll 100,440 down 1 right 0", "hover 100,420",
+                "hover 100,400", "scroll 100,400 down 1 right 0", "scroll 100,400 down 2 right 0", "hover 100,400",
+            ),
+            out.withHovers,
+        )
+    }
+
+    @Test
     fun thePointerHoversAtTheFingerUntilADragScrollsThenWhereTheFingerLifted() {
         touch.down(100f, 500f)
         touch.move(102f, 498f) // a tremble: the pointer follows
