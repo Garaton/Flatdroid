@@ -34,6 +34,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Where the connection's news goes: the viewer on screen. Called on the main thread. */
 interface ViewerSink {
@@ -111,12 +112,13 @@ object ViewerConnection {
      * and keeps the output at [outputRefresh] (per second; null to leave it), and the frames come
      * straight from the compositor there ([WaylandFrames]): [socketPath] is then only the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose later main windows
      * the [WaylandClient] maximises. [appId]'s touch scroll speed as last measured ([ScrollSpeed]) is
-     * read from [cacheDir]. Main thread.
+     * read from [cacheDir]. [frameRate]: the session's frames a second, which the frames' surface
+     * asks the display for (0 for none). Main thread.
      */
     fun open(
         context: Context, socketPath: String, cacheDir: File, waylandSocket: String? = null,
         shareClipboard: Boolean = false, outputRefresh: Int? = null, appId: String? = null,
-        maximizeNewWindows: Boolean = false,
+        maximizeNewWindows: Boolean = false, frameRate: Int = 0,
     ) {
         if (path == socketPath && display != null) return
         close()
@@ -149,22 +151,22 @@ object ViewerConnection {
         if (waylandSocket != null && input != null) {
             // memfd unless a debug build is told otherwise; ashmem where the kernel has no memfd.
             val memfd = ViewerDebug.memfdFrames(cacheDir)
-            Thread({ readDirect(waylandSocket, memfd, cacheDir, input) }, "viewer-reader").start()
+            Thread({ readDirect(waylandSocket, memfd, cacheDir, input, frameRate) }, "viewer-reader").start()
             return
         }
         val socket = LocalSocket().also { socket = it }
-        Thread({ read(socket, socketPath, cacheDir) }, "viewer-reader").start()
+        Thread({ read(socket, socketPath, cacheDir, frameRate) }, "viewer-reader").start()
     }
 
     /**
      * [read]'s counterpart for frames straight from the compositor ([WaylandFrames]): no VNC server,
      * input through [input]'s virtual keyboard and pointer.
      */
-    private fun readDirect(waylandSocket: String, memfd: Boolean, cacheDir: File, input: WaylandClient) {
+    private fun readDirect(waylandSocket: String, memfd: Boolean, cacheDir: File, input: WaylandClient, frameRate: Int) {
         var error: String? = null
         val tileSize = ViewerDebug.tileSize(cacheDir)
         // As read(): the viewer's own frame from Android 10, else the framebuffer copied into tiles.
-        val nativeFrames = if (tileSize == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) NativeFrames.shared() else null
+        val nativeFrames = if (tileSize == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) NativeFrames.shared(frameRate) else null
         val native: SharedFrame? = nativeFrames ?: SharedPixels.create()
         lateinit var source: WaylandFrames
         if (native != null) {
@@ -173,6 +175,7 @@ object ViewerConnection {
                 override fun frame(damagedBytes: Int) {
                     meter?.invoke(damagedBytes, 0L)
                     ViewerDebug.updateDone()
+                    updateCount.incrementAndGet()
                     if (!framePosted) {
                         framePosted = true
                         main.post { frameArrived(source) }
@@ -228,13 +231,13 @@ object ViewerConnection {
         }
     }
 
-    private fun read(socket: LocalSocket, socketPath: String, cacheDir: File) {
+    private fun read(socket: LocalSocket, socketPath: String, cacheDir: File, frameRate: Int) {
         var error: String? = null
         var native: NativeFrames? = null
         try {
             socket.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
             val tileSize = ViewerDebug.tileSize(cacheDir)
-            native = if (tileSize == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) NativeFrames.open(socket) else null
+            native = if (tileSize == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) NativeFrames.open(socket, frameRate) else null
             frames = native ?: TileFrames(tileSize ?: TileFrames.SIZE)
             DebugLog.i { "Viewer: drawing through ${frames?.javaClass?.simpleName}" }
             val client = RfbClient(
@@ -258,6 +261,7 @@ object ViewerConnection {
             val listener = object : RfbListener {
                 override fun updateDone() {
                     ViewerDebug.updateDone()
+                    updateCount.incrementAndGet()
                     if (!framePosted) {
                         framePosted = true
                         main.post { frameArrived(client) }
@@ -338,9 +342,16 @@ object ViewerConnection {
         framePosted = false
         if (this.display !== display) return
         awaiting = false
-        frames?.let { sink?.frame(display, it) }
+        frames?.let { sink?.frame(display, it)?.also { shownCount.incrementAndGet() } }
         requestIfWanted()
     }
+
+    /** Updates from the display server and frames shown, counted for the profiler ([takeCounts]). */
+    private val updateCount = AtomicInteger()
+    private val shownCount = AtomicInteger()
+
+    /** The updates from the display server and the frames shown since the last call, for the profiler. */
+    fun takeCounts(): Pair<Int, Int> = updateCount.getAndSet(0) to shownCount.getAndSet(0)
 
     /** Asks for the next update if none is out and someone is looking. Main thread. */
     private fun requestIfWanted() {

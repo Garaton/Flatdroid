@@ -107,6 +107,7 @@ class AlpineShell(private val context: Context) {
                 ProotExit.signalOf(line)?.let { signal.compareAndSet(0, it) }
                 SessionController.log("[shell] $line")
             }
+            shell.runsApp = true
             // Never paused while hidden: a command left running (an install) goes on.
             if (!externalViewer) shell.pid?.let { HiddenPause.attach(it, null, pauseWhenHidden = false) }
             SessionController.running(

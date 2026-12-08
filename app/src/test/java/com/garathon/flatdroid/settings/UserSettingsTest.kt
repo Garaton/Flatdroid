@@ -47,6 +47,7 @@ class UserSettingsTest {
             lowLatencyAudio = true, highQualityAudio = true, sharedHome = "/storage/emulated/0/Download/Home", theme = InterfaceTheme.AMOLED,
             externalViewer = true, mobileData = MobileData.NEVER, appTime = AppTime.LAST_OPENED, cameraResolution = 480, cameraFrameRate = 15, screenScale = 25,
             appRendering = Rendering.GL, reduceMotion = true, alpineShellUser = AlpineShellUser.APP_USER,
+            profiler = true, profilerView = com.garathon.flatdroid.viewer.profiler.ProfilerView.GROUPS,
         )
         store.save(all)
         assertEquals(all, store.load())

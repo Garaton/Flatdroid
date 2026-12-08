@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -114,6 +115,10 @@ import kotlinx.coroutines.withContext
 import com.garathon.flatdroid.ui.common.BusySpinner
 import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 import com.garathon.flatdroid.util.debug.DebugLog
+import com.garathon.flatdroid.settings.LiveSettings
+import com.garathon.flatdroid.setup.SetupController
+import com.garathon.flatdroid.viewer.profiler.ProfilerOverlay
+import com.garathon.flatdroid.viewer.profiler.ProfilerView
 
 /**
  * The running session's screen, full screen under a slim bar (back to the app list, the soft
@@ -214,6 +219,11 @@ class ViewerActivity : ComponentActivity() {
                 val noWindow by remember {
                     SessionController.ui.map { (it.state as? SessionState.Running)?.noWindow == true }.distinctUntilChanged()
                 }.collectAsState(false)
+                // The profiler's button (a developer setting) steps through what it shows, kept for the next viewer.
+                val user by LiveSettings.user.collectAsState()
+                val showsProfiler = user?.showsProfiler == true
+                // Read once: from then on the button sets it (and saves it).
+                var profilerView by remember { mutableStateOf(user?.profilerView ?: ProfilerView.OFF) }
                 val opening by remember {
                     SessionController.ui.map { (it.state as? SessionState.Running)?.opening == true }.distinctUntilChanged()
                 }.collectAsState(false)
@@ -223,6 +233,11 @@ class ViewerActivity : ComponentActivity() {
                             keyboardShown = keyboardShown,
                             onToggleKeys = { if (keyboardShown) keysWithKeyboard = !keysWithKeyboard else keysAlone = !keysAlone },
                             onStop = { confirmStop = true },
+                            profiler = profilerView.takeIf { showsProfiler },
+                            onProfiler = {
+                                profilerView = profilerView.next
+                                saveProfilerView(profilerView)
+                            },
                         )
                         // The keyboard and the extra keys lie over the screen, which stays as it was.
                         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -230,6 +245,7 @@ class ViewerActivity : ComponentActivity() {
                             // Paused before its first window: the card asks instead of the spinner.
                             if (opening && !noWindow) Opening(Modifier.align(Alignment.Center))
                             if (noWindow) NoWindowCard(onStop = { SessionService.stop(this@ViewerActivity) }, Modifier.align(Alignment.Center))
+                            if (showsProfiler) ProfilerOverlay(profilerView, ViewerConnection::takeCounts, Modifier.align(Alignment.TopStart))
                         }
                     }
                     if (confirmStop) StopDialog(onDismiss = { confirmStop = false })
@@ -258,7 +274,7 @@ class ViewerActivity : ComponentActivity() {
         view.requestFocus()
         ViewerConnection.attach(view)
         DisplayRefresh.ask(window, this, session.frameRate)
-        ViewerConnection.open(this, socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.maximizeNewWindows)
+        ViewerConnection.open(this, socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.maximizeNewWindows, session.frameRate)
         appLabel = if (session.appId == AlpineShell.ID) getString(R.string.alpine_shell) else session.appId
         if (session.appId != AlpineShell.ID) lifecycleScope.launch(Dispatchers.IO) {
             InstalledApps(applicationContext).name(session.appId)?.let { name -> withContext(Dispatchers.Main) { appLabel = name } }
@@ -282,7 +298,7 @@ class ViewerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun TopBar(keyboardShown: Boolean, onToggleKeys: () -> Unit, onStop: () -> Unit) {
+    private fun TopBar(keyboardShown: Boolean, onToggleKeys: () -> Unit, onStop: () -> Unit, profiler: ProfilerView?, onProfiler: () -> Unit) {
         // Flatdroid's background, as its other screens' top bars, so leaving for the list doesn't change it.
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -301,6 +317,14 @@ class ViewerActivity : ComponentActivity() {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (profiler != null) {
+                    IconButton(onClick = onProfiler, modifier = NO_KEY_FOCUS) {
+                        Icon(
+                            Icons.Filled.Speed, contentDescription = stringResource(R.string.viewer_profiler),
+                            tint = if (profiler == ProfilerView.OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 // Tap: the Android keyboard (with the extra keys above it); hold: the extra keys alone.
                 Box(
                     contentAlignment = Alignment.Center,
@@ -323,6 +347,16 @@ class ViewerActivity : ComponentActivity() {
                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = stringResource(R.string.session_stop))
                 }
             }
+        }
+    }
+
+    /** Saved as the user's settings (read again, so nothing else changed meanwhile is lost). */
+    private fun saveProfilerView(view: ProfilerView) {
+        val store = SetupController.settings(applicationContext)
+        // One at a time, so quick taps are saved in their order.
+        lifecycleScope.launch(SETTINGS_WRITES) {
+            runCatching { store.load()?.let { if (it.profilerView != view) store.save(it.copy(profilerView = view)) } }
+                .onFailure { DebugLog.w { "Viewer: the profiler's view not saved: $it" } }
         }
     }
 
@@ -636,6 +670,10 @@ class ViewerActivity : ComponentActivity() {
 
     private companion object {
         const val NO_CLIP = -1L
+
+        /** The profiler's view is saved through this, one write at a time. */
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val SETTINGS_WRITES = Dispatchers.IO.limitedParallelism(1)
 
         const val KEY_ALT = Keysyms.ALT_L
         const val KEY_F4 = Keysyms.F1 + 3
