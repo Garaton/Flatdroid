@@ -5,18 +5,31 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.flatpak.InstalledApp
@@ -46,12 +59,19 @@ fun forgetIcons(dir: File) {
 }
 
 /**
- * The app's icon; nothing until it is ready, and nothing when it can't be drawn. [decodePx]:
+ * The app's icon; nothing until it is ready, and nothing when it can't be drawn. An app without
+ * one (a program naming an icon no installed theme has) gets a plain [placeholder] where asked. [decodePx]:
  * decoded no larger than that (the shown size, in pixels) rather than up to [ICON_DECODE_PX], so a
  * long list keeps more icons in memory.
  */
 @Composable
-fun AppIcon(file: File?, modifier: Modifier = Modifier, decodePx: Int? = null) {
+fun AppIcon(file: File?, modifier: Modifier = Modifier, decodePx: Int? = null, placeholder: Boolean = false) {
+    if (file == null && placeholder) {
+        Box(modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxSize(0.6f))
+        }
+        return
+    }
     val context = LocalContext.current.applicationContext
     val px = decodePx ?: ICON_DECODE_PX
     // By path: an app update deploys to a new directory, so its new icon has a new path.
@@ -141,3 +161,19 @@ private const val DISK_BYTES = 32L * 1024 * 1024
 /** The line under an app's name: its ID, or an Alpine program's package. */
 @Composable
 fun appSubtitle(app: InstalledApp): String = app.alpinePackage?.let { stringResource(R.string.alpine_package_label, it) } ?: app.id
+
+/**
+ * An app in a top bar, as per-app settings and the browser show it: its icon, its name, and
+ * [subtitle] under it ([appSubtitle], or the ID). [placeholder] as [AppIcon]'s.
+ */
+@Composable
+fun AppTitle(icon: File?, name: String, subtitle: String, modifier: Modifier = Modifier, placeholder: Boolean = true) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        AppIcon(icon, Modifier.size(32.dp), placeholder = placeholder)
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+

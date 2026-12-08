@@ -338,7 +338,7 @@ private fun AppRow(
     ) {
         // Dimmed while the app can't start (another app or a task runs); the settings button stays as it is.
         val dim = if (enabled) 1f else DISABLED_ALPHA
-        AppIcon(app.icon, Modifier.size(48.dp).alpha(dim))
+        AppIcon(app.icon, Modifier.size(48.dp).alpha(dim), placeholder = true)
         Column(modifier = Modifier.weight(1f).alpha(dim)) {
             Text(app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(appSubtitle(app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

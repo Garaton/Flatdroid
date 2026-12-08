@@ -1,9 +1,12 @@
 package com.garathon.flatdroid.setup
 
+import com.garathon.flatdroid.alpine.programs.AlpineChanges
+import com.garathon.flatdroid.alpine.programs.AlpinePackages
 import com.garathon.flatdroid.alpine.programs.AlpinePrograms
 import com.garathon.flatdroid.setup.rootfs.RootfsInstaller
 import com.garathon.flatdroid.setup.rootfs.TarFs
 import com.garathon.flatdroid.setup.rootfs.deleteTree
+import com.garathon.flatdroid.util.io.readTextUpTo
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import java.io.File
 
@@ -39,10 +42,25 @@ class AlpineReset(
      * them back ([AlpineSetup]); the other modes drop it. Null: not noted.
      */
     private val userPackages: File? = null,
+    /**
+     * Alpine's world as it was before the last Alpine program ran ([AlpineChanges.rememberWorld]),
+     * for a reset after that program changed Alpine. Null: none kept.
+     */
+    private val worldBeforeProgram: File? = null,
 ) {
     fun isPending(): Boolean = pendingFile.isFile
 
-    fun request(mode: ResetMode) {
+    /**
+     * Asks for a reset in [mode]. [alpineChanged]: an Alpine program changed Alpine (safe launch),
+     * so its world may name packages the program added itself: the user's packages are noted from
+     * the world before it ran, or none are when that wasn't kept.
+     */
+    fun request(mode: ResetMode, alpineChanged: Boolean = false) {
+        if (alpineChanged && mode == ResetMode.KEEP_FLATPAKS) userPackages?.let { file ->
+            val world = worldBeforeProgram?.let { runCatching { it.readTextUpTo()?.let(AlpinePackages::parseWorld) }.getOrNull() }.orEmpty()
+            // Written even when empty, so finish() doesn't note the changed world's instead.
+            file.writeTextAtomically(AlpinePrograms.userPackages(world).joinToString("") { "$it\n" })
+        }
         pendingFile.writeTextAtomically(mode.key)
     }
 

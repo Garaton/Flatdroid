@@ -190,7 +190,7 @@ private fun AppHeader(s: AppPageState, modifier: Modifier) {
         ?.let { if (storage?.measuring == true) measuringSize.format(it) else it } ?: measuring
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        AppIcon(s.app.icon, Modifier.size(96.dp))
+        AppIcon(s.app.icon, Modifier.size(96.dp), placeholder = true)
         Text(s.app.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
         Text(appSubtitle(s.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         FlowRow(

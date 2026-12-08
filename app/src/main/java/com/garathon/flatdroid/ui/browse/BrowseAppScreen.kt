@@ -46,7 +46,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
@@ -126,6 +125,7 @@ import com.garathon.flatdroid.flatpak.catalog.CatalogDetails
 import com.garathon.flatdroid.flatpak.catalog.CatalogImages
 import com.garathon.flatdroid.flatpak.catalog.TextBlock
 import com.garathon.flatdroid.ui.home.AppIcon
+import com.garathon.flatdroid.ui.home.AppTitle
 import com.garathon.flatdroid.ui.settings.app.UninstallDialog
 import com.garathon.flatdroid.util.debug.DebugLog
 import kotlinx.coroutines.Dispatchers
@@ -217,8 +217,8 @@ fun BrowseAppScreen(
     onUninstall: (deleteData: Boolean, keepRuntimes: Boolean) -> Unit,
     /** For an installed app: asks the launcher for a home-screen shortcut to it; null when it takes none. */
     onAddShortcut: (() -> Unit)?,
-    /** The title the shared top bar shows for this page ([BrowseAppPager]): the name once the header has scrolled away, else null. */
-    onTitle: (String?) -> Unit,
+    /** What the shared top bar shows for this page ([BrowseAppPager]): the app once the header has scrolled away, else null. */
+    onTitle: (BarTitle?) -> Unit,
     modifier: Modifier = Modifier,
     /** The page is the one on screen or next to it ([BrowseAppPager]): its screenshots load only then. */
     nearby: Boolean = true,
@@ -356,7 +356,7 @@ fun BrowseAppScreen(
         }
     }
 
-    val title = name.takeIf { headerGone }
+    val title = BarTitle(name, appId, iconFile).takeIf { headerGone }
     LaunchedEffect(title) { onTitle(title) }
 
     Column(modifier.fillMaxSize()) {
@@ -572,7 +572,7 @@ fun BrowseAppPager(
     onSettled: (id: String, index: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    page: @Composable (id: String, nearby: Boolean, onTitle: (String?) -> Unit) -> Unit,
+    page: @Composable (id: String, nearby: Boolean, onTitle: (BarTitle?) -> Unit) -> Unit,
 ) {
     // Each app once: the pager's keys are the IDs, and a repeated one ends Flatdroid.
     val order = remember(ids, current) { ids?.takeIf { current in it }?.distinct() ?: listOf(current) }
@@ -596,13 +596,15 @@ fun BrowseAppPager(
             .collect { at -> pages.getOrNull(at)?.takeIf { it != shown }?.let { onSettled(it, first + at) } }
     }
     // Each page's title, by app.
-    val titles = remember { mutableStateMapOf<String, String?>() }
+    val titles = remember { mutableStateMapOf<String, BarTitle?>() }
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
-            Crossfade(pages.getOrNull(pager.currentPage)?.let { titles[it] }, label = "title") { title ->
-                if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+        // Close (back) at the far right, as the other screens close.
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Crossfade(pages.getOrNull(pager.currentPage)?.let { titles[it] }, Modifier.weight(1f), label = "title") { title ->
+                // As per-app settings' bar; an icon not downloaded yet leaves its place empty, as in the header.
+                if (title != null) AppTitle(title.icon, title.name, title.id, placeholder = false)
             }
+            IconButton(onClick = onBack) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss)) }
         }
         HorizontalDivider()
         HorizontalPager(pager, Modifier.weight(1f), key = { pages[it] }, verticalAlignment = Alignment.Top, beyondViewportPageCount = BUILT_AHEAD) { at ->
@@ -611,6 +613,9 @@ fun BrowseAppPager(
         }
     }
 }
+
+/** An app page's title in the shared top bar ([BrowseAppPager]): its name, ID and icon file (null until downloaded). */
+data class BarTitle(val name: String, val id: String, val icon: File?)
 
 /** The pages around the app shown: [pages] from [first] in the whole list, the app being at [currentAt]. */
 class PagerWindow(val first: Int, val pages: List<String>, val currentAt: Int)

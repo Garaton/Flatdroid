@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import kotlinx.coroutines.launch
 
 /**
  * Output that keeps arriving (a task's log, a command's output), selectable for copying. A
@@ -85,19 +86,22 @@ fun LogText(text: String, scroll: ScrollState, modifier: Modifier = Modifier) {
 }
 
 /**
- * Keeps [scroll] at the end of a log whose text [key] stands for, as it grows, until the reader
- * scrolls up to read something: the log follows again once they are back at the end.
+ * Keeps [scroll] at the end of a log as it grows, until the reader scrolls up to read something:
+ * the log follows again once they are back at the end. Opens at the end.
  */
 @Composable
-fun FollowEnd(scroll: ScrollState, key: Any?, key2: Any? = null) {
-    var following by remember { mutableStateOf(true) }
+fun FollowEnd(scroll: ScrollState) {
     LaunchedEffect(scroll) {
-        // Judged when a scroll ends, not as the text grows: new lines make the view "not at the end" for a moment.
-        snapshotFlow { scroll.isScrollInProgress }.collect { moving ->
-            if (!moving) following = scroll.value >= scroll.maxValue - END_SLACK_PX
+        var following = true
+        // Judged when a scroll ends, not as the text grows: new lines make the view "not at the end" until it follows.
+        launch {
+            snapshotFlow { scroll.isScrollInProgress }.collect { moving ->
+                if (!moving) following = scroll.value >= scroll.maxValue - END_SLACK_PX
+            }
         }
+        // The end as laid out: new text changes it a frame after it arrives.
+        snapshotFlow { scroll.maxValue }.collect { end -> if (following) scroll.scrollTo(end) }
     }
-    LaunchedEffect(key, key2) { if (following) scroll.scrollTo(scroll.maxValue) }
 }
 
 private const val END_SLACK_PX = 8

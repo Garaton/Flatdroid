@@ -65,6 +65,7 @@ class AlpineResetTest {
             userData = listOf(appData),
             fs = JvmTarFs,
             userPackages = userPackages,
+            worldBeforeProgram = worldBeforeProgram,
         )
 
         // A set-up environment: Alpine, a Flatpak file that is a link2symlink link into .l2s,
@@ -85,6 +86,7 @@ class AlpineResetTest {
     }
 
     private val userPackages get() = File(alpine, "user-packages")
+    private val worldBeforeProgram get() = File(alpine, "world-before-program")
 
     private val mousepad get() = File(installer.rootfs, "root/.local/share/flatpak/app/org.xfce.mousepad/files/bin/mousepad")
 
@@ -126,6 +128,23 @@ class AlpineResetTest {
         reset.request(ResetMode.REMOVE_FLATPAKS)
         reset.finish()
         assertFalse(userPackages.exists())
+    }
+
+    @Test
+    fun afterAnAlpineProgramChangedAlpineThePackagesComeFromTheWorldBeforeIt() {
+        worldBeforeProgram.writeText("flatpak\nmousepad\n")
+        // The program added a package of its own.
+        File(installer.rootfs, "etc/apk/world").appendText("dropbear\n")
+        reset.request(ResetMode.KEEP_FLATPAKS, alpineChanged = true)
+        reset.finish()
+        assertEquals("mousepad\n", userPackages.readText())
+    }
+
+    @Test
+    fun afterAnAlpineProgramChangedAlpineWithoutTheEarlierWorldNoneAreNoted() {
+        reset.request(ResetMode.KEEP_FLATPAKS, alpineChanged = true)
+        reset.finish()
+        assertEquals("", userPackages.readText())
     }
 
     @Test

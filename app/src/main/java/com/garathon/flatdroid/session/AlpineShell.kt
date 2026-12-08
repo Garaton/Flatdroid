@@ -6,6 +6,7 @@ import com.garathon.flatdroid.FlatdroidApplication
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.alpine.AlpineEnvironment
 import com.garathon.flatdroid.launcher.AppEnding
+import com.garathon.flatdroid.launcher.LaunchEnvironment
 import com.garathon.flatdroid.launcher.ProotExit
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.GuestPaths
@@ -98,7 +99,7 @@ class AlpineShell(private val context: Context) {
                 filter = Fdsec.Filter(extraSyscalls = security.extraSyscallFilter).takeIf { user?.filterShell ?: true },
                 tty = tty,
                 environment = mapOf(
-                    "TERM" to TERM, "COLORTERM" to "truecolor",
+                    "TERM" to TERM, "COLORTERM" to "truecolor", "XCURSOR_THEME" to LaunchEnvironment.ALPINE_CURSOR_THEME,
                     "WAYLAND_DISPLAY" to "${GuestPaths.WAYLAND_DIR}/${GuestPaths.WAYLAND_SOCKET}",
                 ),
             ) { line ->

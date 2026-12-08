@@ -300,11 +300,14 @@ class AlpineSetup(
          * an interrupted removal (FlatpakTaskService). dbus and xdg-dbus-proxy give apps their session bus
          * (SessionBus); PipeWire, WirePlumber, the portal and GStreamer's PipeWire elements carry
          * the camera (gst-plugins-good to split its JPEG frames), and pipewire-tools tells when an app uses it.
+         * capitaine-cursors is a cursor theme for Alpine programs (Flatpaks have their runtime's):
+         * without one, programs that draw their own pointer show none. Alpine's smallest (0.3 MB to
+         * download, no dependencies); an Alpine set up earlier gets it at its next update.
          */
         val PACKAGES = listOf(
             "flatpak", "ostree", "labwc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
             "dbus", "xdg-dbus-proxy", "pipewire", "wireplumber", "xdg-desktop-portal", "gst-plugin-pipewire", "gstreamer-tools", "gst-plugins-good",
-            "pipewire-tools", "mesa-dri-gallium",
+            "pipewire-tools", "mesa-dri-gallium", "capitaine-cursors",
         )
 
         /**

@@ -316,7 +316,7 @@ fun GlobalDisplayPage(s: GlobalPageState) = SettingsPageColumn(R.string.settings
             selected = s.settings.chosenFrameRate,
             options = DisplayRefresh.frameRates(refreshRates, s.settings.chosenFrameRate),
             onSelect = { v -> s.editSettings { copy(chosenFrameRate = v) } },
-            label = { rate -> resources.getString(R.string.settings_frame_rate_value, rate) },
+            label = { rate -> resources.getString(R.string.frame_rate_value, rate) },
             title = stringResource(R.string.settings_frame_rate),
             hint = stringResource(R.string.settings_frame_rate_hint),
         )

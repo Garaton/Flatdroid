@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.session.helpers
 
 import com.garathon.flatdroid.camera.CameraScript
+import com.garathon.flatdroid.launcher.LaunchEnvironment
 import com.garathon.flatdroid.proot.Fdgl
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.Fdshm
@@ -234,7 +235,7 @@ object SessionScript {
         |  # up. foot parses what the app writes, so it runs behind the second filter.
         |  if [ "${'$'}terminal" = on ]; then
         |    rm -f $GUEST_TTY $GUEST_TTY.new
-        |    LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WAYLAND_DISPLAY=${GuestPaths.WAYLAND_SOCKET} \
+        |    LD_PRELOAD=${Fdshm.ALPINE_PATH} XDG_RUNTIME_DIR=${GuestPaths.WAYLAND_DIR} WAYLAND_DISPLAY=${GuestPaths.WAYLAND_SOCKET} XCURSOR_THEME=${LaunchEnvironment.ALPINE_CURSOR_THEME} \
         |      FONTCONFIG_FILE=$GUEST_TERMINAL_FONTS $NO_INTERNET /usr/bin/foot --hold -c $GUEST_FOOT_CONFIG -- $HOLD_TERMINAL &
         |  fi
         |else

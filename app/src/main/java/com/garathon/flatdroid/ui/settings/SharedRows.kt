@@ -124,7 +124,7 @@ fun CameraRows(
             } else resolution
             onRate(chosen, size)
         },
-        label = { resources.getString(R.string.app_settings_camera_frame_rate_value, it) },
+        label = { resources.getString(R.string.frame_rate_value, it) },
         title = stringResource(R.string.app_settings_camera_frame_rate),
         hint = rateHint,
         enabled = enabled,

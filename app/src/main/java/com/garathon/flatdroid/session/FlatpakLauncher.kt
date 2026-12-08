@@ -104,6 +104,7 @@ import com.garathon.flatdroid.storage.tasks.StorageTaskService
 import com.garathon.flatdroid.storage.tasks.StorageTasks
 import com.garathon.flatdroid.storage.TempHomes
 import com.garathon.flatdroid.viewer.ViewerSize
+import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.readTextUpTo
 import com.garathon.flatdroid.util.io.httpDownload
 import com.garathon.flatdroid.util.io.sha256
@@ -228,7 +229,8 @@ class FlatpakLauncher(private val context: Context) {
         val alpineProgram = if (!AlpineProgramIds.isId(appId)) null else alpinePrograms.program(appId) ?: throw LaunchException(context.getString(R.string.launch_alpine_program_missing))
         val alpineBefore = alpineProgram?.let {
             SessionController.starting(appId, context.getString(R.string.session_checking_alpine))
-            AlpineChanges.requireUnchanged(context)
+            env.requireAlpineUnchanged()
+            AlpineChanges.rememberWorld(context, rootfs)
             // Before the record: the helpers' binds would otherwise put stand-ins into Alpine's /etc meanwhile.
             env.ensureBindTargets()
             val started = SystemClock.elapsedRealtime()
@@ -247,6 +249,12 @@ class FlatpakLauncher(private val context: Context) {
             AlpineRoot.of(program, rootfs, emptyApp, arch, BuildConfig.ALPINE_BRANCH, alpineBefore!!.l2sBinds, bwrap)
         }
         val checkAlpine = alpineProgram != null && userSettings?.checkAlpine != false
+        // Kept until the session's comparison: a run ended meanwhile compares at its next start.
+        if (checkAlpine) {
+            val started = SystemClock.elapsedRealtime()
+            AlpineChanges.saveRecord(context, alpineProgram!!.name, alpineBefore!!.stamps)
+            DebugLog.i { "Alpine's record kept in ${SystemClock.elapsedRealtime() - started} ms" }
+        }
         // The app's terminal always opens in the app home, whatever home the app is set to: a
         // shell there can't reach the shared home, Android's storage or a temporary home.
         if (shellSession) settings = settings.copy(homeModeChoice = HomeMode.PRIVATE)
@@ -643,20 +651,15 @@ class FlatpakLauncher(private val context: Context) {
             // Once nothing of the program's runs any more: what it changed in Alpine.
             if (alpineBefore != null && checkAlpine && runningSince != null) step {
                 val started = SystemClock.elapsedRealtime()
-                val after = AlpineChanges.snapshot(rootfs, File(env.paths().l2sDir)).stamps
-                val suspects = AlpineChanges.changes(alpineBefore.stamps, after)
-                // Content checked only for suspects, against apk's own record (read now: a change to it is reported too).
-                val installed by lazy { alpinePrograms.installedChecksums() }
-                val changes = AlpineChanges.real(suspects, alpineBefore.stamps, after) { rel ->
-                    installed[rel]?.let { sum -> runCatching { File(rootfs, rel).inputStream().use { AlpinePackages.matches(sum, it) } }.getOrDefault(false) } == true
-                }
-                if (changes.size < suspects.size) SessionController.log("[flatdroid] ${suspects.size - changes.size} of Alpine's entries changed only their times or are new empty folders; left out")
+                val (suspects, changes) = AlpineChanges.compare(rootfs, File(env.paths().l2sDir), alpineBefore.stamps) { alpinePrograms.installedChecksums() }
+                if (changes.size < suspects) SessionController.log("[flatdroid] ${suspects - changes.size} of Alpine's entries changed only their times or are new empty folders; left out")
                 SessionController.log("[flatdroid] Alpine's files compared in ${SystemClock.elapsedRealtime() - started} ms")
                 if (changes.isNotEmpty()) {
                     AlpineChanges.keep(context, alpineProgram.name, changes)
                     SessionController.log("[flatdroid] the program changed ${changes.size} of Alpine's files: ${changes.take(5).joinToString()}")
                 }
             }
+            if (alpineBefore != null) step { AlpineChanges.dropRecord(context) }
             // proot leaves the private binds' mount points behind in the shared home, where the
             // user sees them (empty .ssh, .bashrc, .config and the rest). Remove the empty ones.
             // A private home gets them too when it shares hidden files (a temporary one goes anyway).

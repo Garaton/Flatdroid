@@ -9,6 +9,7 @@ import android.system.Os
 import com.garathon.flatdroid.alpine.dns.NetworkDns
 import com.garathon.flatdroid.alpine.dns.ResolvConfRefresher
 import com.garathon.flatdroid.alpine.programs.AlpineChanges
+import com.garathon.flatdroid.alpine.programs.AlpinePrograms
 import com.garathon.flatdroid.proot.AlpineBinds
 import com.garathon.flatdroid.proot.DevNodes
 import com.garathon.flatdroid.proot.Fdsec
@@ -81,6 +82,22 @@ class AlpineEnvironment private constructor(private val context: Context) {
         listOf(tmpAlpine, prootTmp, AppData.rootsDir(context), AppData.appTmpDir(context), AppData.sessionDir(context))
 
     /**
+     * Nothing runs in Alpine while it has changes the user hasn't answered ([AlpineChanges]),
+     * including those of a program whose session an ended run left, compared first.
+     */
+    fun requireAlpineUnchanged() {
+        checkLeftoverAlpine()
+        AlpineChanges.requireUnchanged(context)
+    }
+
+    /** [AlpineChanges.checkLeftover] on this Alpine. */
+    fun checkLeftoverAlpine() {
+        if (!isInstalled()) return
+        val rootfs = installer.rootfs
+        AlpineChanges.checkLeftover(context, rootfs, File(paths().l2sDir)) { AlpinePrograms.of(rootfs).installedChecksums() }
+    }
+
+    /**
      * Runs [command] in Alpine as fake root. Generated files are refreshed first, since the
      * network (and so its DNS servers) may have changed since the last run. Cancelled or timed
      * out, it gets [interruptGraceMillis] to end on SIGINT; the default is long, since most
@@ -98,7 +115,7 @@ class AlpineEnvironment private constructor(private val context: Context) {
         onLine: (String) -> Unit = {},
     ): ProcessResult {
         check(isInstalled()) { "The Alpine rootfs is not installed" }
-        AlpineChanges.requireUnchanged(context)
+        requireAlpineUnchanged()
         val invocation = ProotCommand.alpine(paths(), prepareBinds(extraBinds), command)
         return ProotRunner.run(
             invocation, alpineDir, timeoutSeconds, stdin, interruptGraceMillis = interruptGraceMillis,
@@ -124,7 +141,7 @@ class AlpineEnvironment private constructor(private val context: Context) {
         onLine: (String) -> Unit = {},
     ): ProotProcess {
         check(isInstalled()) { "The Alpine rootfs is not installed" }
-        AlpineChanges.requireUnchanged(context)
+        requireAlpineUnchanged()
         val uid = Os.getuid()
         val gid = Os.getgid()
         val ids = if (asAppUser) "$uid:$gid" else "0:0"

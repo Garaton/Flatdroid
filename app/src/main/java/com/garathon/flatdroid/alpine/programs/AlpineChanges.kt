@@ -2,11 +2,21 @@ package com.garathon.flatdroid.alpine.programs
 
 import android.content.Context
 import com.garathon.flatdroid.R
+import com.garathon.flatdroid.storage.AppData
+import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.DirReader
+import com.garathon.flatdroid.util.io.readTextUpTo
+import com.garathon.flatdroid.util.io.writeAtomically
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInput
+import java.io.DataInputStream
+import java.io.DataOutput
+import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -20,6 +30,9 @@ import java.io.IOException
  *
  * A moved ctime only makes an entry a suspect, as in the Flatpak file check: a file whose content
  * is still what apk installed, and a folder that holds the same entries, are left out ([real]).
+ *
+ * The record is also written to the work folder ([saveRecord]) until the session's comparison: if
+ * Flatdroid is ended while the program runs, the next run compares against it ([checkLeftover]).
  *
  * The same walk finds Alpine's links into link2symlink's store (`.l2s`, Alpine's hard links),
  * which the program's root binds one by one instead of the whole store ([AlpineRoot]).
@@ -68,6 +81,22 @@ object AlpineChanges {
      * right after the walk can't share its time with what was recorded.
      */
     fun snapshot(rootfs: File, l2sDir: File): Snapshot = NativeSnapshot.take(rootfs, l2sDir, AlpineRoot.DIRS)
+
+    /**
+     * What an Alpine program changed in [rootfs] since [before] ([changes], then [real], content
+     * checked against apk's checksums by path, [installed], read only when needed), and how many
+     * entries were suspects.
+     */
+    fun compare(rootfs: File, l2sDir: File, before: Map<String, Stamp>, installed: () -> Map<String, String>): Pair<Int, List<String>> {
+        val after = snapshot(rootfs, l2sDir).stamps
+        val suspects = changes(before, after)
+        // Read now, after the program: a change to apk's own record is reported too.
+        val sums by lazy(installed)
+        val real = real(suspects, before, after) { rel ->
+            sums[rel]?.let { sum -> runCatching { File(rootfs, rel).inputStream().use { AlpinePackages.matches(sum, it) } }.getOrDefault(false) } == true
+        }
+        return suspects.size to real
+    }
 
     /** The paths added, removed or changed between [before] and [after], sorted. */
     fun changes(before: Map<String, Stamp>, after: Map<String, Stamp>): List<String> =
@@ -144,6 +173,75 @@ object AlpineChanges {
     /** Changed entries of one folder shown one by one up to this many ([summary]). */
     const val GROUP_LIMIT = 10
 
+    /**
+     * Keeps Alpine's world (the packages asked for by name) as it is before an Alpine program runs,
+     * where the program can't reach it: a reset after the program changed Alpine adds back the
+     * user's packages from it, not ones the program added ([com.garathon.flatdroid.setup.AlpineReset]).
+     */
+    fun rememberWorld(context: Context, rootfs: File) {
+        val world = File(rootfs, AlpinePackages.WORLD).takeIf { it.isFile }?.let { runCatching { it.readTextUpTo() }.getOrNull() }
+        if (world != null) worldBeforeProgram(context).writeTextAtomically(world) else worldBeforeProgram(context).delete()
+    }
+
+    /** [rememberWorld]'s copy (Flatdroid's files: it must outlive a restart). */
+    fun worldBeforeProgram(context: Context) = File(context.filesDir, "alpine/world-before-program")
+
+    /**
+     * The record taken before an Alpine program ([snapshot]), kept in the work folder until its
+     * session's comparison. Lost, an ended Flatdroid's program would go unchecked with no way to
+     * check it again.
+     */
+    private fun recordFile(context: Context) = File(AppData.workDir(context), "alpine-before")
+
+    /** [recordFile] left by an earlier run, set aside at start ([setAsideRecord]). */
+    private fun earlierRecord(context: Context) = File(AppData.workDir(context), "alpine-before-earlier")
+
+    /** Keeps [stamps], taken before [program] starts, until [dropRecord]. Not synced: it has to outlive Flatdroid, not the phone. */
+    fun saveRecord(context: Context, program: String, stamps: Map<String, Stamp>) {
+        recordFile(context).writeAtomically(durable = false) { out ->
+            DataOutputStream(BufferedOutputStream(out)).run {
+                writeRecord(this, program, stamps)
+                flush()
+            }
+        }
+    }
+
+    /** The program's session compared Alpine itself, or never started it. */
+    fun dropRecord(context: Context) {
+        recordFile(context).delete()
+    }
+
+    /**
+     * At start, before anything of this run can write a record: one there now was left by a run
+     * that ended while an Alpine program ran. Set aside for [checkLeftover]; true if there was one.
+     */
+    fun setAsideRecord(context: Context): Boolean {
+        val record = recordFile(context)
+        return record.isFile && record.renameTo(earlierRecord(context))
+    }
+
+    private val leftoverLock = Any()
+
+    /**
+     * Compares Alpine with the record of a program whose session never ended here ([setAsideRecord]),
+     * once its processes are gone, and keeps the changes as after any session. Done at start and
+     * before anything runs in Alpine, whichever comes first; the other waits for it.
+     */
+    fun checkLeftover(context: Context, rootfs: File, l2sDir: File, installed: () -> Map<String, String>) {
+        synchronized(leftoverLock) {
+            val file = earlierRecord(context).takeIf { it.isFile } ?: return
+            try {
+                val (program, before) = DataInputStream(BufferedInputStream(file.inputStream())).use(::readRecord)
+                val (suspects, changes) = compare(rootfs, l2sDir, before, installed)
+                DebugLog.i { "Alpine compared after $program, whose session an ended run left: $suspects suspects, ${changes.size} changes" }
+                if (changes.isNotEmpty()) keep(context, program, changes)
+            } catch (e: IOException) {
+                DebugLog.w { "The record before an Alpine program couldn't be read: $e" }
+            }
+            file.delete()
+        }
+    }
+
     /** Where the changes wait for the user (Flatdroid's files: it must survive a restart, not a cache clear). */
     fun changedFile(context: Context) = File(context.filesDir, "alpine-changed")
 
@@ -165,6 +263,37 @@ object AlpineChanges {
     /** The user keeps Alpine as it is now, or it is being reinstalled. */
     fun clear(context: Context) {
         changedFile(context).delete()
+        earlierRecord(context).delete()
         refresh(context)
     }
+}
+
+/** [AlpineChanges.saveRecord]'s format: its version, the program, the entry count, then each entry. */
+private const val RECORD_VERSION = 1
+
+internal fun writeRecord(out: DataOutput, program: String, stamps: Map<String, AlpineChanges.Stamp>) {
+    out.writeInt(RECORD_VERSION)
+    out.writeUTF(program)
+    out.writeInt(stamps.size)
+    for ((path, stamp) in stamps) {
+        out.writeUTF(path)
+        out.writeLong(stamp.ctime)
+        out.writeLong(stamp.inode)
+        out.writeLong(stamp.size)
+        out.writeInt(stamp.mode)
+    }
+}
+
+/** [writeRecord]'s program and entries; an [IOException] for another version or a cut file. */
+internal fun readRecord(input: DataInput): Pair<String, Map<String, AlpineChanges.Stamp>> {
+    val version = input.readInt()
+    if (version != RECORD_VERSION) throw IOException("Record version $version")
+    val program = input.readUTF()
+    val count = input.readInt()
+    if (count < 0) throw IOException("Record of $count entries")
+    val stamps = HashMap<String, AlpineChanges.Stamp>(count)
+    repeat(count) {
+        stamps[input.readUTF()] = AlpineChanges.Stamp(input.readLong(), input.readLong(), input.readLong(), input.readInt())
+    }
+    return program to stamps
 }

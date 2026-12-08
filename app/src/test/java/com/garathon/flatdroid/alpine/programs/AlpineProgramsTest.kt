@@ -70,6 +70,28 @@ class AlpineProgramsTest {
     }
 
     @Test
+    fun iconsFromOtherInstalledThemes() {
+        val root = rootfs()
+        fun write(path: String, text: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText(text) }
+        // A theme laid out as Breeze is: apps/<size>, listed in its index.theme; a status folder of the same name doesn't count.
+        write(
+            "usr/share/icons/breeze/index.theme",
+            "[Icon Theme]\nName=Breeze\nDirectories=apps/16,apps/48,status/64\n\n" +
+                "[apps/16]\nSize=16\nContext=Applications\nType=Fixed\n\n[apps/48]\nSize=48\nContext=Applications\nType=Fixed\n\n" +
+                "[status/64]\nSize=64\nContext=Status\nType=Fixed\n",
+        )
+        write("usr/share/icons/breeze/apps/16/xeyes.svg", "svg")
+        write("usr/share/icons/breeze/apps/48/xeyes.svg", "svg")
+        write("usr/share/icons/breeze/status/64/xeyes.svg", "svg")
+        write("usr/share/icons/breeze/apps/48/org.xfce.mousepad.svg", "svg")
+        File(root, "usr/share/applications/xeyes.desktop").appendText("Icon=xeyes\n")
+        val programs = AlpinePrograms(root).list()
+        // hicolor comes first; then the theme's largest application icon.
+        assertEquals(File(root, "usr/share/icons/hicolor/128x128/apps/org.xfce.mousepad.png"), programs[0].icon)
+        assertEquals(File(root, "usr/share/icons/breeze/apps/48/xeyes.svg"), programs[1].icon)
+    }
+
+    @Test
     fun aMetaPackagesPartsAreListedThroughTheirLinks() {
         val root = rootfs()
         fun write(path: String, text: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText(text) }

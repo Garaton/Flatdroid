@@ -196,7 +196,6 @@
     <string name="settings_languages">Only download translations for my languages (%1$s)</string>
     <string name="settings_languages_hint">Flatpak skips translations for other languages when it installs and updates apps, saving space.</string>
     <string name="settings_save">Save</string>
-    <string name="back">Back</string>
     <string name="settings_failed">Could not apply the settings: %1$s</string>
     <string name="settings_open">Settings</string>
     <string name="settings_section_danger">Danger zone</string>
@@ -433,6 +432,8 @@
     <string name="log_top">Top</string>
     <string name="log_bottom">Bottom</string>
     <string name="log_copy_all">Copy all</string>
+    <string name="log_save">Save log</string>
+    <string name="log_save_failed">The log couldn\'t be saved.</string>
     <plurals name="log_hidden_lines">
         <item quantity="one">%d earlier line not shown</item>
         <item quantity="other">%d earlier lines not shown</item>
@@ -446,7 +447,6 @@
     <string name="settings_viewer_missing">%1$s (not installed)</string>
     <string name="settings_frame_rate">Frame rate</string>
     <string name="settings_frame_rate_hint">Up to how many frames a second apps show. More is smoother but significantly increases CPU usage.</string>
-    <string name="settings_frame_rate_value">%1$d FPS</string>
     <string name="settings_custom_frame_rate">Custom frame rate</string>
     <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides the frame rate above, even past the screen\'s refresh rate. Clear this field to go back to it.</string>
     <string name="settings_gpu_runtimes">Install GPU runtimes</string>
@@ -633,7 +633,7 @@
     <string name="app_settings_camera_none">This device has no camera Flatdroid can use.</string>
     <string name="app_settings_camera_android_denied">Android didn\'t allow Flatdroid to use the camera.</string>
     <string name="app_settings_camera_frame_rate">Camera frame rate</string>
-    <string name="app_settings_camera_frame_rate_value" tools:ignore="PluralsCandidate">%1$d frames per second</string>
+    <string name="frame_rate_value" tools:ignore="PluralsCandidate">%1$d frames per second</string>
     <string name="app_settings_camera_frame_rate_high">\nSome apps don\'t recognize cameras above 30 frames per second. If a camera is missing, it is likely due to this.</string>
     <string name="app_settings_camera_resolution">Camera resolution</string>
     <string name="app_settings_screen_resolution">Screen resolution</string>
@@ -769,8 +769,6 @@
     <string name="app_settings_measuring">Measuring…</string>
     <string name="storage_measuring_size">%1$s (Measuring…)</string>
     <string name="app_settings_app_storage">App storage: %1$s</string>
-    <string name="storage_copy_into_home">Import files into app home</string>
-    <string name="storage_download_from_home">Export files from app home</string>
     <string name="storage_reset_home">Reset app home…</string>
     <string name="storage_reset_settings">Reset settings…</string>
     <string name="app_settings_import_home_title">Replace %1$s\'s app home?</string>

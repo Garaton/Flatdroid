@@ -160,7 +160,7 @@ object LaunchEnvironment {
 
     /**
      * An Alpine program's differences: Alpine's PATH (busybox is in /bin), no FLATPAK_ID (it isn't
-     * one), Mesa in software as a Flatpak's GL.default runs, and settings in a file.
+     * one), Mesa in software as a Flatpak's GL.default runs, settings in a file, and a cursor theme.
      */
     private fun alpineAdjusted(env: LinkedHashMap<String, String>) {
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -168,6 +168,8 @@ object LaunchEnvironment {
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
         // GLib's keyfile backend in XDG_CONFIG_HOME: there is no dconf service on the session bus.
         env["GSETTINGS_BACKEND"] = "keyfile"
+        // Alpine's cursor theme from setup's packages (Alpine has no default one).
+        env["XCURSOR_THEME"] = ALPINE_CURSOR_THEME
     }
 
     /**
@@ -191,6 +193,9 @@ object LaunchEnvironment {
 
     /** The locale apps get when the device's language isn't shared: no language or region. */
     const val GENERIC_LOCALE = "C.UTF-8"
+
+    /** The cursor theme of Alpine's capitaine-cursors ([com.garathon.flatdroid.setup.AlpineSetup.PACKAGES]). */
+    const val ALPINE_CURSOR_THEME = "capitaine-cursors-dark"
 
     /**
      * The locale for the device's [languageTags] (BCP 47, most preferred first), among the glibc

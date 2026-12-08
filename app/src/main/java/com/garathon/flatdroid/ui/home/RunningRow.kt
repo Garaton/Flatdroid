@@ -90,7 +90,7 @@ fun RunningRow(
                     Icon(Icons.Filled.Terminal, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(32.dp))
                 }
             } else {
-                AppIcon(app?.icon, Modifier.size(48.dp))
+                AppIcon(app?.icon, Modifier.size(48.dp), placeholder = app != null)
             }
             Column(Modifier.weight(1f)) {
                 Text(app?.name ?: if (appId == AlpineShell.ID) stringResource(R.string.alpine_shell) else appId, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

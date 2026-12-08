@@ -183,15 +183,39 @@ class AlpinePrograms(
         return PATH.map { "$it/$name" }.firstOrNull { exists(File(rootfs, it)) }
     }
 
-    /** The icon file in the rootfs: a path, or a name in hicolor and pixmaps; a PNG before an SVG. */
+    /**
+     * The icon file in the rootfs: a path, or a name in hicolor and pixmaps, then in the other icon
+     * themes installed ([themeIconDirs]: a terminal names a theme's icon, such as
+     * `utilities-terminal`); a PNG before an SVG.
+     */
     private fun icon(value: String): File? {
         if (value.isEmpty()) return null
-        val candidates = if (value.startsWith("/")) listOf(value) else {
-            val base = value.substringBeforeLast('.').takeIf { value.endsWith(".png") || value.endsWith(".svg") } ?: value
-            InstalledApps.ICON_SIZES.map { "$ICONS/$it/apps/$base.png" } + "$ICONS/scalable/apps/$base.svg" +
-                listOf("$PIXMAPS/$base.png", "$PIXMAPS/$base.svg")
+        if (value.startsWith("/")) return listOf(value).filter(::inRootfs).mapNotNull(::guestFile).firstOrNull { it.isFile && within(it) }
+        val base = value.substringBeforeLast('.').takeIf { value.endsWith(".png") || value.endsWith(".svg") } ?: value
+        val candidates = InstalledApps.ICON_SIZES.map { "$ICONS/$it/apps/$base.png" } + "$ICONS/scalable/apps/$base.svg" +
+            listOf("$PIXMAPS/$base.png", "$PIXMAPS/$base.svg")
+        return candidates.firstNotNullOfOrNull(::iconFile)
+            ?: themeIconDirs.firstNotNullOfOrNull { dir -> iconFile("$dir/$base.png") ?: iconFile("$dir/$base.svg") }
+    }
+
+    private fun iconFile(path: String): File? = path.takeIf(::inRootfs)?.let(::guestFile)?.takeIf { it.isFile && within(it) }
+
+    /**
+     * The application icon folders of the icon themes in `/usr/share/icons` other than hicolor (guest
+     * paths), each theme's largest first, themes in name order: from each theme's `index.theme`,
+     * the folders whose `Context` is applications. Read once per scan.
+     */
+    private val themeIconDirs: List<String> by lazy {
+        val themes = guestFile(THEMES)?.list()?.sorted().orEmpty().filter { it != "hicolor" && it != "default" && !it.startsWith(".") }
+        themes.flatMap { theme ->
+            val index = guestFile("$THEMES/$theme/index.theme")?.takeIf { it.isFile && within(it) }
+                ?.let { runCatching { it.readTextUpTo()?.let(Keyfile::parse) }.getOrNull() } ?: return@flatMap emptyList()
+            val dirs = listOfNotNull(index.string(THEME, "Directories"), index.string(THEME, "ScaledDirectories"))
+                .flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() && ".." !in it.split('/') }.distinct()
+            dirs.filter { index.string(it, "Context")?.trim() in APP_CONTEXTS && (index.string(it, "Scale")?.trim() ?: "1") == "1" }
+                .sortedByDescending { dir -> if (index.string(dir, "Type")?.trim() == "Scalable") Int.MAX_VALUE else index.string(dir, "Size")?.trim()?.toIntOrNull() ?: 0 }
+                .map { "$THEMES/$theme/$it" }
         }
-        return candidates.filter(::inRootfs).mapNotNull(::guestFile).firstOrNull { it.isFile && within(it) }
     }
 
     /**
@@ -224,7 +248,11 @@ class AlpinePrograms(
         const val APPLICATIONS = "usr/share/applications"
         private const val DESKTOP = ".desktop"
         private const val ENTRY = "Desktop Entry"
-        private const val ICONS = "/usr/share/icons/hicolor"
+        private const val THEMES = "/usr/share/icons"
+        private const val ICONS = "$THEMES/hicolor"
+        private const val THEME = "Icon Theme"
+        /** An icon theme folder's `Context` for application icons (`Apps` in older themes). */
+        private val APP_CONTEXTS = setOf("Applications", "Apps")
         private const val PIXMAPS = "/usr/share/pixmaps"
         /** Alpine's PATH for a user, without /usr/local (apk installs nothing there). */
         private val PATH = listOf("/usr/bin", "/bin", "/usr/sbin", "/sbin")
@@ -242,7 +270,10 @@ class AlpinePrograms(
             (AlpineSetup.PACKAGES + AlpineSetup.FORMER_PACKAGES + PackageGroup.entries.map { it.virtualName }).toSet()
 
         /** The packages the user added to the Alpine at [rootfs]: its world without Flatdroid's own (Alpine's own base packages are among them, which a fresh Alpine has anyway); empty when it can't be read. */
-        fun userPackages(rootfs: File): List<String> = worldOf(rootfs).filter { it !in FLATDROID_PACKAGES && AlpinePackages.isPackageName(it) }
+        fun userPackages(rootfs: File): List<String> = userPackages(worldOf(rootfs))
+
+        /** Of [world]'s names, the packages the user added ([userPackages]). */
+        fun userPackages(world: Set<String>): List<String> = world.filter { it !in FLATDROID_PACKAGES && AlpinePackages.isPackageName(it) }
 
         /** The names in the world file of the Alpine at [rootfs], without versions; empty when it can't be read. */
         fun worldOf(rootfs: File): Set<String> =

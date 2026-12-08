@@ -14,7 +14,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,14 +41,22 @@ import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Save
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.pluralStringResource
+import com.garathon.flatdroid.ui.common.FollowEnd
 import com.garathon.flatdroid.ui.common.IconAction
 import com.garathon.flatdroid.ui.common.LogTail
+import com.garathon.flatdroid.ui.common.SaveAs
+import com.garathon.flatdroid.storage.Names
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** A download is about to start on a metered connection (mobile data, mostly): the user decides, or it waits for Wi-Fi ([onWait]). */
 @Composable
@@ -266,7 +273,8 @@ fun UseLaunchDialog(sensor: Sensor, appName: String, onAnswer: (allow: Boolean) 
 
 /**
  * Output lines, selectable so they can be copied into a bug report. Only the log's end is shown
- * ([LogTail]): Copy all copies the whole log.
+ * ([LogTail]): Copy all copies the whole log (its end when it is too long for the clipboard), and
+ * Save writes all of it to a file the user picks.
  */
 @Composable
 fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
@@ -274,8 +282,9 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val tail = remember(lines) { LogTail.of(lines) }
-    // Opens at the end, where the latest output is.
-    LaunchedEffect(Unit) { scroll.scrollTo(scroll.maxValue) }
+    val saver = rememberLauncherForActivityResult(SaveAs()) { uri -> if (uri != null) scope.launch { saveLog(context, uri, lines) } }
+    // Opens at the end, where the latest output is, and follows it there.
+    FollowEnd(scroll)
     FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -287,6 +296,7 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
+                    IconAction(Icons.Filled.Save, R.string.log_save, { saver.launch(SaveAs.Input("$title ${Names.timestamp()}.txt", "text/plain")) })
                     IconAction(Icons.Filled.ContentCopy, R.string.log_copy_all, { copyLog(context, title, lines) })
                 }
                 LogText(tail.text.ifEmpty { "—" }, scroll, Modifier.heightIn(max = 480.dp))
@@ -315,6 +325,16 @@ private fun copyLog(context: Context, label: String, lines: List<String>) {
     } catch (_: RuntimeException) {
         Toast.makeText(context, R.string.viewer_copy_too_large, Toast.LENGTH_LONG).show()
     }
+}
+
+/** All of [lines] into the file at [uri], off the main thread; a toast when it can't be written. */
+private suspend fun saveLog(context: Context, uri: Uri, lines: List<String>) {
+    val saved = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use { out -> lines.forEach { out.write(it); out.write("\n") } }
+        }.isSuccess
+    }
+    if (!saved) Toast.makeText(context, R.string.log_save_failed, Toast.LENGTH_LONG).show()
 }
 
 /** Two bytes a character in the clipboard's transaction, with room to spare under its 1 MB. */

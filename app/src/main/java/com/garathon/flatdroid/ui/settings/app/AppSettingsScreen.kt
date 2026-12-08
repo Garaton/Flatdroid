@@ -1,12 +1,7 @@
 package com.garathon.flatdroid.ui.settings.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,10 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.padding
 import com.garathon.flatdroid.ui.home.appSubtitle
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.camera.AndroidCameras
@@ -27,7 +19,7 @@ import com.garathon.flatdroid.flatpak.WebEngine
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.settings.AppSettingsDraft
 import com.garathon.flatdroid.storage.sizes.AppStorage
-import com.garathon.flatdroid.ui.home.AppIcon
+import com.garathon.flatdroid.ui.home.AppTitle
 import com.garathon.flatdroid.ui.settings.AppPage
 import com.garathon.flatdroid.ui.settings.PermissionAnswer
 import com.garathon.flatdroid.ui.settings.SettingsDraftModel
@@ -134,16 +126,7 @@ fun AppSettingsScreen(
                 onSave = { toSave?.let(onSave) },
                 onDiscard = ::requestDiscard,
             ) {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    AppIcon(env.app.icon, Modifier.size(32.dp))
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(env.app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            appSubtitle(env.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                AppTitle(env.app.icon, env.app.name, appSubtitle(env.app))
             }
         },
     ) { shown ->

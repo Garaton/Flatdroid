@@ -2,7 +2,13 @@ package com.garathon.flatdroid.alpine.programs
 
 import com.garathon.flatdroid.alpine.programs.AlpineChanges.Stamp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
 
 class AlpineChangesTest {
     @Test
@@ -65,5 +71,28 @@ class AlpineChangesTest {
         assertEquals(listOf("etc/profile", "usr/lib/ (12)"), AlpineChanges.summary(listOf("usr/lib") + many + "etc/profile"))
         // A folder whose entries didn't change itself stays.
         assertEquals(listOf("etc"), AlpineChanges.summary(listOf("etc")))
+    }
+
+    private fun recordBytes(program: String, stamps: Map<String, Stamp>): ByteArray =
+        ByteArrayOutputStream().also { bytes -> DataOutputStream(bytes).use { writeRecord(it, program, stamps) } }.toByteArray()
+
+    @Test
+    fun aRecordReadsBackAsWritten() {
+        val stamps = mapOf(
+            "usr/bin/foot" to Stamp(1_700_000_000_123_456_789, 42, 300_000, 0x81ed),
+            "etc/apk/world" to Stamp(-1, Long.MAX_VALUE, 0, 0x81a4),
+            "usr/share/ünïcode" to Stamp(5, 6, 7, 0x41ed),
+        )
+        val (program, read) = readRecord(DataInputStream(ByteArrayInputStream(recordBytes("Konsole", stamps))))
+        assertEquals("Konsole", program)
+        assertEquals(stamps, read)
+    }
+
+    @Test
+    fun aCutRecordOrAnotherVersionIsRefused() {
+        val bytes = recordBytes("foot", mapOf("usr/bin/foot" to Stamp(1, 2, 3, 4)))
+        assertThrows(IOException::class.java) { readRecord(DataInputStream(ByteArrayInputStream(bytes.copyOf(bytes.size - 3)))) }
+        val other = bytes.copyOf().also { it[3] = 9 }
+        assertThrows(IOException::class.java) { readRecord(DataInputStream(ByteArrayInputStream(other))) }
     }
 }

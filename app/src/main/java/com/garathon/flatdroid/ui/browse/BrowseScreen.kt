@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Input
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Verified
@@ -156,23 +156,24 @@ fun BrowseScreen(
         val lists = ready?.lists ?: FlathubLists()
         val spec = remember(lists, installedRuntimes) { browseListSpec(lists, installedRuntimes) }
         val items = rememberBrowseItems(ready)
-        val back = @Composable { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } }
+        val back = @Composable { IconButton(onClick = onBack) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss)) } }
         val actions = @Composable {
             IconButton(onClick = onInstallById) { Icon(Icons.AutoMirrored.Filled.Input, contentDescription = stringResource(R.string.browse_install_by_id)) }
             IconButton(onClick = onAlpineInstall) { Icon(Icons.Filled.Terminal, contentDescription = stringResource(R.string.alpine_install_title)) }
             IconButton(onClick = onRefresh, enabled = canRefresh) { Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.browse_refresh)) }
         }
-        // As Home: in landscape one row (back, search, actions); in portrait the title row, then the search.
+        // As Home: in landscape one row (search, actions); in portrait the title row, then the search.
+        // Close (back) at the far right, as the other screens close.
         SearchHeader(
             landscape,
-            rowPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = if (landscape) 4.dp else 0.dp),
-            lead = back,
-            title = { Text(stringResource(R.string.browse_title), style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.padding(start = 4.dp)) },
-            actions = { Row(verticalAlignment = Alignment.CenterVertically) { actions() } },
+            rowPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = if (landscape) 4.dp else 0.dp),
+            lead = {},
+            title = { Text(stringResource(R.string.browse_title), style = MaterialTheme.typography.titleLarge, maxLines = 1) },
+            actions = { Row(verticalAlignment = Alignment.CenterVertically) { actions(); back() } },
             search = {
                 ListSearchBar(
                     spec, listState.query, { listState.query = it },
-                    if (landscape) Modifier.padding(start = 4.dp) else Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    if (landscape) Modifier else Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                     placeholder = R.string.browse_search, showFilters = false, text = listState.searchText,
                 )
             },

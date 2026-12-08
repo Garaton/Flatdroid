@@ -141,7 +141,7 @@ fun SetupScreen(
         }
         // The whole log, filling the room down to the buttons, scrolling by itself and following its end.
         val logBox = @Composable { boxModifier: Modifier ->
-            FollowEnd(scroll, log)
+            FollowEnd(scroll)
             Surface(boxModifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
                 LogText(log, scroll, Modifier.padding(8.dp).fillMaxSize())
             }

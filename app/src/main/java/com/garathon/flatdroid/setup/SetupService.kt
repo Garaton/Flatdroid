@@ -196,7 +196,7 @@ class SetupService : Service() {
 
         /** Requests a reset of the Alpine environment and carries it out; setup isn't started. */
         fun reset(context: Context, mode: ResetMode) {
-            SetupController.reset(context).request(mode)
+            SetupController.reset(context).request(mode, alpineChanged = AlpineChanges.pending(context) != null)
             // A new Alpine has nothing an Alpine program changed (the reset finishes before anything runs in it).
             AlpineChanges.clear(context)
             SetupController.beginReset()

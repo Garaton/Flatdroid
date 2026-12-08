@@ -49,7 +49,7 @@ fun LaunchCover(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AppIcon(app?.icon, Modifier.size(96.dp))
+            AppIcon(app?.icon, Modifier.size(96.dp), placeholder = app != null)
             Text(
                 app?.name ?: appId,
                 style = MaterialTheme.typography.headlineSmall,

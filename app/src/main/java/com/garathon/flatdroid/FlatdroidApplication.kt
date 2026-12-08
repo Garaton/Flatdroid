@@ -72,6 +72,8 @@ class FlatdroidApplication : Application() {
         // Before anything of this run starts: every process of Flatdroid's that is running now is left over.
         val killed = LeftoverProcesses.kill()
         if (killed > 0) DebugLog.i { "Ended $killed processes left by an earlier run" }
+        // An Alpine program ran when the earlier run ended: what it changed, compared now that it is gone.
+        if (AlpineChanges.setAsideRecord(this)) appScope.launch(Dispatchers.IO) { AlpineEnvironment.get(this@FlatdroidApplication).checkLeftoverAlpine() }
         val trash = setAsideLeftoverWork()
         appScope.launch(Dispatchers.IO) {
             AndroidTarFs.deleteTree(trash)
