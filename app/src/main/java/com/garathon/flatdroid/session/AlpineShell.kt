@@ -109,7 +109,7 @@ class AlpineShell(private val context: Context) {
             }
             shell.runsApp = true
             // Never paused while hidden: a command left running (an install) goes on.
-            if (!externalViewer) shell.pid?.let { HiddenPause.attach(it, null, pauseWhenHidden = false) }
+            if (!externalViewer) shell.pid?.let { HiddenPause.attach(it, helpers.process?.pid, null, pauseWhenHidden = false) }
             SessionController.running(
                 if (externalViewer) SessionState.Running(ID, password, username = WaylandVnc.USERNAME)
                 else SessionState.Running(

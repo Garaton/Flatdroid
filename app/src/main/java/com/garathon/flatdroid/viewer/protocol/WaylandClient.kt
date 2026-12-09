@@ -245,6 +245,12 @@ interface ImageClipboard {
  *   as it takes an X11 child window that says it is normal for a main one. A window with no parent
  *   that is a dialog or a splash screen is maximised too. Wayland apps keep the compositor's rule
  *   that maximises every normal window.
+ * - **Windows minimised while nobody looks** ([hidden]): through the same window management, every
+ *   window not minimised already is, also one that opens meanwhile, and only those are restored when
+ *   the viewer is back, the one that was active activated again. Apps that hear of it stop drawing
+ *   (Firefox's pages saw themselves hidden and drew nothing, about a fifth less CPU for a busy page);
+ *   Chromium's don't: they take only xdg-shell's `suspended` for hidden, which the compositor doesn't
+ *   send for a minimised window.
  */
 class WaylandClient(
     private val socketPath: String,
@@ -372,7 +378,16 @@ class WaylandClient(
         var maximized = false
         var fullscreen = false
         var placed = false
+        var minimized = false
+        var activated = false
+        /** Minimised here while the viewer is hidden: restored when it is back. */
+        var hiddenHere = false
+        /** Was the active window when the viewer was hidden: activated again when it is back. */
+        var wasActive = false
     }
+
+    /** The viewer is hidden ([hidden]): windows are kept minimised. This client's thread. */
+    private var viewerHidden = false
 
     fun start() {
         Thread({ run() }, "wayland-client").apply { isDaemon = true }.start()
@@ -416,6 +431,42 @@ class WaylandClient(
         wanted = width to height
         attempts = 0
         applyMode()
+        if (hidden == viewerHidden) return@post
+        viewerHidden = hidden
+        if (manager == 0) return@post
+        if (hidden) {
+            var count = 0
+            for ((id, handle) in handles) {
+                handle.wasActive = handle.activated
+                if (minimize(id, handle)) count++
+            }
+            DebugLog.i { "Wayland client: $count windows minimised" }
+        } else {
+            var count = 0
+            var active = 0
+            var lastMain = 0
+            for ((id, handle) in handles) {
+                if (!handle.hiddenHere) continue
+                handle.hiddenHere = false
+                send(WaylandWire.message(id, HANDLE_UNSET_MINIMIZED))
+                count++
+                if (handle.wasActive) active = id
+                if (handle.parent == 0) lastMain = id
+            }
+            // The window that was active, else (it closed meanwhile) the last main window restored.
+            val front = if (active != 0) active else lastMain
+            if (front != 0) send(WaylandWire.message(front, HANDLE_ACTIVATE, seat))
+            for (handle in handles.values) handle.wasActive = false
+            DebugLog.i { "Wayland client: $count windows restored" }
+        }
+    }
+
+    /** Minimises a window not minimised already, to be restored when the viewer is back; whether it did. */
+    private fun minimize(id: Int, handle: Handle): Boolean {
+        if (handle.minimized || handle.hiddenHere) return false
+        handle.hiddenHere = true
+        send(WaylandWire.message(id, HANDLE_SET_MINIMIZED))
+        return true
     }
 
     /** [keysym] is pressed or released on the virtual keyboard. */
@@ -827,15 +878,21 @@ class WaylandClient(
                 val states = event.ints()
                 handle.maximized = STATE_MAXIMIZED in states
                 handle.fullscreen = STATE_FULLSCREEN in states
+                handle.minimized = STATE_MINIMIZED in states
+                handle.activated = STATE_ACTIVATED in states
             }
             HANDLE_PARENT -> handle.parent = event.int()
-            HANDLE_DONE -> if (handle.new && !handle.placed) {
-                handle.placed = true
-                if (handle.parent == 0) {
-                    DebugLog.i("Wayland client: a new main window, maximised and activated")
-                    if (!handle.maximized && !handle.fullscreen) send(WaylandWire.message(event.target, HANDLE_SET_MAXIMIZED))
-                    send(WaylandWire.message(event.target, HANDLE_ACTIVATE, seat))
+            HANDLE_DONE -> {
+                if (maximizeNewWindows && handle.new && !handle.placed) {
+                    handle.placed = true
+                    if (handle.parent == 0) {
+                        DebugLog.i("Wayland client: a new main window, maximised and activated")
+                        if (!handle.maximized && !handle.fullscreen) send(WaylandWire.message(event.target, HANDLE_SET_MAXIMIZED))
+                        send(WaylandWire.message(event.target, HANDLE_ACTIVATE, seat))
+                    }
                 }
+                // Opened while nobody looks: minimised as the others are, and in front when the viewer is back.
+                if (viewerHidden && handle.new && minimize(event.target, handle)) handle.wasActive = handle.parent == 0
             }
             HANDLE_CLOSED -> {
                 handles -= event.target
@@ -1028,7 +1085,7 @@ class WaylandClient(
             toplevelsSync = id()
             send(WaylandWire.message(DISPLAY, DISPLAY_SYNC, toplevelsSync))
         }
-        if (maximizeNewWindows && seat != 0 && managerName != 0 && managerVersion >= MANAGER_VERSION) {
+        if (seat != 0 && managerName != 0 && managerVersion >= MANAGER_VERSION) {
             manager = id()
             bind(managerName, TOPLEVEL_MANAGER, manager, MANAGER_VERSION)
             // The windows already open come first, then this answer: those after it are new.
@@ -1250,6 +1307,8 @@ class WaylandClient(
         const val HANDLE_CLOSED = 6
         const val HANDLE_PARENT = 7
         const val HANDLE_SET_MAXIMIZED = 0
+        const val HANDLE_SET_MINIMIZED = 2
+        const val HANDLE_UNSET_MINIMIZED = 3
         const val HANDLE_ACTIVATE = 4
         const val HANDLE_DESTROY = 7
         const val METHOD_MANAGER_GET_INPUT_METHOD = 0
@@ -1267,6 +1326,8 @@ class WaylandClient(
         const val METHOD_UNAVAILABLE = 6
         const val CAUSE_INPUT_METHOD = 0
         const val STATE_MAXIMIZED = 0
+        const val STATE_MINIMIZED = 1
+        const val STATE_ACTIVATED = 2
         const val STATE_FULLSCREEN = 3
     }
 }

@@ -21,4 +21,16 @@ class PcmTest {
         assertFalse(Pcm.isSilent(buffer, 8))
         assertTrue(Pcm.isSilent(buffer, 6))
     }
+
+    @Test
+    fun aLookFindsSoundAtTheSamplesItChecks() {
+        val buffer = ByteArray(Pcm.LOOK_STRIDE * 2 * 4)
+        assertTrue(Pcm.looksSilent(buffer, buffer.size))
+        buffer[Pcm.LOOK_STRIDE * 2 * 2 + 1] = 1 // the high byte of a sample it checks
+        assertFalse(Pcm.looksSilent(buffer, buffer.size))
+        buffer.fill(0)
+        buffer[3] = 1 // a sample between two it checks
+        assertTrue(Pcm.looksSilent(buffer, buffer.size))
+        assertFalse(Pcm.isSilent(buffer, buffer.size))
+    }
 }

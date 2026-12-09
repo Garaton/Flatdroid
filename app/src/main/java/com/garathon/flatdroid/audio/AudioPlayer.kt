@@ -18,11 +18,14 @@ import java.io.IOException
  * simple-protocol socket, written to an [AudioTrack] holding about [latencyMs] of audio, on the
  * Android output path [outputMode] asks for (whose own latency adds to it). It asks for no audio
  * focus, so it mixes with other apps' sound. PulseAudio sends silence while nothing
- * plays; after [SILENCE_PAUSE_MS] of it the track is paused, so Android's audio output can idle.
+ * plays; after [SILENCE_PAUSE_MS] of it the track is paused, so Android's audio output can idle,
+ * and the socket is read [QUIET_CHUNK_MS] at a time instead of [CHUNK_MS] (fewer reads and checks
+ * while nothing plays, each checked a sample in [Pcm.LOOK_STRIDE]; a sound that starts then waits
+ * up to that much longer).
  *
- * While the app is paused ([paused]) the socket isn't read: PulseAudio queues what it records (only
- * silence then) up to its limit and drops the rest, and the thread sleeps instead of waking for each
- * chunk. Once the app goes on, what waited in the socket is skipped as silence.
+ * While the app is paused ([paused]) or muted ([muted]) the socket isn't read: PulseAudio queues
+ * what it records up to its limit and drops the rest, and the thread sleeps instead of waking for
+ * each chunk. Once the app is heard again, what waited in the socket is skipped as silence.
  */
 class AudioPlayer(
     private val socket: File,
@@ -31,11 +34,15 @@ class AudioPlayer(
     private val outputMode: AudioOutputMode,
 ) {
     @Volatile private var running = false
-    /** Played as silence (the app's screen is hidden): the track pauses as in any quiet stretch, and the socket is still read, so the app never blocks on it. */
+    private val lock = Object()
+    /** Not heard (the app's screen is hidden): the track pauses and nothing is read until it is heard again (PulseAudio drops what it records meanwhile, the app doesn't wait for it). */
     @Volatile var muted = false
+        set(value) = synchronized(lock) {
+            field = value
+            lock.notifyAll()
+        }
     @Volatile private var connection: LocalSocket? = null
     private var thread: Thread? = null
-    private val lock = Object()
     /** The app is paused: nothing is read until it goes on. */
     var paused = false
         set(value) = synchronized(lock) {
@@ -75,14 +82,15 @@ class AudioPlayer(
         var underruns = 0
         try {
             val input = DataInputStream(sock.inputStream)
-            val buffer = ByteArray(Pcm.bytesFor(rate, CHANNELS, CHUNK_MS))
+            val chunk = ByteArray(Pcm.bytesFor(rate, CHANNELS, CHUNK_MS))
+            val quietChunk = ByteArray(Pcm.bytesFor(rate, CHANNELS, QUIET_CHUNK_MS))
             val pauseAfter = Pcm.bytesFor(rate, CHANNELS, SILENCE_PAUSE_MS)
             var silentBytes = 0
             var playing = false
             // Back from a pause: what waits in the socket is from before it.
             var behind = false
             while (running) {
-                if (paused) {
+                if (paused || muted) {
                     if (playing) {
                         track.pause()
                         track.flush()
@@ -90,17 +98,16 @@ class AudioPlayer(
                     }
                     silentBytes = pauseAfter
                     synchronized(lock) {
-                        while (paused && running) lock.wait()
+                        while ((paused || muted) && running) lock.wait()
                     }
                     behind = true
                 }
+                val buffer = if (playing) chunk else quietChunk
                 input.readFully(buffer)
                 // Another chunk already waits: this one is old, and skipped until the newest is reached.
                 if (behind && input.available() < buffer.size) behind = false
-                val quiet = muted || behind
-                // Muted: silence from this chunk on, also for the stretch before the track pauses.
-                if (quiet) buffer.fill(0)
-                if (quiet || Pcm.isSilent(buffer, buffer.size)) {
+                // While playing, exactly (a quiet passage mustn't pause the track); while waiting for sound, a look is enough.
+                if (behind || if (playing) Pcm.isSilent(buffer, buffer.size) else Pcm.looksSilent(buffer, buffer.size)) {
                     silentBytes = (silentBytes + buffer.size).coerceAtMost(pauseAfter)
                     if (playing && silentBytes >= pauseAfter) {
                         track.pause()
@@ -161,6 +168,8 @@ class AudioPlayer(
     companion object {
         private const val CHANNELS = 2
         private const val CHUNK_MS = 10
+        /** Read at a time once the track has paused for silence. */
+        private const val QUIET_CHUNK_MS = 100
         const val SILENCE_PAUSE_MS = 1000
         private const val STOP_WAIT_MS = 1000L
         private const val CONNECT_RETRY_MS = 100L

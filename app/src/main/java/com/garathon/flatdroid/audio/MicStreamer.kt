@@ -93,6 +93,9 @@ class MicStreamer(
             DEFAULT_PIPE_BYTES
         }
         val reading = Reading(capacity)
+        // The pipe had no room at the last look: silence isn't written until poll() finds some (a
+        // write that fails throws, and building the exception cost more than the wait itself).
+        var noRoom = false
         try {
             while (!closed) {
                 if (paused) {
@@ -137,7 +140,7 @@ class MicStreamer(
                         // Nobody reads (the app paused or stopped recording): dropped, never queued.
                         reading.full()
                     }
-                } else if (write(fd, silence, silence.size)) {
+                } else if (!noRoom && write(fd, silence, silence.size)) {
                     reading.wrote(silence.size)
                     next += CHUNK_MS * 1_000_000L
                     val ahead = (next - System.nanoTime()) / 1_000_000L
@@ -146,7 +149,7 @@ class MicStreamer(
                     reading.full()
                     // While an app reads, it gets STOPPED_AFTER_MS to drain the pipe; otherwise
                     // the wait is long, but [closed] and [streaming] are checked between waits.
-                    waitWritable(fd, if (reading.now) STOPPED_AFTER_MS.toInt() else IDLE_CHECK_MS)
+                    noRoom = !waitWritable(fd, if (reading.now) STOPPED_AFTER_MS.toInt() else IDLE_CHECK_MS)
                     next = System.nanoTime()
                 }
             }
@@ -230,15 +233,16 @@ class MicStreamer(
         false
     }
 
-    /** Waits up to [timeoutMs] for room in the pipe (PulseAudio reading it). */
-    private fun waitWritable(fd: FileDescriptor, timeoutMs: Int) {
+    /** Waits up to [timeoutMs] for room in the pipe (PulseAudio reading it); whether there is some. */
+    private fun waitWritable(fd: FileDescriptor, timeoutMs: Int): Boolean {
         val poll = StructPollfd().apply {
             this.fd = fd
             events = OsConstants.POLLOUT.toShort()
         }
-        if (Os.poll(arrayOf(poll), timeoutMs) > 0 && poll.revents.toInt() and (OsConstants.POLLERR or OsConstants.POLLHUP) != 0) {
-            throw ErrnoException("poll", OsConstants.EPIPE)
-        }
+        if (Os.poll(arrayOf(poll), timeoutMs) <= 0) return false
+        val events = poll.revents.toInt()
+        if (events and (OsConstants.POLLERR or OsConstants.POLLHUP) != 0) throw ErrnoException("poll", OsConstants.EPIPE)
+        return events and OsConstants.POLLOUT != 0
     }
 
     private fun record(chunk: Int): AudioRecord? {
