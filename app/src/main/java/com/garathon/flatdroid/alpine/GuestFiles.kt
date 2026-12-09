@@ -179,10 +179,10 @@ object GuestFiles {
 
     /**
      * How near an output's edge (pixels) a dragged window is let go to snap, the top one
-     * maximizing it: labwc's 10 needs a finger on Flatdroid's top bar. No corner snaps (a quarter
-     * of a phone's screen).
+     * maximizing it: labwc's 10 needs a finger on Flatdroid's top bar, 32 still felt tight, 64 too wide.
+     * The sides snap to halves from as far. No corner snaps (a quarter of a phone's screen).
      */
-    const val SNAP_RANGE = 32
+    const val SNAP_RANGE = 48
 
     /** The name of [themerc] among Openbox's themes. */
     const val OPENBOX_THEME = "Flatdroid"
