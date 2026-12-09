@@ -29,12 +29,13 @@ enum class PackageGroup(
     ),
 
     /**
-     * foot, the terminal of an app whose desktop file says `Terminal=true`. Its font is Android's
+     * foot, the terminal of an app whose desktop file says `Terminal=true` and of the Alpine shell,
+     * with Alpine's cursor theme ([AlpineSetup.CURSORS]). Its font is Android's
      * monospace one ([ANDROID_MONOSPACE], with Android's other fonts as fallbacks); a device without
      * it gets DejaVu.
      */
     TERMINAL(
-        listOf("foot"), listOf("usr/bin/foot"), downloadMb = 1,
+        listOf("foot", AlpineSetup.CURSORS), listOf("usr/bin/foot"), downloadMb = 1,
         R.string.packages_terminal_title, R.string.packages_terminal_text, R.string.packages_adding_terminal,
     ),
 

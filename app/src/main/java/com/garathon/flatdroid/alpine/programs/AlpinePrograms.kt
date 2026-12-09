@@ -267,7 +267,7 @@ class AlpinePrograms(
          * so it is the user's.
          */
         val FLATDROID_PACKAGES: Set<String> =
-            (AlpineSetup.PACKAGES + AlpineSetup.FORMER_PACKAGES + PackageGroup.entries.map { it.virtualName }).toSet()
+            (AlpineSetup.PACKAGES + AlpineSetup.FORMER_PACKAGES + PackageGroup.entries.map { it.virtualName } + AlpineSetup.CURSORS_VIRTUAL).toSet()
 
         /** The packages the user added to the Alpine at [rootfs]: its world without Flatdroid's own (Alpine's own base packages are among them, which a fresh Alpine has anyway); empty when it can't be read. */
         fun userPackages(rootfs: File): List<String> = userPackages(worldOf(rootfs))

@@ -534,6 +534,10 @@ class FlatpakTaskService : Service() {
             is FlatpakTask.AlpineInstall -> {
                 require(task.packages.isNotEmpty() && task.packages.all(AlpinePackages::isPackageName)) { "Not package names: ${task.packages}" }
                 apk(env, listOf("add") + task.packages)
+                // The first Alpine program brings the cursor theme programs draw their pointer from.
+                if (!File(env.installer.rootfs, AlpineSetup.CURSORS_THEME_DIR).isDirectory) {
+                    apk(env, listOf("add", "--virtual", AlpineSetup.CURSORS_VIRTUAL, AlpineSetup.CURSORS))
+                }
             }
             is FlatpakTask.AlpineRemove -> {
                 // Flatdroid's own aren't listed as programs; refused here too.
@@ -1032,21 +1036,26 @@ class FlatpakTaskService : Service() {
     /**
      * The task's notification: its name (or what it does now, [FlatpakTaskUi.phase]), the step or
      * status under it, and a progress bar that fills when the task can say how far it is (a
-     * download's percent, baselines and checks), moving without an end otherwise.
+     * download's percent, baselines and checks), moving without an end otherwise. While
+     * [cancelling], only what it does: nothing is left to press or to measure.
      */
-    private fun notification(task: FlatpakTask, title: String? = null, detail: String? = null, fraction: Float? = null, wait: MeteredWait? = null): Notification {
+    private fun notification(
+        task: FlatpakTask, title: String? = null, detail: String? = null, fraction: Float? = null, wait: MeteredWait? = null, cancelling: Boolean = false,
+    ): Notification {
         createChannel()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val cancel = PendingIntent.getService(
             this, 1, Intent(this, FlatpakTaskService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title ?: describe(this, task))
-            .apply { if (!detail.isNullOrBlank()) setContentText(detail) }
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        if (cancelling) return builder.build()
+        return builder
+            .apply { if (!detail.isNullOrBlank()) setContentText(detail) }
             .setProgress(PROGRESS_MAX, fraction?.let { (it * PROGRESS_MAX).toInt() } ?: 0, fraction == null)
             .apply {
                 if (wait == MeteredWait.ASK) {
@@ -1070,16 +1079,18 @@ class FlatpakTaskService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         FlatpakTasks.ui
             .filter { it.running == task }
-            .map { ui -> Shown(ui.phase ?: describe(this@FlatpakTaskService, task), ui.detail(this@FlatpakTaskService), ui.fraction?.let { (it * 100).toInt() }, ui.meteredWait) }
+            .map { ui ->
+                Shown(ui.phase ?: describe(this@FlatpakTaskService, task), ui.detail(this@FlatpakTaskService), ui.fraction?.let { (it * 100).toInt() }, ui.meteredWait, ui.cancelling)
+            }
             .distinctUntilChanged()
             .conflate()
-            .collect { (title, detail, percent, wait) ->
-                manager.notify(NOTIFICATION_ID, notification(task, title, detail, percent?.let { it / 100f }, wait))
+            .collect { (title, detail, percent, wait, cancelling) ->
+                manager.notify(NOTIFICATION_ID, notification(task, title, detail, percent?.let { it / 100f }, wait, cancelling))
                 delay(NOTIFICATION_INTERVAL_MS)
             }
     }
 
-    private data class Shown(val title: String, val detail: String?, val percent: Int?, val wait: MeteredWait?)
+    private data class Shown(val title: String, val detail: String?, val percent: Int?, val wait: MeteredWait?, val cancelling: Boolean)
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

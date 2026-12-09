@@ -168,7 +168,7 @@ object LaunchEnvironment {
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
         // GLib's keyfile backend in XDG_CONFIG_HOME: there is no dconf service on the session bus.
         env["GSETTINGS_BACKEND"] = "keyfile"
-        // Alpine's cursor theme from setup's packages (Alpine has no default one).
+        // Alpine's cursor theme, added with the first program (Alpine has no default one).
         env["XCURSOR_THEME"] = ALPINE_CURSOR_THEME
     }
 
@@ -194,7 +194,7 @@ object LaunchEnvironment {
     /** The locale apps get when the device's language isn't shared: no language or region. */
     const val GENERIC_LOCALE = "C.UTF-8"
 
-    /** The cursor theme of Alpine's capitaine-cursors ([com.garathon.flatdroid.setup.AlpineSetup.PACKAGES]). */
+    /** The cursor theme of Alpine's capitaine-cursors ([com.garathon.flatdroid.setup.AlpineSetup.CURSORS]). */
     const val ALPINE_CURSOR_THEME = "capitaine-cursors-dark"
 
     /**

@@ -102,6 +102,10 @@ class SessionService : Service() {
         val appId = intent?.getStringExtra(EXTRA_APP_ID)
         when (intent?.action) {
             ACTION_STOP -> {
+                // From the notification as from Flatdroid's own Stop: Home and the notification say
+                // "Stopping…" and the viewer closes while the app's processes end.
+                val state = SessionController.ui.value.state
+                if (SessionController.isBusy && state !is SessionState.Stopping) state.appIdOrNull?.let(SessionController::stopping)
                 job?.cancel()
                 // A cancelled job is no longer active but still finishing; it stops the service itself.
                 if (job?.isCompleted != false) {
@@ -440,6 +444,7 @@ class SessionService : Service() {
                 else getString(R.string.session_notification_running, SessionScript.VNC_PORT)
             is SessionState.Starting -> state.detail
             is SessionState.Preparing -> state.detail
+            is SessionState.Stopping -> getString(R.string.session_stopping_short)
             else -> ""
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -462,6 +467,8 @@ class SessionService : Service() {
             val label = if (running.socket != null) R.string.session_open_app else R.string.session_open_viewer
             builder.addAction(0, getString(label), viewer)
         }
+        // Stopping: nothing left to do (the processes that don't end are killed).
+        if (state is SessionState.Stopping) return builder.build()
         val stop = PendingIntent.getService(
             this, 2, Intent(this, SessionService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )

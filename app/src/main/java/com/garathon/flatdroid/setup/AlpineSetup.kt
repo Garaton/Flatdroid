@@ -127,6 +127,8 @@ class AlpineSetup(
             try {
                 val run = apk(listOf("add") + names, cache, reporter)
                 if (run.exitCode != 0 || !run.summary.ok) reporter.log("Your packages weren't all added back: ${run.summary.errors.firstOrNull() ?: run.summary.line ?: "exit ${run.exitCode}"}")
+                // With them, the cursor theme they had ([CURSORS]).
+                if (!File(env.installer.rootfs, CURSORS_THEME_DIR).isDirectory) apk(listOf("add", "--virtual", CURSORS_VIRTUAL, CURSORS), cache, reporter)
             } catch (e: IOException) {
                 // apk refused (a package no longer in Alpine): setup itself is done, so it doesn't fail for this.
                 reporter.log("Your packages weren't added back: ${e.message}")
@@ -300,22 +302,31 @@ class AlpineSetup(
          * an interrupted removal (FlatpakTaskService). dbus and xdg-dbus-proxy give apps their session bus
          * (SessionBus); PipeWire, WirePlumber, the portal and GStreamer's PipeWire elements carry
          * the camera (gst-plugins-good to split its JPEG frames), and pipewire-tools tells when an app uses it.
-         * capitaine-cursors is a cursor theme for Alpine programs (Flatpaks have their runtime's):
-         * without one, programs that draw their own pointer show none. Alpine's smallest (0.3 MB to
-         * download, no dependencies); an Alpine set up earlier gets it at its next update.
+         * The cursor theme ([CURSORS]) comes with the terminal and the first Alpine program.
          */
         val PACKAGES = listOf(
             "flatpak", "ostree", "labwc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
             "dbus", "xdg-dbus-proxy", "pipewire", "wireplumber", "xdg-desktop-portal", "gst-plugin-pipewire", "gstreamer-tools", "gst-plugins-good",
-            "pipewire-tools", "mesa-dri-gallium", "capitaine-cursors",
+            "pipewire-tools", "mesa-dri-gallium",
         )
 
         /**
-         * Packages earlier versions' setup added by name, now in a [PackageGroup]: still in an older
-         * Alpine's world under their own name, and still Flatdroid's there, not the user's
+         * A cursor theme for Alpine programs, the Alpine shell and terminal apps' foot (Flatpaks have
+         * their runtime's): without one, programs that draw their own pointer show none. Alpine's
+         * smallest (0.3 MB to download, no dependencies). Added with the terminal ([PackageGroup.TERMINAL])
+         * and with the first Alpine program, under [CURSORS_VIRTUAL], so it stays Flatdroid's.
+         */
+        const val CURSORS = "capitaine-cursors"
+        const val CURSORS_VIRTUAL = ".flatdroid-cursors"
+        /** What [CURSORS] leaves in the rootfs (relative to it): its theme. */
+        const val CURSORS_THEME_DIR = "usr/share/icons/capitaine-cursors-dark"
+
+        /**
+         * Packages earlier versions' setup added by name, now added with what needs them ([PackageGroup],
+         * [CURSORS]): still in an older Alpine's world under their own name, and still Flatdroid's there, not the user's
          * ([com.garathon.flatdroid.alpine.programs.AlpinePrograms.FLATDROID_PACKAGES]).
          */
-        val FORMER_PACKAGES = listOf("wayvnc")
+        val FORMER_PACKAGES = listOf("wayvnc", CURSORS)
 
         /** What the packages must have left in the rootfs (relative to it): the programs setup's later steps and every launch run. */
         val PACKAGE_FILES = listOf(

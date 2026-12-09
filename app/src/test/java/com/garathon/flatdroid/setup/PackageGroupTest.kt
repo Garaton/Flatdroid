@@ -29,8 +29,8 @@ class PackageGroupTest {
             for (monospace in listOf(true, false)) assertTrue(group.packages(monospace).none { it in AlpineSetup.PACKAGES })
             assertTrue(group.files.none { it in AlpineSetup.PACKAGE_FILES })
         }
-        assertEquals(listOf("foot"), PackageGroup.TERMINAL.packages(androidMonospace = true))
-        assertEquals(listOf("foot", PackageGroup.DEJAVU), PackageGroup.TERMINAL.packages(androidMonospace = false))
+        assertEquals(listOf("foot", AlpineSetup.CURSORS), PackageGroup.TERMINAL.packages(androidMonospace = true))
+        assertEquals(listOf("foot", AlpineSetup.CURSORS, PackageGroup.DEJAVU), PackageGroup.TERMINAL.packages(androidMonospace = false))
     }
 
     @Test
@@ -44,7 +44,7 @@ class PackageGroupTest {
         assertEquals(AlpineSetup.PACKAGES + listOf("tigervnc", "openbox"), AlpineSetup.updateList(rootfs, androidMonospace = true))
         File(rootfs, "usr/bin/foot").writeText("")
         assertEquals(
-            AlpineSetup.PACKAGES + listOf("tigervnc", "openbox", "foot", PackageGroup.DEJAVU),
+            AlpineSetup.PACKAGES + listOf("tigervnc", "openbox", "foot", AlpineSetup.CURSORS, PackageGroup.DEJAVU),
             AlpineSetup.updateList(rootfs, androidMonospace = false),
         )
         assertEquals(
@@ -55,13 +55,21 @@ class PackageGroupTest {
 
     @Test
     fun groupsAreAddedUnderTheirVirtualPackages() {
-        assertEquals(listOf("add", "--virtual", ".flatdroid-terminal", "foot"), PackageGroup.TERMINAL.addArgs(androidMonospace = true))
+        assertEquals(listOf("add", "--virtual", ".flatdroid-terminal", "foot", AlpineSetup.CURSORS), PackageGroup.TERMINAL.addArgs(androidMonospace = true))
         val rootfs = tmp.newFolder("virtual")
         assertEquals(listOf(listOf("add") + AlpineSetup.PACKAGES), AlpineSetup.updateAdds(rootfs, androidMonospace = true))
         File(rootfs, "usr/bin/foot").apply { parentFile!!.mkdirs() }.writeText("")
         assertEquals(
-            listOf(listOf("add") + AlpineSetup.PACKAGES, listOf("add", "--virtual", ".flatdroid-terminal", "foot", PackageGroup.DEJAVU)),
+            listOf(listOf("add") + AlpineSetup.PACKAGES, listOf("add", "--virtual", ".flatdroid-terminal", "foot", AlpineSetup.CURSORS, PackageGroup.DEJAVU)),
             AlpineSetup.updateAdds(rootfs, androidMonospace = false),
         )
+    }
+
+    @Test
+    fun theCursorThemeStaysFlatdroidsHoweverItCame() {
+        // Under its virtual package with the first Alpine program, by name from earlier setups.
+        val world = setOf(AlpineSetup.CURSORS_VIRTUAL, AlpineSetup.CURSORS, "kate")
+        assertEquals(listOf("kate"), com.garathon.flatdroid.alpine.programs.AlpinePrograms.userPackages(world))
+        assertTrue(AlpineSetup.CURSORS !in AlpineSetup.PACKAGES)
     }
 }
