@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds libfdwalk.so for one Android ABI: fdwalk.c (the batched file system reads of Flatdroid's
-# walks), fdcheck.c (the file check's walk and compare) and fdsnap.c (Alpine safe launch's walk).
-# Built for Android 7.0's API (the app's minimum): it uses only readdir, readlinkat, fstatat,
-# realpath and POSIX threads.
+# walks), fdcheck.c (the file check's walk and compare), fdsnap.c (Alpine safe launch's walk) and
+# fdreopen.c (whether a memfd can be reopened read-only). Built for Android 7.0's API (the app's
+# minimum): it uses only readdir, readlinkat, fstatat, realpath, open, POSIX threads and the raw
+# memfd_create call.
 #
 #   fdwalk/build.sh <abi> <ndk dir> <output dir>
 set -eu
@@ -24,5 +25,5 @@ TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64
 [ -x "$TC/bin/clang" ] || { echo "NDK toolchain not found in $TC" >&2; exit 1; }
 mkdir -p "$OUT"
 "$TC/bin/clang" --target=$TRIPLE$API -O2 -Wall -Wextra -Werror -fPIC -shared \
-    -Wl,-z,max-page-size=$PAGE_SIZE -o "$OUT/libfdwalk.so" "$HERE/fdwalk.c" "$HERE/fdcheck.c" "$HERE/fdsnap.c"
+    -Wl,-z,max-page-size=$PAGE_SIZE -o "$OUT/libfdwalk.so" "$HERE/fdwalk.c" "$HERE/fdcheck.c" "$HERE/fdsnap.c" "$HERE/fdreopen.c"
 "$TC/bin/llvm-strip" --strip-unneeded "$OUT/libfdwalk.so"

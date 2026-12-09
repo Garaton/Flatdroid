@@ -132,6 +132,8 @@ data class LaunchOptions(
     val reduceMotion: Boolean = false,
     /** A Gecko browser runs without its own sandbox ([Gecko.WITHOUT_SANDBOX]); ignored for other apps. */
     val withoutBrowserSandbox: Boolean = false,
+    /** Android refuses to reopen a memfd read-only ([MemfdReopen]): a Gecko app gets [Gecko.WITHOUT_SEALS]. */
+    val memfdReopenRefused: Boolean = false,
     /** The app's desktop file says `Terminal=true`: it runs in a terminal ([LaunchPlan.terminal]). */
     val terminal: Boolean = false,
     /**
@@ -347,8 +349,9 @@ class LaunchPlanner(
             }
         }
 
-        val gecko = alpine == null && options.withoutBrowserSandbox && Gecko.isGecko(app.files)
-        val geckoEnvironment = if (gecko) Gecko.WITHOUT_SANDBOX else emptyMap()
+        val gecko = alpine == null && Gecko.isGecko(app.files)
+        val geckoEnvironment = (if (gecko && options.withoutBrowserSandbox) Gecko.WITHOUT_SANDBOX else emptyMap()) +
+            (if (gecko && options.memfdReopenRefused) Gecko.WITHOUT_SEALS else emptyMap())
         val environment = LaunchEnvironment.build(
             appId = appId,
             triplet = LaunchEnvironment.triplet(arch),

@@ -49,6 +49,7 @@ import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.flatpak.tasks.ExtraData
 import com.garathon.flatdroid.storage.sizes.SavedSizes
 import com.garathon.flatdroid.launcher.DesktopConfig
+import com.garathon.flatdroid.launcher.MemfdReopen
 import com.garathon.flatdroid.launcher.electron.Electron
 import com.garathon.flatdroid.launcher.electron.ElectronSwap
 import com.garathon.flatdroid.launcher.HostCommands
@@ -985,6 +986,7 @@ class FlatpakLauncher(private val context: Context) {
             limitDevices = security.limitDevices,
             reduceMotion = user?.reduceMotion == true,
             withoutBrowserSandbox = settings.withoutBrowserSandbox,
+            memfdReopenRefused = MemfdReopen.refused,
             terminal = InstalledApps(context).runsInTerminal(appId),
             shell = shellSession,
             alpine = alpine,

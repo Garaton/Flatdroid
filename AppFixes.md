@@ -9,13 +9,6 @@ VLC_PLUGIN_PATH=/app/lib/vlc/plugins
 VLC_DATA_PATH=/app/share/vlc
 ```
 
-# Gecko based browsers (org.mozilla.firefox, one.ablaze.floorp, etc)
-Environment variables:
-```
-# Needed for some phones so tabs don't crash
-MOZ_SHM_NO_SEALS=1
-```
-
 # Prism Launcher (org.prismlauncher.PrismLauncher)
 Settings:
 - Force X11/Xwayland

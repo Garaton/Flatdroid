@@ -1,11 +1,11 @@
 #!/bin/sh
-# Checks libfdwalk.so's C on a Linux host: builds fdwalk.c, fdcheck.c and fdsnap.c with the host's
+# Checks libfdwalk.so's C on a Linux host: builds fdwalk.c, fdcheck.c, fdsnap.c and fdreopen.c with the host's
 # cc against the JDK's JNI headers, then runs fdwalk-test.java (a real folder with a link, a
 # dangling link, a folder and a name with an emoji, an accent and a tab), fdcheck-test.java (the
-# file check against manifests, and its threads on a wide tree) and fdsnap-test.java (Alpine safe
-# launch's walk) against it.
+# file check against manifests, and its threads on a wide tree), fdsnap-test.java (Alpine safe
+# launch's walk) and fdreopen-test.java (a memfd reopened, no descriptor left) against it.
 #
-# With --sanitize, the three run again on a build with AddressSanitizer, UndefinedBehaviorSanitizer
+# With --sanitize, the four run again on a build with AddressSanitizer, UndefinedBehaviorSanitizer
 # and LeakSanitizer (the JVM's own allocations left out), and fdcheck-test.java on a build with
 # ThreadSanitizer. Needs gcc with libasan, libubsan and libtsan.
 #
@@ -23,13 +23,14 @@ mkdir "$WORK/tmp"
 build() { # output, extra cc flags...
     out=$1; shift
     cc -Wall -Wextra -Werror -fPIC -shared -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -pthread "$@" \
-        -o "$out" "$HERE/fdwalk.c" "$HERE/fdcheck.c" "$HERE/fdsnap.c"
+        -o "$out" "$HERE/fdwalk.c" "$HERE/fdcheck.c" "$HERE/fdsnap.c" "$HERE/fdreopen.c"
 }
 
 # test file, package folder, class
 TESTS="fdwalk util/io FdwalkTest
 fdcheck flatpak/integrity FdcheckTest
-fdsnap alpine/programs FdsnapTest"
+fdsnap alpine/programs FdsnapTest
+fdreopen launcher FdreopenTest"
 echo "$TESTS" | while read -r name dir class; do
     mkdir -p "$WORK/src/com/garathon/flatdroid/$dir"
     cp "$HERE/$name-test.java" "$WORK/src/com/garathon/flatdroid/$dir/$class.java"
@@ -42,7 +43,7 @@ run() { # library, class (dotted, under com.garathon.flatdroid), then the JVM's 
 }
 
 build "$WORK/libfdwalk.so" -O2
-for class in util.io.FdwalkTest flatpak.integrity.FdcheckTest alpine.programs.FdsnapTest; do run "$WORK/libfdwalk.so" "$class"; done
+for class in util.io.FdwalkTest flatpak.integrity.FdcheckTest alpine.programs.FdsnapTest launcher.FdreopenTest; do run "$WORK/libfdwalk.so" "$class"; done
 [ $SANITIZE -eq 1 ] || exit 0
 
 runtime() { path=$(cc -print-file-name="$1"); [ -f "$path" ] || { echo "$1 not found: install it" >&2; exit 2; }; echo "$path"; }
@@ -63,7 +64,7 @@ printf 'leak:libjvm.so\nleak:libjli.so\nleak:libjava.so\nleak:libzip.so\nleak:li
 
 echo "== AddressSanitizer, UndefinedBehaviorSanitizer, LeakSanitizer"
 build "$WORK/libfdwalk-asan.so" -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
-for class in util.io.FdwalkTest flatpak.integrity.FdcheckTest alpine.programs.FdsnapTest; do
+for class in util.io.FdwalkTest flatpak.integrity.FdcheckTest alpine.programs.FdsnapTest launcher.FdreopenTest; do
     checked "$WORK/libfdwalk-asan.so" "$class" LD_PRELOAD="$ASAN $UBSAN" \
         ASAN_OPTIONS=handle_segv=0:allow_user_segv_handler=1:detect_leaks=1 \
         LSAN_OPTIONS=suppressions="$WORK/lsan.supp":print_suppressions=0 UBSAN_OPTIONS=print_stacktrace=1

@@ -100,11 +100,29 @@ class LaunchPlannerTest {
         val plan = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = true, environment = mapOf("MOZ_DISABLE_RDD_SANDBOX" to "0"))))
         assertEquals("1", plan.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
         assertEquals("1", plan.environment["MOZ_DISABLE_UTILITY_SANDBOX"])
+        assertEquals("1", plan.environment["MOZ_DISABLE_GMP_SANDBOX"])
         // The user's own variables win.
         assertEquals("0", plan.environment["MOZ_DISABLE_RDD_SANDBOX"])
 
         val off = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = false)))
         assertEquals(null, off.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
+    }
+
+    @Test
+    fun geckoGoesWithoutSealsOnlyWhereAMemfdCantBeReopened() {
+        runtimeWithGl()
+        val id = "org.example.Browser"
+        val files = inst.app(id, metadata = appMetadata(id, "browser"))
+        File(files, "bin").mkdirs()
+        // Not Gecko: never.
+        assertEquals(null, Ready(planner.plan(id, dirs, LaunchOptions(memfdReopenRefused = true))).environment["MOZ_SHM_NO_SEALS"])
+
+        File(files, "lib").mkdirs()
+        File(files, "lib/${Gecko.LIBRARY}").writeText("")
+        assertEquals(null, Ready(planner.plan(id, dirs, LaunchOptions(memfdReopenRefused = false))).environment["MOZ_SHM_NO_SEALS"])
+        // Also with the browser's sandbox kept.
+        val refused = Ready(planner.plan(id, dirs, LaunchOptions(memfdReopenRefused = true, withoutBrowserSandbox = false)))
+        assertEquals("1", refused.environment["MOZ_SHM_NO_SEALS"])
     }
 
     @Test
