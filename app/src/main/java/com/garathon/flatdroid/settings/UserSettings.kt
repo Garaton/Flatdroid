@@ -68,7 +68,11 @@ enum class Resampler(val pulseName: String) {
 data class UserSettings(
     /** Flatpak's `languages` value: the device's languages plus English, or [GuestFiles.ALL_LANGUAGES]. */
     val flatpakLanguages: String,
-    /** Shows settings Flatdroid normally manages itself (such as an Electron app's flags). */
+    /**
+     * Shows settings Flatdroid normally manages itself (such as an Electron app's flags). Off, a
+     * developer setting keeps working, unless it lowers protection: those go back to their default
+     * (their value is kept for when developer options are on again).
+     */
     val developerOptions: Boolean = false,
     /**
      * Apps are shown in an external VNC viewer app, which connects to a local port with a
@@ -149,10 +153,10 @@ data class UserSettings(
         cameraFrameRate = p.cameraFrameRate, screenScale = p.screenScale, reduceMotion = p.reduceMotion,
     )
 
-    /** Whether the shell is filtered; the developer setting counts only while developer options are on. */
+    /** Whether the shell is filtered; the developer setting counts only while developer options are on (it lowers protection). */
     val filterShell: Boolean get() = !developerOptions || shellFilter
 
-    /** Whether Alpine's files are checked around an Alpine program; the developer setting counts only while developer options are on. */
+    /** Whether Alpine's files are checked around an Alpine program; the developer setting counts only while developer options are on (it lowers protection). */
     val checkAlpine: Boolean get() = !developerOptions || alpineSafeLaunch
 
     val onlyMyLanguages: Boolean get() = flatpakLanguages != GuestFiles.ALL_LANGUAGES
@@ -162,14 +166,13 @@ data class UserSettings(
 
     /**
      * The frame rate a session gets on a display refreshing at most [fastestRefresh] times a second:
-     * no faster than it shows (settings can come from another device). The developer setting counts
-     * only while developer options are on, and isn't limited.
+     * no faster than it shows (settings can come from another device). The developer setting isn't limited.
      */
-    /** The profiler's button is in the viewer's bar: a developer setting, off with developer options. */
-    val showsProfiler: Boolean get() = developerOptions && profiler
+    /** The profiler's button is in the viewer's bar. */
+    val showsProfiler: Boolean get() = profiler
 
     fun frameRateFor(fastestRefresh: Int): Int =
-        if (developerOptions && customFrameRate != null) customFrameRate else minOf(chosenFrameRate, fastestRefresh).coerceAtLeast(1)
+        customFrameRate ?: minOf(chosenFrameRate, fastestRefresh).coerceAtLeast(1)
 
     /**
      * Whether windows get title bars: with an external viewer, which has no other way to close a
@@ -184,8 +187,8 @@ data class UserSettings(
         rendering = appRendering,
     )
 
-    /** The audio player's buffer; the developer setting counts only while developer options are on. */
-    val audioLatencyMs: Int get() = customAudioLatencyMs?.takeIf { developerOptions } ?: DEFAULT_AUDIO_LATENCY_MS
+    /** The audio player's buffer: the developer setting's, else the default. */
+    val audioLatencyMs: Int get() = customAudioLatencyMs ?: DEFAULT_AUDIO_LATENCY_MS
 
     val audioOutputMode: AudioOutputMode get() = if (lowLatencyAudio) AudioOutputMode.LOW_LATENCY else AudioOutputMode.POWER_SAVING
 
@@ -197,7 +200,7 @@ data class UserSettings(
      * removing a mask that isn't there fails, so allowing them adds each mask and then removes it.
      */
     fun commands(): List<List<String>> {
-        val allowGpu = developerOptions && installGpuRuntimes
+        val allowGpu = installGpuRuntimes
         val gpu = FlatpakCommands.GPU_RUNTIME_PATTERNS.flatMap { pattern ->
             listOf(FlatpakCommands.mask(pattern)) + if (allowGpu) listOf(FlatpakCommands.unmask(pattern)) else emptyList()
         }

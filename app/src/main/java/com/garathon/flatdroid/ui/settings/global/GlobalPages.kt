@@ -227,7 +227,6 @@ fun GlobalDefaultsPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
         SwitchRow(
             security.offerX11, { v -> s.editSettings { copy(security = security.copy(offerX11 = v)) } },
             stringResource(R.string.security_offer_x11), stringResource(R.string.app_settings_xwayland_hint) + appliesToDefault,
-            developer = true,
         )
         val percentLabel = stringResource(R.string.app_settings_resolution_percent)
         DropdownRow(
@@ -386,7 +385,6 @@ fun GlobalSecurityPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
         SwitchRow(
             security.hideHelperProcesses, { v -> s.editSettings { copy(security = security.copy(hideHelperProcesses = v)) } },
             stringResource(R.string.security_hide_helpers), stringResource(R.string.security_hide_helpers_hint),
-            developer = true,
         )
         SwitchRow(
             security.hideScreen, { v -> s.editSettings { copy(security = security.copy(hideScreen = v)) } },

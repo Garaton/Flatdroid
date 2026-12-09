@@ -66,9 +66,8 @@ class UserSettingsTest {
         val masks = FlatpakCommands.GPU_RUNTIME_PATTERNS.map { f + listOf("mask", it) }
         val remove = FlatpakCommands.uninstallMatching(FlatpakCommands.GPU_RUNTIME_PATTERNS)
         assertEquals(listOf(f + listOf("config", "--set", "languages", "fr;en")) + masks + listOf(remove), UserSettings("fr;en").commands())
-        // Allowed only with developer options on: each mask is added (harmless if present), then removed.
-        assertEquals(masks + listOf(remove), UserSettings("fr;en", installGpuRuntimes = true).commands().drop(1))
-        val allowed = UserSettings("fr;en", developerOptions = true, installGpuRuntimes = true).commands().drop(1)
+        // Allowed, with developer options off too: each mask is added (harmless if present), then removed.
+        val allowed = UserSettings("fr;en", installGpuRuntimes = true).commands().drop(1)
         assertEquals(FlatpakCommands.GPU_RUNTIME_PATTERNS.flatMap { listOf(f + listOf("mask", it), f + listOf("mask", "--remove", it)) }, allowed)
         assertTrue(FlatpakCommands.GPU_RUNTIME_PATTERNS.none { it.startsWith("org.freedesktop.Platform.GL.default") })
     }
@@ -109,10 +108,10 @@ class UserSettingsTest {
     }
 
     @Test
-    fun audioLatencyIs40UnlessTheDeveloperSettingIsOn() {
+    fun audioLatencyIs40UnlessTheDeveloperSettingIsSet() {
         assertEquals(40, UserSettings("en").audioLatencyMs)
-        assertEquals(40, UserSettings("en", customAudioLatencyMs = 20).audioLatencyMs)
-        assertEquals(20, UserSettings("en", developerOptions = true, customAudioLatencyMs = 20).audioLatencyMs)
+        // A tuning: it holds with developer options off too.
+        assertEquals(20, UserSettings("en", customAudioLatencyMs = 20).audioLatencyMs)
     }
 
     @Test
@@ -131,9 +130,8 @@ class UserSettingsTest {
         assertEquals(120, base.copy(chosenFrameRate = 120).frameRateFor(120))
         // Settings from a faster display: no faster than this one shows.
         assertEquals(60, base.copy(chosenFrameRate = 120).frameRateFor(60))
-        // The developer rate counts only while developer options are on, and isn't limited.
-        assertEquals(60, base.copy(chosenFrameRate = 60, customFrameRate = 500).frameRateFor(60))
-        assertEquals(500, base.copy(chosenFrameRate = 60, customFrameRate = 500, developerOptions = true).frameRateFor(60))
+        // The developer rate holds with developer options off too, and isn't limited.
+        assertEquals(500, base.copy(chosenFrameRate = 60, customFrameRate = 500).frameRateFor(60))
     }
 
     @Test

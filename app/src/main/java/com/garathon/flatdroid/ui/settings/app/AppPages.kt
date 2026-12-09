@@ -464,7 +464,6 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
                 stringResource(R.string.app_settings_xwayland),
                 stringResource(R.string.app_settings_xwayland_hint),
                 enabled = !forcedX11,
-                developer = true,
                 onReset = if (s.settings.xwayland != null) ({ s.editSettings { copy(xwayland = null) } }) else null,
             )
         }

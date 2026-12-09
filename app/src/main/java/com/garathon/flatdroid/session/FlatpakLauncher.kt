@@ -963,19 +963,19 @@ class FlatpakLauncher(private val context: Context) {
         val alpine = alpineRoot
         val app = alpine?.app ?: installation.app(appId)
         val security = user?.security ?: SecuritySettings()
-        // Developer settings count only while developer options are on.
+        // Developer settings that lower protection count only while developer options are on;
+        // the others (an app's fixes among them) hold either way.
         val developerOptions = user?.developerOptions == true
         return LaunchOptions(
-            environment = if (developerOptions) settings.environment else emptyMap(),
+            environment = settings.environment,
             fallbackElectronFlags = settings.fallbackElectronFlags,
-            extraArgs = if (developerOptions) settings.launchArgs else emptyList(),
+            extraArgs = settings.launchArgs,
             forceX11 = settings.forceX11,
-            // Without developer options the app default, which like the other security settings holds either way.
-            xwayland = if (developerOptions) settings.offersX11 else settings.defaults.x11,
-            // Unset, or without developer options: on with an external viewer.
-            standaloneX = if (developerOptions) settings.standaloneX(user?.externalViewer == true) else user?.externalViewer == true,
+            xwayland = settings.offersX11,
+            // Unset: on with an external viewer.
+            standaloneX = settings.standaloneX(user?.externalViewer == true),
             electronSwap = app?.takeIf { alpine == null }?.let { electronSwap(appId).preparedFor(it) },
-            wholeDev = settings.wholeDev,
+            wholeDev = developerOptions && settings.wholeDev,
             flatpakInfo = alpine == null && !settings.withoutFlatpakInfo,
             flatpakVersion = if (alpine == null && !settings.withoutFlatpakInfo) flatpakVersion() else null,
             languageTags = if (security.shareLocale) context.resources.configuration.locales.toLanguageTags().split(',').filter { it.isNotBlank() } else emptyList(),

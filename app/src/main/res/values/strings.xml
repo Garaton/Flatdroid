@@ -467,7 +467,7 @@
     <string name="settings_audio_latency">Audio latency (ms)</string>
     <string name="settings_audio_latency_hint">%1$d to %2$d; clear the field for the default %3$d ms. Lower is more responsive but can crackle.</string>
     <string name="settings_developer_options">Developer options</string>
-    <string name="settings_developer_options_hint">Shows extra settings that Flatdroid manages itself or that are risky for most users.</string>
+    <string name="settings_developer_options_hint">Shows extra settings that Flatdroid manages itself or that are risky for most users. Off, the ones that lower protection go back to their defaults.</string>
 
     <string name="session_channel">Running app</string>
     <string name="session_checking_files">Checking: %1$s</string>

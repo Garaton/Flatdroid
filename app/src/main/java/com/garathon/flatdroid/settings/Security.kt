@@ -32,8 +32,7 @@ data class SecuritySettings(
     /** Apps' notifications show as Android's until changed per app. */
     val appNotifications: Boolean = true,
     /**
-     * Wayland apps' sessions also offer X11 (Xwayland) until changed per app. Shown as a developer
-     * setting; holds without developer options too, as [hideHelperProcesses] does.
+     * Wayland apps' sessions also offer X11 (Xwayland) until changed per app.
      */
     val offerX11: Boolean = true,
     /**
