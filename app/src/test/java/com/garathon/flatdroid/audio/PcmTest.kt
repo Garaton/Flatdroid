@@ -15,6 +15,12 @@ class PcmTest {
     }
 
     @Test
+    fun aChunkLastsAsLongAsItWasMadeFor() {
+        assertEquals(100_000_000L, Pcm.nanosFor(48000, 2, Pcm.bytesFor(48000, 2, 100)))
+        assertEquals(10_000_000L, Pcm.nanosFor(44100, 2, Pcm.bytesFor(44100, 2, 10)))
+    }
+
+    @Test
     fun silenceIsAllZeroWithinTheLength() {
         assertTrue(Pcm.isSilent(ByteArray(8), 8))
         val buffer = ByteArray(8).also { it[6] = 1 }

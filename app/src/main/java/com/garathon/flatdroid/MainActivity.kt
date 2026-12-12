@@ -366,7 +366,8 @@ class MainActivity : ComponentActivity() {
         val taskRunning = task.running != null
         // No task while an app runs, and no app while a task runs: a running app could take over
         // Alpine processes started after it ([AlpineCommands]).
-        val nameOf = { id: String -> apps?.firstOrNull { it.id == id }?.name ?: id }
+        val shellName = stringResource(R.string.alpine_shell)
+        val nameOf = { id: String -> apps?.firstOrNull { it.id == id }?.name ?: if (id == AlpineShell.ID) shellName else id }
         // Settings open with fresh drafts, wherever they are opened from (Home, or an app's page in the browser).
         val go = { target: Screen ->
             if (!screen.inSettings() && target.inSettings()) {

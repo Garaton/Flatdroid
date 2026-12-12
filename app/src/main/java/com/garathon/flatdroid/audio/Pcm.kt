@@ -10,6 +10,9 @@ object Pcm {
         return frames * channels * BYTES_PER_SAMPLE
     }
 
+    /** How long [bytes] of [channels]-channel audio at [rate] last, in nanoseconds. */
+    fun nanosFor(rate: Int, channels: Int, bytes: Int): Long = bytes.toLong() / (channels * BYTES_PER_SAMPLE) * 1_000_000_000L / rate
+
     /** Whether the first [length] bytes of [buffer] are all zero (digital silence). */
     fun isSilent(buffer: ByteArray, length: Int): Boolean {
         for (i in 0 until length) if (buffer[i].toInt() != 0) return false

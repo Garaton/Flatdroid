@@ -25,7 +25,10 @@ import java.io.IOException
  *
  * While the app is paused ([paused]) or muted ([muted]) the socket isn't read: PulseAudio queues
  * what it records up to its limit and drops the rest, and the thread sleeps instead of waking for
- * each chunk. Once the app is heard again, what waited in the socket is skipped as silence.
+ * each chunk. Once the app is heard again, what PulseAudio queued meanwhile is skipped as silence,
+ * until a read has to wait for sound: the queue is then empty and what comes is live. (It refills
+ * the socket from its own buffer as fast as it is read, so an empty socket alone doesn't tell; the
+ * rest played as a lasting delay, sound behind a video's picture.)
  */
 class AudioPlayer(
     private val socket: File,
@@ -87,8 +90,9 @@ class AudioPlayer(
             val pauseAfter = Pcm.bytesFor(rate, CHANNELS, SILENCE_PAUSE_MS)
             var silentBytes = 0
             var playing = false
-            // Back from a pause: what waits in the socket is from before it.
+            // Back from a pause or mute: what PulseAudio queued is from before it.
             var behind = false
+            var skipped = 0L
             while (running) {
                 if (paused || muted) {
                     if (playing) {
@@ -103,9 +107,15 @@ class AudioPlayer(
                     behind = true
                 }
                 val buffer = if (playing) chunk else quietChunk
+                val asked = System.nanoTime()
                 input.readFully(buffer)
-                // Another chunk already waits: this one is old, and skipped until the newest is reached.
-                if (behind && input.available() < buffer.size) behind = false
+                // Skipped while chunks come at once; one that had to be waited for is live.
+                if (behind && System.nanoTime() - asked >= Pcm.nanosFor(rate, CHANNELS, buffer.size) / 2) {
+                    behind = false
+                    DebugLog.i { "Audio player: ${skipped / 1_000_000} ms queued meanwhile skipped" }
+                    skipped = 0
+                }
+                if (behind) skipped += Pcm.nanosFor(rate, CHANNELS, buffer.size)
                 // While playing, exactly (a quiet passage mustn't pause the track); while waiting for sound, a look is enough.
                 if (behind || if (playing) Pcm.isSilent(buffer, buffer.size) else Pcm.looksSilent(buffer, buffer.size)) {
                     silentBytes = (silentBytes + buffer.size).coerceAtMost(pauseAfter)
