@@ -6,6 +6,8 @@ import android.text.format.Formatter
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -597,16 +599,19 @@ fun BrowseAppPager(
     }
     // Each page's title, by app.
     val titles = remember { mutableStateMapOf<String, BarTitle?>() }
+    val barTitle = pages.getOrNull(pager.currentPage)?.let { titles[it] }
+    // The line under the bar comes and goes with the title, in step with its fade.
+    val lineAlpha by animateFloatAsState(if (barTitle != null) 1f else 0f, tween(), label = "line")
     Column(modifier.fillMaxSize()) {
         // Close (back) at the far right, as the other screens close.
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Crossfade(pages.getOrNull(pager.currentPage)?.let { titles[it] }, Modifier.weight(1f), label = "title") { title ->
+            Crossfade(barTitle, Modifier.weight(1f), tween(), label = "title") { title ->
                 // As per-app settings' bar; an icon not downloaded yet leaves its place empty, as in the header.
                 if (title != null) AppTitle(title.icon, title.name, title.id, placeholder = false)
             }
             IconButton(onClick = onBack) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss)) }
         }
-        HorizontalDivider()
+        HorizontalDivider(Modifier.alpha(lineAlpha))
         HorizontalPager(pager, Modifier.weight(1f), key = { pages[it] }, verticalAlignment = Alignment.Top, beyondViewportPageCount = BUILT_AHEAD) { at ->
             val id = pages[at]
             page(id, abs(at - pager.settledPage) <= 1) { titles[id] = it }

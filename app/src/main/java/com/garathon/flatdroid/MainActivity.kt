@@ -99,6 +99,7 @@ import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.ui.dialogs.PackagesDialog
 import com.garathon.flatdroid.ui.home.HomeScreen
 import com.garathon.flatdroid.ui.home.LaunchCover
+import com.garathon.flatdroid.ui.home.PreloadNewIcons
 import com.garathon.flatdroid.ui.home.InstallLinkDialog
 import com.garathon.flatdroid.ui.home.StatusBar
 import com.garathon.flatdroid.ui.browse.BrowseAppPager
@@ -319,6 +320,7 @@ class MainActivity : ComponentActivity() {
         val applying by viewModel.applying.collectAsState()
         val settingsError by viewModel.settingsError.collectAsState()
         val apps by home.apps.collectAsState()
+        PreloadNewIcons(apps)
         val session by SessionController.ui.collectAsState()
         val task by FlatpakTasks.ui.collectAsState()
         // The session's state is always read here (not in a short-circuited `||`): this body must

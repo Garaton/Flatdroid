@@ -107,6 +107,23 @@ suspend fun preloadIcons(context: Context, files: List<File>, px: Int) = corouti
 }
 
 /**
+ * Decodes, at Home's size, the icons of apps that come into [apps] after its first list (installed
+ * or updated while the browser shows), so Home shows them at once instead of decoding them as its
+ * rows appear. Home decodes the first list's itself, as its rows show.
+ */
+@Composable
+fun PreloadNewIcons(apps: List<InstalledApp>?) {
+    val context = LocalContext.current.applicationContext
+    // The first list's icons, by path (an updated app's icon has a new one); null until it came.
+    val first = remember { arrayOfNulls<Set<String>>(1) }
+    LaunchedEffect(apps) {
+        val icons = apps?.mapNotNull { it.icon } ?: return@LaunchedEffect
+        val shown = first[0] ?: return@LaunchedEffect run { first[0] = icons.mapTo(HashSet()) { it.path } }
+        preloadIcons(context, icons.filter { it.path !in shown }, ICON_DECODE_PX)
+    }
+}
+
+/**
  * The app's icon as a bitmap no larger than [px], outside Compose (a home-screen shortcut's, a
  * notification's); null when it can't be read. Not on the main thread.
  */
