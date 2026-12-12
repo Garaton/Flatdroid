@@ -32,12 +32,13 @@ object Gecko {
 
     /**
      * Whether the app's files ([appFiles], its /app) hold the engine: at their top, in `lib`, or
-     * one folder below either (`lib/<browser>`, `<browser>`), where browsers keep it.
+     * one folder below either or `opt` (`lib/<browser>`, `<browser>`, `opt/<browser>` for a
+     * browser's own build unpacked as it ships), where browsers keep it.
      */
     fun isGecko(appFiles: File): Boolean {
         val lib = File(appFiles, "lib")
         if (File(appFiles, LIBRARY).isFile || File(lib, LIBRARY).isFile) return true
-        return listOf(appFiles, lib).any { dir ->
+        return listOf(appFiles, lib, File(appFiles, "opt")).any { dir ->
             dir.listFiles { f -> f.isDirectory }?.any { File(it, LIBRARY).isFile } == true
         }
     }

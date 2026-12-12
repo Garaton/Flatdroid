@@ -131,6 +131,7 @@ class LaunchPlannerTest {
         assertTrue(Gecko.isGecko(with("lib/firefox/libxul.so")))
         assertTrue(Gecko.isGecko(with("browser/libxul.so")))
         assertTrue(Gecko.isGecko(with("lib/libxul.so")))
+        assertTrue(Gecko.isGecko(with("opt/waterfox/libxul.so")))
         assertFalse(Gecko.isGecko(with("lib/firefox/browser/libxul.so")))
         assertFalse(Gecko.isGecko(with("lib/firefox/libmozgtk.so")))
     }

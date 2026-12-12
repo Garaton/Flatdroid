@@ -1172,7 +1172,9 @@ class FlatpakLauncher(private val context: Context) {
     /**
      * The app's XDG_RUNTIME_DIR (`/run/user/<uid>`), laid out as Flatpak lays it out: `app/<ID>`
      * for the app's own sockets (an editor's single-instance socket, say), and links to the
-     * session bus, /.flatpak-info and the sound server's directory where the app has them.
+     * session bus and the sound server's directory where the app has them. Not Flatpak's link to
+     * /.flatpak-info: GTK 3 reads it alone, to send its file dialogs to the FileChooser portal,
+     * which Flatdroid doesn't serve (Open did nothing). Without it GTK 3 shows its own.
      */
     private fun prepareRuntimeDir(appId: String, plan: LaunchPlan) {
         val guest = GuestPaths.runtimeDir(Os.getuid())
@@ -1182,7 +1184,6 @@ class FlatpakLauncher(private val context: Context) {
         if (plan.binds.extra.any { it.second == GuestPaths.SESSION_BUS_DIR }) {
             Os.symlink("../..${GuestPaths.SESSION_BUS_DIR.removePrefix("/run")}/${GuestPaths.SESSION_BUS_SOCKET}", File(dir, "bus").path)
         }
-        if (plan.flatpakInfo != null) Os.symlink("../../../.flatpak-info", File(dir, "flatpak-info").path)
         if (plan.binds.pulseSockets != null) Os.symlink("../..${GuestPaths.PULSE_DIR.removePrefix("/run")}", File(dir, "pulse").path)
     }
 
