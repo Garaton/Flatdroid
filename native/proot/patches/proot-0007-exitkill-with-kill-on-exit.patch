@@ -13,20 +13,60 @@ index c163d32..5dd0202 100644
  #        define PTRACE_EVENT_FORK	1
  #    endif
 diff --git a/src/tracee/event.c b/src/tracee/event.c
-index 8a51fc7..c1ed239 100644
+index bdd23a9..75d38cd 100644
 --- a/src/tracee/event.c
 +++ b/src/tracee/event.c
-@@ -536,7 +536,12 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
- 				PTRACE_O_TRACEVFORKDONE	|
+@@ -80,6 +80,22 @@ static bool kernel_supports_ptrace_event_seccomp(void)
+ 	return (major > 3) || (major == 3 && minor >= 5);
+ }
+ 
++/**
++ * Return true if the running kernel knows PTRACE_O_EXITKILL (Linux
++ * >= 3.8).  Older ones refuse PTRACE_SETOPTIONS when it is set, and
++ * PRoot would not start.
++ */
++static bool kernel_supports_ptrace_exitkill(void)
++{
++	struct utsname uts;
++	int major = 0, minor = 0;
++
++	if (uname(&uts) < 0)
++		return false; /* PRoot still works without it */
++	sscanf(uts.release, "%d.%d", &major, &minor);
++	return (major > 3) || (major == 3 && minor >= 8);
++}
++
+ /**
+  * Start @tracee->exe with the given @argv[].  This function
+  * returns -errno if an error occurred, otherwise 0.
+@@ -541,6 +557,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
  				PTRACE_O_TRACEEXEC	|
  				PTRACE_O_TRACECLONE	|
--				PTRACE_O_TRACEEXIT);
-+				PTRACE_O_TRACEEXIT	|
-+				/* With --kill-on-exit, the tracees die with
-+				 * PRoot too (killed, crashed): otherwise each
-+				 * one stopped in a syscall would go on with it
-+				 * untranslated (Linux >= 3.8).  */
-+				(tracee->killall_on_exit ? PTRACE_O_EXITKILL : 0));
+ 				PTRACE_O_TRACEEXIT);
++			unsigned long exitkill_option = 0;
  
  			/* Distinguish some events from others and
  			 * automatically trace each new process with
+@@ -555,13 +572,20 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
+ 
+ 			deliver_sigtrap = true;
+ 
++			/* With --kill-on-exit, the tracees die with PRoot
++			 * too (killed, crashed): otherwise each one stopped
++			 * in a syscall would go on with it untranslated.  */
++			if (tracee->killall_on_exit && kernel_supports_ptrace_exitkill())
++				exitkill_option = PTRACE_O_EXITKILL;
++
+ 			/* Try to enable seccomp mode 2...  */
+ 			status = ptrace(PTRACE_SETOPTIONS, tracee->pid, NULL,
+-					default_ptrace_options | PTRACE_O_TRACESECCOMP);
++					default_ptrace_options | exitkill_option
++					| PTRACE_O_TRACESECCOMP);
+ 			if (status < 0) {
+ 				/* ... otherwise use default options only.  */
+ 				status = ptrace(PTRACE_SETOPTIONS, tracee->pid, NULL,
+-						default_ptrace_options);
++						default_ptrace_options | exitkill_option);
+ 				if (status < 0) {
+ 					note(tracee, ERROR, SYSTEM, "ptrace(PTRACE_SETOPTIONS)");
+ 					exit(EXIT_FAILURE);
