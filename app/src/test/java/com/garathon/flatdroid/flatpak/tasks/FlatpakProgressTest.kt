@@ -47,6 +47,17 @@ class FlatpakProgressTest {
     }
 
     @Test
+    fun aRowIsReadByItsWordsWhateverColumnsItHas() {
+        assertEquals(3 to "org.xfce.mousepad stable", FlatpakProgress.tableRow(" 3.\t   \torg.xfce.mousepad\tstable\tu\tflathub\t< 1.7 MB"))
+        // No branch column, or only the arch: the ID alone.
+        assertEquals(4 to "org.xfce.mousepad", FlatpakProgress.tableRow(" 4.\torg.xfce.mousepad\tu\tflathub\t< 1.7 MB"))
+        assertEquals(5 to "org.xfce.mousepad", FlatpakProgress.tableRow(" 5.\torg.xfce.mousepad\tx86_64\tr\tflathub"))
+        assertEquals(12 to "org.kde.Platform.Locale 6.11", FlatpakProgress.tableRow("12.\t   \torg.kde.Platform.Locale\taarch64\t6.11\tu\tflathub\t< 402.7 MB (partial)"))
+        assertNull(FlatpakProgress.tableRow("Updating 1/33…"))
+        assertNull(FlatpakProgress.tableRow("1. Remove the old runtime"))
+    }
+
+    @Test
     fun deployingOnlyOnceDownloaded() {
         val p = FlatpakProgress()
         p.feed("Updating 5/10… ▌ 3%")
