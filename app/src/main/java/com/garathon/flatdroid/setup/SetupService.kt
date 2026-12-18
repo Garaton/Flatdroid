@@ -128,7 +128,7 @@ class SetupService : Service() {
     private fun refreshCatalogAfterSetup() {
         try {
             if (Catalog.isDownloaded(applicationContext) || mobileDataPolicy(applicationContext) != MobileData.ALWAYS) return
-            FlatpakTaskService.run(applicationContext, FlatpakTask.RefreshCatalog)
+            FlatpakTaskService.run(applicationContext, FlatpakTask.RefreshCatalog, byUser = false)
         } catch (e: Exception) {
             DebugLog.w { "Catalog not refreshed after setup: $e" }
         }

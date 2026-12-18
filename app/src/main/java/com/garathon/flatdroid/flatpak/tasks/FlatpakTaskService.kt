@@ -1201,9 +1201,11 @@ class FlatpakTaskService : Service() {
         /**
          * Runs [task] now, or queues it behind the running task or app ([FlatpakTasks.enqueue]); true
          * when it started now. It goes through the queue in either case, so it never jumps ahead of
-         * what already waits, or of a repair Flatdroid owes ([startNext]).
+         * what already waits, or of a repair Flatdroid owes ([startNext]). [byUser]: the user started
+         * it, so earlier failures count as seen ([Failures.userActed]).
          */
-        fun run(context: Context, task: FlatpakTask): Boolean {
+        fun run(context: Context, task: FlatpakTask, byUser: Boolean = true): Boolean {
+            if (byUser) Failures.userActed(tasksLeft = FlatpakTasks.ui.value.let { it.running != null || it.queue.isNotEmpty() })
             FlatpakTasks.enqueue(task)
             startNext(context)
             return FlatpakTasks.ui.value.running == task

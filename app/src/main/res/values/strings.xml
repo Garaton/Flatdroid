@@ -360,6 +360,10 @@
     <string name="task_queue_title">Waiting tasks</string>
     <string name="task_queue_remove">Remove from the queue</string>
     <string name="task_queue_clear_all">Remove all</string>
+    <string name="task_failed_count">%1$d failed</string>
+    <string name="task_failures_title">Failed</string>
+    <string name="task_list_title">Tasks</string>
+    <string name="task_waiting_header">Waiting</string>
     <string name="queued_install">Install %1$s</string>
     <string name="queued_uninstall">Uninstall %1$s</string>
     <string name="queued_alpine_install">Add Alpine packages: %1$s</string>
@@ -389,6 +393,8 @@
     <string name="task_log_title">Flatpak output</string>
     <string name="task_step">%1$s %2$d of %3$d: %4$s</string>
     <string name="task_step_deploying">%1$s %2$d of %3$d: %4$s. Unpacking, this may take a few minutes</string>
+    <string name="task_step_unnamed">%1$s %2$d of %3$d</string>
+    <string name="task_step_deploying_unnamed">%1$s %2$d of %3$d. Unpacking, this may take a few minutes</string>
     <string name="task_finishing">Cleaning up old files, this may take a few minutes</string>
     <string name="task_removing_unused">Removing unused runtimes</string>
     <string name="task_updating_alpine">Updating Alpine\'s packages</string>

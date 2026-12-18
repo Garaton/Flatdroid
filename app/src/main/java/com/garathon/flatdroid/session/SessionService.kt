@@ -23,6 +23,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.garathon.flatdroid.flatpak.tasks.Failures
 import com.garathon.flatdroid.MainActivity
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.session.helpers.SessionScript
@@ -35,6 +36,7 @@ import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.launcher.AppEnding
 import com.garathon.flatdroid.launcher.ProotExit
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskService
+import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.flatpak.InstalledApps
 import com.garathon.flatdroid.settings.HomeMode
 import com.garathon.flatdroid.setup.PackageGroup
@@ -588,6 +590,8 @@ class SessionService : Service() {
         /** Not while a Flatpak task runs ([AlpineCommands.sessionMayStart]). */
         private fun start(context: Context, action: String, appId: String, answers: Map<Sensor, Boolean>, extras: Intent.() -> Unit = {}) {
             if (SessionController.isBusy || !AlpineCommands.sessionMayStart()) return
+            // The user's own launch: what failed before counts as seen.
+            Failures.userActed(tasksLeft = FlatpakTasks.ui.value.queue.isNotEmpty())
             SessionController.starting(appId, context.getString(R.string.session_starting), clearLog = true)
             ContextCompat.startForegroundService(
                 context,

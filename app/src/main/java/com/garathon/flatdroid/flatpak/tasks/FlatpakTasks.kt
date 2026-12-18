@@ -8,10 +8,12 @@ import com.garathon.flatdroid.settings.MeteredWait
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.LineBuffer
 import com.garathon.flatdroid.util.appScope
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -83,9 +85,8 @@ data class FlatpakTaskUi(
     val cancelling: Boolean = false,
     /** The running task is paused on a metered network ([MeteredGate]); null while it runs. */
     val meteredWait: MeteredWait? = null,
-    /** The last task and whether it succeeded: a success for a few seconds, a failure until dismissed. */
+    /** The last task, a success: shown for a few seconds of Flatdroid on the screen. A failure goes to [Failures]. */
     val finished: FlatpakTask? = null,
-    val error: String? = null,
     /** Bumped after every task, so lists of installed apps reload. */
     val generation: Int = 0,
     /** Tasks waiting for the running task or app, first in first out ([TaskQueue]). */
@@ -110,7 +111,9 @@ data class FlatpakTaskUi(
         return when {
             meteredWait == MeteredWait.ASK -> context.getString(R.string.task_paused_metered)
             meteredWait == MeteredWait.WIFI -> context.getString(R.string.task_waiting_wifi)
-            step != null -> context.getString(if (step.deploying) R.string.task_step_deploying else R.string.task_step, step.verb, step.index, step.total, step.ref ?: "")
+            step != null && step.ref == null ->
+                context.getString(if (step.deploying) R.string.task_step_deploying_unnamed else R.string.task_step_unnamed, step.verb, step.index, step.total)
+            step != null -> context.getString(if (step.deploying) R.string.task_step_deploying else R.string.task_step, step.verb, step.index, step.total, step.ref)
             finishing -> context.getString(R.string.task_finishing)
             else -> status
         }
@@ -269,8 +272,9 @@ object TaskQueue {
 
 /** Process-wide task state: written by [FlatpakTaskService], read by the UI. */
 object FlatpakTasks {
-    /** How long a finished task's "Done" stays in the bar. */
+    /** How long a finished task's "Done" stays in the bar, counted while Flatdroid's screen shows it ([barShown]). */
     private const val DONE_SHOWN_MS = 4_000L
+    private val shown = MutableStateFlow(false)
 
     private val _ui = MutableStateFlow(FlatpakTaskUi())
     val ui: StateFlow<FlatpakTaskUi> = _ui.asStateFlow()
@@ -286,7 +290,7 @@ object FlatpakTasks {
         _ui.update {
             if (it.running != null) it else {
                 started = true
-                it.copy(running = task, step = null, finishing = false, phase = null, status = null, progress = null, finished = null, error = null, cancelling = false, meteredWait = null)
+                it.copy(running = task, step = null, finishing = false, phase = null, status = null, progress = null, finished = null, cancelling = false, meteredWait = null)
             }
         }
         if (started) {
@@ -337,18 +341,35 @@ object FlatpakTasks {
     internal fun abandon(task: FlatpakTask) = _ui.update { if (it.running == task) it.copy(running = null, step = null, cancelling = false, meteredWait = null) else it }
 
     /**
-     * [task] ended. A success leaves the bar by itself after [DONE_SHOWN_MS] (unless something
-     * replaced it meanwhile); a failure or a cancel stays until dismissed, to be read.
+     * [task] ended. A success leaves the bar by itself after [DONE_SHOWN_MS] of Flatdroid on the
+     * screen (unless something replaced it meanwhile): one that ended in the background is still
+     * there when the user comes back. A failure or a cancel goes to [Failures], with its log.
      */
     internal fun end(task: FlatpakTask, error: String?) {
+        if (error != null) Failures.taskFailed(task, error, logBuffer.snapshot())
         val ended = _ui.updateAndGet {
-            it.copy(running = null, step = null, phase = null, progress = null, cancelling = false, meteredWait = null, finished = task, error = error, generation = it.generation + 1)
+            it.copy(
+                running = null, step = null, phase = null, progress = null, cancelling = false, meteredWait = null,
+                finished = task.takeIf { error == null }, generation = it.generation + 1,
+            )
         }
         if (error != null) return
         appScope.launch {
-            delay(DONE_SHOWN_MS)
-            _ui.update { if (it.finished == task && it.error == null && it.generation == ended.generation) it.copy(finished = null) else it }
+            var left = DONE_SHOWN_MS
+            while (left > 0) {
+                shown.first { it }
+                val from = SystemClock.uptimeMillis()
+                // Left before the time was up: the rest counts once the screen is back.
+                withTimeoutOrNull(left) { shown.first { !it } } ?: break
+                left -= SystemClock.uptimeMillis() - from
+            }
+            _ui.update { if (it.finished == task && it.generation == ended.generation) it.copy(finished = null) else it }
         }
+    }
+
+    /** Whether Flatdroid's screen with the bottom bar is in front ([MainActivity]'s start and stop). */
+    fun barShown(on: Boolean) {
+        shown.value = on
     }
 
     /** Queues [task] behind what runs ([TaskQueue.add]), or lets the update do it ([TaskQueue.joinsUpdate]). */
@@ -405,7 +426,7 @@ object FlatpakTasks {
     internal fun putBack(task: FlatpakTask) = _ui.update { it.copy(queue = TaskQueue.installsLast(listOf(task) + it.queue)) }
 
     fun dismiss() {
-        _ui.update { it.copy(finished = null, error = null) }
+        _ui.update { it.copy(finished = null) }
         if (_ui.value.running == null) logBuffer.clear()
     }
 }

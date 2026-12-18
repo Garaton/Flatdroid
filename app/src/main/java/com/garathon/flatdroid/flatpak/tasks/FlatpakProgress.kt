@@ -4,7 +4,8 @@ import com.garathon.flatdroid.setup.ApkProgress
 
 /**
  * Follows `flatpak install/update/uninstall -y` output (not on a terminal): first a table of
- * what it will do (` 1.  <ID>  <branch>  <op>  <remote>  <size>`, tab-separated), then lines
+ * what it will do (` 1.  <ID>  <branch>  <op>  <remote>  <size>`, tab-separated, with an
+ * `<arch>` column before the branch when it holds more than one architecture), then lines
  * such as `Installing 2/4… ███  45%  1.2 MB/s` while each one runs (`Installing… ███  45%` when
  * there is only one). Alpine's packages update as steps too ([ApkProgress]).
  */
@@ -42,7 +43,7 @@ class FlatpakProgress {
             return false
         }
         TABLE_ROW.find(line)?.let { row ->
-            row.groupValues[1].toIntOrNull()?.let { refs[it] = "${row.groupValues[2]} ${row.groupValues[3]}" }
+            row.groupValues[1].toIntOrNull()?.let { refs[it] = "${row.groupValues[2]} ${row.groupValues[4]}" }
             return false
         }
         val progress = PROGRESS.find(line) ?: return false
@@ -65,7 +66,7 @@ class FlatpakProgress {
     }
 
     companion object {
-        private val TABLE_ROW = Regex("""^\s*(\d+)\.\s+([A-Za-z0-9_.-]+)\s+(\S+)\s+[a-z]\b""")
+        private val TABLE_ROW = Regex("""^\s*(\d+)\.\s+([A-Za-z0-9_.-]+)\s+(?:(\S+)\s+)?(\S+)\s+[a-z]\b""")
         private val PROGRESS = Regex("""^(\p{L}+)(?: (\d+)/(\d+))?…(?:.*?(\d+)%)?""")
         private val COMPLETE = Regex("""^(Changes|Installation|Uninstall) complete\.""")
 

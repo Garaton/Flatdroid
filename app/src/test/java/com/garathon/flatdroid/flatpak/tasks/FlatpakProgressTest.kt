@@ -36,6 +36,17 @@ class FlatpakProgressTest {
     }
 
     @Test
+    fun aTableOfMoreThanOneArchitectureHasItsColumn() {
+        val p = FlatpakProgress()
+        p.feed(" 1.\t   \torg.freedesktop.Platform.GL.default\taarch64\t25.08\tu\tflathub\t< 141.1 MB")
+        p.feed(" 8.\t   \torg.freedesktop.Platform\tx86_64\t26.08\tu\tflathub\t< 282.8 MB")
+        p.feed("Updating 8/33… █████████             45%")
+        assertEquals(FlatpakProgress.Step("Updating", 8, 33, "org.freedesktop.Platform 26.08", 45), p.current)
+        p.feed("Updating 1/33…")
+        assertEquals("org.freedesktop.Platform.GL.default 25.08", p.current!!.ref)
+    }
+
+    @Test
     fun deployingOnlyOnceDownloaded() {
         val p = FlatpakProgress()
         p.feed("Updating 5/10… ▌ 3%")

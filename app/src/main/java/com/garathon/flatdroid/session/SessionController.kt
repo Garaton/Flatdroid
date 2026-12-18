@@ -1,6 +1,7 @@
 package com.garathon.flatdroid.session
 
 import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
+import com.garathon.flatdroid.flatpak.tasks.Failures
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.setup.PackageGroup
@@ -96,10 +97,8 @@ sealed interface SessionState {
 
 data class SessionUi(
     val state: SessionState = SessionState.Idle,
-    /** How the last session ended, or why it couldn't start. */
+    /** How the last session ended, when it didn't fail (a failure is in [com.garathon.flatdroid.flatpak.tasks.Failures]). */
     val message: String? = null,
-    /** [message] is an error. */
-    val failed: Boolean = false,
     /** What the running app uses and waits for the user's answer about ([UseQuestion]). */
     val asks: Set<Sensor> = emptySet(),
 )
@@ -121,7 +120,7 @@ object SessionController {
     fun starting(appId: String, detail: String, clearLog: Boolean = false, skippable: Boolean = false, fraction: Float? = null) {
         FlatpakTasks.dismiss()
         if (clearLog) logBuffer.clear()
-        _ui.update { it.copy(state = SessionState.Starting(appId, detail, skippable, fraction), message = null, failed = false) }
+        _ui.update { it.copy(state = SessionState.Starting(appId, detail, skippable, fraction), message = null) }
     }
 
     /** Set while the file check runs; the Skip button calls [skipFileCheck]. */
@@ -178,12 +177,17 @@ object SessionController {
     fun preparing(appId: String, detail: String, fraction: Float?) =
         _ui.update { it.copy(state = SessionState.Preparing(appId, detail, fraction), message = null) }
 
-    /** Back to idle, with [message] describing the outcome (null for a plain stop). */
+    /**
+     * Back to idle, with [message] describing the outcome (null for a plain stop). A failure goes
+     * to [Failures], with the app's output so far.
+     */
     fun ended(message: String?, failed: Boolean = false) {
         ViewerConnection.closeOnMain()
         message?.let { DebugLog.i { "Session: $it" } }
         _keepScreenOn.value = false
-        _ui.update { it.copy(state = SessionState.Idle, message = message, failed = failed && message != null, asks = emptySet()) }
+        val held = failed && message != null
+        if (held) Failures.sessionFailed(message, logBuffer.snapshot())
+        _ui.update { it.copy(state = SessionState.Idle, message = message.takeUnless { held }, asks = emptySet()) }
     }
 
     /** The running app waits for the user's answer about [sensor] ([on]), or no longer does. */
@@ -200,7 +204,7 @@ object SessionController {
         if (answer == null) ask(sensor, false) else answer(allow)
     }
 
-    fun dismissMessage() = _ui.update { it.copy(message = null, failed = false) }
+    fun dismissMessage() = _ui.update { it.copy(message = null) }
 
     fun log(line: String) {
         DebugLog.i(line)

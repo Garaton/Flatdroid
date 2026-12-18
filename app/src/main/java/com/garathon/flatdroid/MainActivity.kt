@@ -53,6 +53,8 @@ import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.flatpak.AppDetails
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
+import com.garathon.flatdroid.flatpak.tasks.Failure
+import com.garathon.flatdroid.flatpak.tasks.Failures
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTask
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskService
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
@@ -323,6 +325,7 @@ class MainActivity : ComponentActivity() {
         PreloadNewIcons(apps)
         val session by SessionController.ui.collectAsState()
         val task by FlatpakTasks.ui.collectAsState()
+        val failures by Failures.list.collectAsState()
         // The session's state is always read here (not in a short-circuited `||`): this body must
         // recompose whenever it changes, since the screens below are drawn in an AnimatedContent
         // whose lambda keeps what is computed here until this body runs again. Reading it only
@@ -477,6 +480,8 @@ class MainActivity : ComponentActivity() {
             )
         }
         var log by rememberSaveable { mutableStateOf<LogKind?>(null) }
+        /** The failure whose log is open ([Failures]): its own output, kept with it. */
+        var failureLog by remember { mutableStateOf<Failure?>(null) }
         if (alpineInstallDialog) {
             AlpineInstallDialog(
                 onInstall = {
@@ -507,6 +512,10 @@ class MainActivity : ComponentActivity() {
                 LogDialog(getString(R.string.task_log_title), lines) { log = null }
             }
             null -> Unit
+        }
+        failureLog?.let { failure ->
+            val title = if (failure is Failure.Task) R.string.task_log_title else R.string.session_log_title
+            LogDialog(getString(title), failure.log) { failureLog = null }
         }
         // The questions a launch stops to ask: on whichever screen the launch began (Home's list or an app's page in the browser).
         (session.state as? SessionState.ElectronOffer)?.let { offer ->
@@ -610,6 +619,7 @@ class MainActivity : ComponentActivity() {
                 task, session, { FlatpakTaskService.describe(this@MainActivity, it) }, developerOptions,
                 onCancelTask = { FlatpakTaskService.cancel(this@MainActivity) }, onDismissTask = FlatpakTasks::dismiss, onTaskLog = { log = LogKind.TASK },
                 onDismissSession = SessionController::dismissMessage, onSessionLog = { log = LogKind.SESSION }, onClearQueue = FlatpakTasks::clearQueue,
+                failures = failures, onDismissFailure = Failures::dismiss, onFailureLog = { failureLog = it },
                 onUnqueue = FlatpakTasks::unqueue,
                 onUnqueueApp = FlatpakTasks::unqueueApp,
                 queuedName = { id -> apps?.firstOrNull { it.id == id }?.name ?: catalogIndex?.app(id)?.name ?: id },
@@ -1074,6 +1084,16 @@ class MainActivity : ComponentActivity() {
             val message = if (ExternalViewer.installed(this).isEmpty()) R.string.session_no_viewer else R.string.session_choose_viewer
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        FlatpakTasks.barShown(true)
+    }
+
+    override fun onStop() {
+        FlatpakTasks.barShown(false)
+        super.onStop()
     }
 
     override fun onResume() {
