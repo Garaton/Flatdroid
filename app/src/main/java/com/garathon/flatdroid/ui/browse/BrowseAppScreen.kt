@@ -169,6 +169,9 @@ import kotlin.math.abs
 import com.garathon.flatdroid.ui.common.BusySpinner
 import com.garathon.flatdroid.ui.theme.motion
 import androidx.compose.animation.core.spring
+import com.garathon.flatdroid.ui.theme.instantSwipes
+import com.garathon.flatdroid.ui.theme.pagerScrolls
+import com.garathon.flatdroid.ui.theme.DialogMotion
 
 /** What Flathub said about an app's sizes and permissions. */
 private sealed interface Summary {
@@ -614,7 +617,10 @@ fun BrowseAppPager(
             IconButton(onClick = onBack) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss)) }
         }
         HorizontalDivider(Modifier.alpha(lineAlpha))
-        HorizontalPager(pager, Modifier.weight(1f), key = { pages[it] }, verticalAlignment = Alignment.Top, beyondViewportPageCount = BUILT_AHEAD) { at ->
+        HorizontalPager(
+            pager, Modifier.weight(1f).instantSwipes(pager), key = { pages[it] }, verticalAlignment = Alignment.Top,
+            beyondViewportPageCount = BUILT_AHEAD, userScrollEnabled = pagerScrolls(),
+        ) { at ->
             val id = pages[at]
             page(id, abs(at - pager.settledPage) <= 1) { titles[id] = it }
         }
@@ -658,6 +664,7 @@ private const val BUILT_AHEAD = 2
 @Composable
 private fun ScreenshotViewer(shots: List<Screenshot>, start: Int, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        DialogMotion()
         val pager = rememberPagerState(initialPage = start) { shots.size }
         val scope = rememberCoroutineScope()
         val dragY = remember { Animatable(0f) }
@@ -674,7 +681,10 @@ private fun ScreenshotViewer(shots: List<Screenshot>, start: Int, onClose: () ->
             }
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (abs(dragY.value) / (dismissPx * 3)).coerceAtMost(0.6f) }.background(Color.Black).then(swipe)) {
-            HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY.value }, userScrollEnabled = !zoomed) { page ->
+            HorizontalPager(
+                pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY.value }.instantSwipes(pager, enabled = !zoomed),
+                userScrollEnabled = !zoomed && pagerScrolls(),
+            ) { page ->
                 ZoomableScreenshot(shots[page]) { zoomed = it }
             }
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {

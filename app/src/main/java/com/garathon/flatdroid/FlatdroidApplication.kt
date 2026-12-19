@@ -27,6 +27,7 @@ import com.garathon.flatdroid.util.appScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
+import com.garathon.flatdroid.ui.theme.WindowMotion
 
 /**
  * Makes Flatdroid's process non-dumpable, then clears what an earlier run left behind, once per
@@ -66,6 +67,7 @@ class FlatdroidApplication : Application() {
         if (isolated()) return
         DebugLog.init(cacheDir)
         DoneNotice.track(this)
+        WindowMotion.track(this)
         SetupController.settings(this).loadLive()
         AlpineChanges.refresh(this)
         PendingReinstall.refresh(this)

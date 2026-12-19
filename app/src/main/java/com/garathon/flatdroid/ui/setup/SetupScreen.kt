@@ -55,6 +55,10 @@ import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 import com.garathon.flatdroid.ui.theme.Spacing
 import com.garathon.flatdroid.ui.common.BusySpinner
 import com.garathon.flatdroid.ui.theme.motion
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.animation.core.VisibilityThreshold
 
 /**
  * The second screen of setup, the same for everyone: the steps with their state, how far the whole
@@ -227,7 +231,7 @@ private fun StepRow(step: SetupStep, ui: SetupUi) {
                 }
             }
         }
-        Column(Modifier.animateContentSize()) {
+        Column(Modifier.animateContentSize(motion(spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntSize.VisibilityThreshold)))) {
             Text(
                 stringResource(step.title),
                 style = MaterialTheme.typography.bodyLarge,
