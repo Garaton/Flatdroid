@@ -191,4 +191,46 @@ class FieldSyncTest {
         // Once answers can no longer be on their way, a report is the app's state.
         assertEquals(Verdict.ADOPT, sync.reportOf(State("f", 1), now = FieldSync.ANSWER_MS + 100))
     }
+
+    @Test
+    fun anAppShowingTheComposingTextAsItsTextIsWrong() {
+        val sync = FieldSync()
+        // "a" composed after "abc": the app's text stays "abc" until it is committed.
+        sync.sent(State("abc", 3), now = 0, wrong = listOf(State("abca", 4)))
+        assertEquals(Verdict.WRONG, sync.reportOf(State("abca", 4)))
+    }
+
+    @Test
+    fun anAppLeavingOutADeletionIsWrong() {
+        val sync = FieldSync()
+        // "abc" taken up and replaced by "abcd": "abcabcd" when the deletion is left out.
+        sync.sent(State("abcd", 4), now = 0, between = State("", 0), from = State("abc", 3), wrong = listOf(State("abcabcd", 7)))
+        assertEquals(Verdict.LATE, sync.reportOf(State("abc", 3)))
+        assertEquals(Verdict.WRONG, sync.reportOf(State("abcabcd", 7)))
+    }
+
+    @Test
+    fun aWrongStateTheCopyWentThroughToo() {
+        val sync = FieldSync()
+        sync.sent(State("abc", 3), now = 0, wrong = listOf(State("abca", 4)))
+        // The keyboard commits the "a" it composed: the app's text is "abca" now.
+        sync.sent(State("abca", 4), now = 0, from = State("abc", 3))
+        assertEquals(Verdict.IN_SYNC, sync.reportOf(State("abca", 4), inSync = true))
+    }
+
+    @Test
+    fun aWrongStateLongAfterTheEditIsTheAppsOwn() {
+        val sync = FieldSync()
+        sync.sent(State("abc", 3), now = 0, wrong = listOf(State("abca", 4)))
+        assertEquals(Verdict.ADOPT, sync.reportOf(State("abca", 4), now = FieldSync.ANSWER_MS + 1))
+    }
+
+    @Test
+    fun composingTextRightAfterTheKeyboardsEnterIsTheAppShowingItAsItsText() {
+        assertTrue(FieldSync.countsComposingAfterEnter(State("one\nf\ntwo", 5), "f"))
+        // An app following the protocol: its cursor starts the line.
+        assertFalse(FieldSync.countsComposingAfterEnter(State("one\n\ntwo", 4), "f"))
+        assertFalse(FieldSync.countsComposingAfterEnter(State("one\nff", 6), "f"))
+        assertFalse(FieldSync.countsComposingAfterEnter(State("one\nf", 5), ""))
+    }
 }

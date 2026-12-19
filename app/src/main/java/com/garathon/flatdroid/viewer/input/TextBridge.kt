@@ -7,6 +7,7 @@ import android.text.SpannableStringBuilder
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
+import com.garathon.flatdroid.util.debug.DebugLog
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -20,7 +21,8 @@ import kotlin.math.min
  *
  * What the protocol can't do goes as keys: Enter, and moving the cursor (arrow keys, as many as
  * the move). An app that doesn't tell its text ([TextField.textKnown]) gets every edit as keys
- * ([byKeys]): without its text it can't place the protocol's deletions. Key events from the
+ * ([byKeys]): without its text it can't place the protocol's deletions, and so does one whose
+ * reports don't follow the edits ([distrusted]). Key events from the
  * keyboard reach the view as a hardware keyboard's do. The keyboard is told where the selection
  * and the composing text are once per batch of its edits, so it never sees a state between two
  * of them (it would act on it).
@@ -59,7 +61,13 @@ class TextBridge(
      * keyboard typed since the cursor last moved, the app's answers are left out, and what is
      * being composed is the app's text already ([byKeys]).
      */
-    private var textKnown = field.textKnown
+    private var textKnown: Boolean = field.textKnown && previous?.distrusted != true
+    /**
+     * The app answered an edit with a state it reaches only by doing it wrong ([FieldSync.Verdict.WRONG]):
+     * its reports are left out, and the field gets the keyboard's edits as keys ([byKeys]), until
+     * the app leaves it (a new field starts without [previous]).
+     */
+    private var distrusted: Boolean = previous?.distrusted == true
     /** What the keyboard was last told: selection start and end, composing start and end. */
     private var reported = IntArray(4) { -2 }
     /**
@@ -85,6 +93,10 @@ class TextBridge(
     /** What the app showed before the edit just sent, and what its deletion leaves before the text that replaces it ([send]). */
     private var from: FieldSync.State? = null
     private var between: FieldSync.State? = null
+    /** What the edit just sent leaves when the app does it wrong ([FieldSync.sent]). */
+    private var wrong = emptyList<FieldSync.State>()
+    /** Composing texts shown after the keyboard's Enter, before the app told its text ([FieldSync.countsComposingAfterEnter]). */
+    private val composedAfterEnter = mutableListOf<String>()
     /** Asked, an app that tells every change ([FieldSync.stayed]) has nothing to say when its cursor stayed. */
     private val stayed = Runnable { sync.stayed()?.let { adopt(TextField(it.text, it.cursor, it.cursor)) } }
     private val askAgain = Runnable { askCursor(again = true) }
@@ -125,7 +137,7 @@ class TextBridge(
 
     /** The app reported its field: the copy follows when the report tells the app's state now ([FieldSync]). */
     fun appChanged(field: TextField) {
-        if (!field.textKnown) return
+        if (!field.textKnown || distrusted) return
         if (!textKnown) {
             // The app tells its text after all: the copy starts over from it.
             textKnown = true
@@ -133,6 +145,7 @@ class TextBridge(
             removeComposingSpans(mirror)
         }
         val state = FieldSync.State(field.text, field.cursor)
+        if (sync.unsure && entered && composedAfterEnter.any { FieldSync.countsComposingAfterEnter(state, it) }) return distrust()
         val v = sync.report(state, field.anchor != field.cursor, field.byOther, matches(field), SystemClock.uptimeMillis())
         when (v) {
             FieldSync.Verdict.ADOPT -> adopt(field)
@@ -141,6 +154,7 @@ class TextBridge(
                 report()
             }
             FieldSync.Verdict.LATE -> {}
+            FieldSync.Verdict.WRONG -> distrust()
             FieldSync.Verdict.ASK -> askCursor()
             FieldSync.Verdict.ASK_AGAIN -> {
                 view.removeCallbacks(stayed)
@@ -149,9 +163,35 @@ class TextBridge(
         }
     }
 
+    /**
+     * The app's reports don't follow the edits ([distrusted]): what is being composed, which the
+     * app shows, is committed, and the keyboard starts over on a copy holding only that, as for an
+     * app that doesn't tell its text.
+     */
+    private fun distrust() {
+        DebugLog.i { "Text field: the app's text doesn't follow the keyboard's edits, which go as keys until it leaves the field" }
+        distrusted = true
+        view.removeCallbacks(stayed)
+        view.removeCallbacks(askAgain)
+        val composing = if (takenUp) "" else composing()
+        if (composing.isNotEmpty()) send(commit = composing)
+        from = null
+        between = null
+        wrong = emptyList()
+        textKnown = false
+        takenUp = false
+        removeComposingSpans(mirror)
+        mirror.replace(0, mirror.length, composing)
+        Selection.setSelection(mirror, mirror.length)
+        // The keyboard read the old copy: it reads this one from the start.
+        restarting = true
+        imm?.restartInput(view)
+    }
+
     /** The copy becomes the app's [field]. */
     private fun adopt(field: TextField) {
         sync.adopted()
+        composedAfterEnter.clear()
         view.removeCallbacks(stayed)
         view.removeCallbacks(askAgain)
         show(field)
@@ -362,6 +402,7 @@ class TextBridge(
         if (ownKeys) return
         entered = sendingEnter
         if (composingStart() >= 0) finishComposing()
+        composedAfterEnter.clear()
         if (textKnown) {
             sync.letGo(appState(), press)
             view.removeCallbacks(stayed)
@@ -440,14 +481,24 @@ class TextBridge(
             val end = (cursor + deleteAfter.length).coerceIn(start, text.length)
             between = FieldSync.State(text.removeRange(start, end), start)
         }
+        // Committed, the text is the app's own: a report with it is right.
+        if (!commit.isNullOrEmpty()) composedAfterEnter.clear()
+        if (sync.unsure && entered && !preedit.isNullOrEmpty()) composedAfterEnter += preedit
+        // The app shows the composing text as its text, or leaves the deletion out.
+        val deleted = between ?: FieldSync.State(text, cursor)
+        wrong = buildList {
+            if (!preedit.isNullOrEmpty()) add(deleted.inserted(preedit))
+            if (between != null) (preedit ?: commit)?.takeIf { it.isNotEmpty() }?.let { add(FieldSync.State(text, cursor).inserted(it)) }
+        }
         edit.editText(TextField.utf8Length(deleteBefore), TextField.utf8Length(deleteAfter), commit, preedit)
     }
 
     /** The edit just sent took the app to what the copy shows now. */
     private fun sent() {
-        sync.sent(appState(), SystemClock.uptimeMillis(), between, from)
+        sync.sent(appState(), SystemClock.uptimeMillis(), between, from, wrong)
         between = null
         from = null
+        wrong = emptyList()
     }
 
     /**
@@ -557,6 +608,12 @@ class TextBridge(
 }
 
 /** Where [TextBridge]'s edits go ([com.garathon.flatdroid.viewer.ViewerConnection.editText]). */
+/** [this] with [added] typed at its cursor. */
+private fun FieldSync.State.inserted(added: String): FieldSync.State {
+    val at = cursor.coerceIn(0, text.length)
+    return FieldSync.State(text.substring(0, at) + added + text.substring(at), at + added.length)
+}
+
 fun interface WaylandClientEdit {
     fun editText(deleteBefore: Int, deleteAfter: Int, commit: String?, preedit: String?)
 }
