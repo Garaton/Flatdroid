@@ -100,8 +100,9 @@ fun MeteredPauseDialog(onContinue: () -> Unit, onWait: () -> Unit, onCancel: () 
 /**
  * Typed app IDs to install. Install checks them first and names the ones that can't work: not an
  * app ID at all, or (when Flathub's catalog for this phone is loaded, [inCatalog]) not in it, which
- * would fail the whole install, other apps waiting with it included; or installed already
- * ([installed], when the list of installed apps is known).
+ * would fail the whole install, other apps waiting with it included. IDs installed already
+ * ([installed], when the list of installed apps is known) are left out, and named only when
+ * nothing else is left.
  */
 @Composable
 fun InstallDialog(
@@ -112,19 +113,20 @@ fun InstallDialog(
 ) {
     var id by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
-    val words = InstalledApps.splitIds(id)
-    val notIds = words.filterNot(InstalledApps::isFlatpakId)
+    val typed = InstalledApps.splitIds(id)
+    val notIds = typed.filterNot(InstalledApps::isFlatpakId)
+    val words = typed.filterNot { installed != null && it in installed }
     val problemText = when (problem) {
         PROBLEM_NOT_ID -> stringResource(R.string.install_not_an_id, notIds.joinToString(", "))
         PROBLEM_UNKNOWN -> stringResource(R.string.install_unknown_id, words.filter { inCatalog != null && !inCatalog(it) }.joinToString(", "))
-        PROBLEM_INSTALLED -> stringResource(R.string.install_already_installed, words.filter { installed != null && it in installed }.joinToString(", "))
+        PROBLEM_INSTALLED -> stringResource(R.string.install_already_installed, typed.joinToString(", "))
         else -> null
     }
     val submit = {
         problem = when {
             notIds.isNotEmpty() -> PROBLEM_NOT_ID
             inCatalog != null && words.any { !inCatalog(it) } -> PROBLEM_UNKNOWN
-            installed != null && words.any { it in installed } -> PROBLEM_INSTALLED
+            words.isEmpty() && typed.isNotEmpty() -> PROBLEM_INSTALLED
             else -> null
         }
         if (problem == null && words.isNotEmpty()) onInstall(words)
@@ -166,7 +168,7 @@ fun InstallDialog(
                 )
             }
         },
-        confirmButton = { Button(onClick = submit, enabled = words.isNotEmpty() && problemText == null) { Text(stringResource(R.string.install)) } },
+        confirmButton = { Button(onClick = submit, enabled = typed.isNotEmpty() && problemText == null) { Text(stringResource(R.string.install)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
