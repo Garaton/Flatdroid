@@ -9,6 +9,12 @@ VLC_PLUGIN_PATH=/app/lib/vlc/plugins
 VLC_DATA_PATH=/app/share/vlc
 ```
 
+# Spotube (com.github.KRTirtho.Spotube)
+Environment variables:
+```
+VLC_PLUGIN_PATH=/app/lib/vlc/plugins
+```
+
 # Prism Launcher (org.prismlauncher.PrismLauncher)
 Settings:
 - Force X11/Xwayland
