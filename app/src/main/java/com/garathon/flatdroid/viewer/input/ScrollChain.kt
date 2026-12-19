@@ -30,6 +30,11 @@ import kotlin.math.roundToInt
  * least [MIN_HALF_LINES]: a small part that changed otherwise (a row lit under the pointer) lines
  * up a line or a few off.
  *
+ * The app may answer the touch before the scroll: an item lit under the pointer as it arrives. The
+ * frames after carry the light and the first doesn't, so the first against the last may not line
+ * up: they are compared again without the bands that line up far worse than the rest
+ * ([ScrollMeter.shiftWithout]).
+ *
  * A frame's move is looked for only as far as the notches sent so far can have moved the content
  * at [perNotch] lines a notch at most (the fastest plausible speed, [ScrollSpeed.PLAUSIBLE]), less
  * what it moved already: at a drag's start that is a few lines, where every plausible move is a
@@ -138,6 +143,11 @@ class ScrollChain(
         val found = find(profile)
         searchNanos += System.nanoTime() - t0
         if (found == null) {
+            // Something drawn over content that stayed (a tooltip, a lit link): no move.
+            if (ScrollMeter.drawnOver(last, profile, lines)) {
+                newest = null
+                return profile
+            }
             if (ScrollMeter.blank(last, profile, lines)) blank = true
             if (++missed > MAX_MISSED) broken = NO_MATCH
             return newest(profile)
@@ -236,7 +246,10 @@ class ScrollChain(
         if (end === baseline) return null
         val reach = abs(notches) * perNotch
         val most = if (reach >= lines) lines else maxOf(1, reach.toInt())
-        val move = ScrollMeter.shift(baseline, end, lines, notches > 0, 1, most, fit = true)?.let(::abs) ?: return null
+        val move = (
+            ScrollMeter.shift(baseline, end, lines, notches > 0, 1, most, fit = true)
+                ?: ScrollMeter.shiftWithout(baseline, end, lines, notches > 0, 1, most, fit = true)
+            )?.let(::abs) ?: return null
         if (move < MIN_HALF_LINES) return null
         return Result(abs(notches), move, null, null, frames, searchNanos, wide, whole = true, settled = true)
     }
@@ -244,7 +257,11 @@ class ScrollChain(
     /** The first frame against [frame] (the last), near [sum]: the move found there (more exact than the sum), or null. */
     private fun whole(frame: IntArray = last, sum: Int = moved): Int? {
         val slack = CONFIRM_SLACK + sum / CONFIRM_SHARE
-        return ScrollMeter.shift(baseline, frame, lines, notches > 0, maxOf(1, sum - slack), sum + slack)?.let(::abs)
+        val (from, to) = maxOf(1, sum - slack) to sum + slack
+        return (
+            ScrollMeter.shift(baseline, frame, lines, notches > 0, from, to)
+                ?: ScrollMeter.shiftWithout(baseline, frame, lines, notches > 0, from, to)
+            )?.let(::abs)
     }
 
     /**

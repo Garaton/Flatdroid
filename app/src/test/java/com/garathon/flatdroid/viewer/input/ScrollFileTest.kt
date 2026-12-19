@@ -39,6 +39,19 @@ class ScrollFileTest {
     }
 
     @Test
+    fun anotherToolkitDropsTheSpeedsAndAFirstOneKeepsThem() {
+        val scroll = ScrollFile(file(), now)
+        scroll.put("wayland", false, "unit=5.00 good=1.400 o=p last=1\np=1.400 pr=1020 u=1.00")
+        scroll.toolkit = Toolkit.GTK3
+        assertEquals("unit=5.00 good=1.400 o=p last=1\np=1.400 pr=1020 u=1.00", scroll.speed("wayland", false))
+        scroll.toolkit = Toolkit.GTK3
+        assertEquals("unit=5.00 good=1.400 o=p last=1\np=1.400 pr=1020 u=1.00", scroll.speed("wayland", false))
+        scroll.toolkit = Toolkit.GTK4
+        assertNull(scroll.speed("wayland", false))
+        assertEquals("gtk4\n", scroll.text())
+    }
+
+    @Test
     fun profilesReadInTheirNumbersOrderAndUnknownLinesAreDropped() {
         val file = file()
         file.writeText("# a note\nxw.v.10=p=0.5 u=1\nxw.v=unit=5.00 o=p last=1\nxw.v.2=p=0.8 u=1\nsomething\nq.v=x\nxw.v.x=p=1\n")

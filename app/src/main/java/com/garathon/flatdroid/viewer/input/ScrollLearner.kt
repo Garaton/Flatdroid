@@ -33,7 +33,20 @@ class ScrollLearner(
     private val ready: (units: Int) -> Boolean,
     private val perNotch: () -> Float,
     private val measured: (ScrollChain.Result, Long) -> Unit,
+    /** Debug builds: what a measured drag saw, to look at later ([com.garathon.flatdroid.util.debug.ScrollRecorder]). */
+    private val recorders: () -> Recorder? = { null },
 ) {
+    /** Told a measured drag's frames and notches as they come, each on the thread [ScrollLearner] handles it on. */
+    interface Recorder {
+        /** Main thread: the drag started from the frame as it is now ([lock]: take the frame's lock to read it). */
+        fun started(across: Boolean, lines: Int, at: Long, lock: Boolean)
+        fun notch(count: Int, at: Long)
+        /** Reading thread: a frame was profiled. */
+        fun frame(at: Long, late: Boolean)
+        /** Main thread: the drag's result. */
+        fun finished(result: ScrollChain.Result)
+    }
+
     private sealed class Event(val generation: Int) {
         class Start(generation: Int, val lines: Int, val baseline: IntArray, val at: Long, val perNotch: Float) : Event(generation)
         class Notch(generation: Int, val count: Int, val at: Long) : Event(generation)
@@ -48,6 +61,8 @@ class ScrollLearner(
     private val settle = Runnable { finish() }
     /** When the last notch was sent (nanoseconds). */
     private var lastNotchAt = 0L
+    /** The measured drag's recorder ([recorders] as it started). */
+    @Volatile private var recorder: Recorder? = null
     /** The measured drag's notches so far (signed). */
     private var units = 0
 
@@ -86,7 +101,9 @@ class ScrollLearner(
         if (wanted && measuring == 0) {
             start(count)
         } else if (measuring != 0) {
-            post(Event.Notch(generation, count, System.nanoTime()))
+            val at = System.nanoTime()
+            post(Event.Notch(generation, count, at))
+            recorder?.notch(count, at)
             units += count
             if (!profiling && ready(abs(units))) profiling = true
         }
@@ -106,6 +123,11 @@ class ScrollLearner(
         synchronized(lock) { profileNanos = 0L }
         post(Event.Start(generation, lines, baseline, at, perNotch()))
         post(Event.Notch(generation, count, at))
+        recorder = recorders()
+        recorder?.let {
+            it.started(across, lines, at, true)
+            it.notch(count, at)
+        }
         units = count
         profiling = ready(abs(count))
         passedOver = false
@@ -162,6 +184,7 @@ class ScrollLearner(
         val at = System.nanoTime()
         synchronized(lock) { profileNanos += at - t0 }
         post(Event.Frame(generation, out, at, late))
+        recorder?.frame(at, late)
     }
 
     private fun post(event: Event) {
@@ -222,7 +245,11 @@ class ScrollLearner(
                 this.chain = null
                 val result = chain.finish()
                 val profiling = synchronized(lock) { profileNanos }
-                main.post { measured(result, profiling) }
+                val recorder = recorder
+                main.post {
+                    recorder?.finished(result)
+                    measured(result, profiling)
+                }
             }
             is Event.Start -> Unit
         }

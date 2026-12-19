@@ -3,6 +3,7 @@ package com.garathon.flatdroid.viewer.input
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -32,6 +33,26 @@ class ScrollChainTest {
         val pixels = ByteArray(rows * stride)
         for (y in 0 until rows) for (x in 0 until width) {
             val green = if (y < 20) 90 + y else text(first + y - 20, x)
+            pixels[y * stride + x * 4 + 1] = green.toByte()
+        }
+        return IntArray(rows * ScrollMeter.BANDS).also { ScrollMeter.profile(pixels, stride, width, rows, it) }
+    }
+
+    /** [screen], with an item lit in part of the width (content rows 90 to 110), as an app shows the one under the pointer: it moves with the content. */
+    private fun lit(first: Double): IntArray {
+        val pixels = ByteArray(rows * stride)
+        for (y in 0 until rows) for (x in 0 until width) {
+            val green = if (y < 20) 90 + y else text(first + y - 20, x) + if ((first + y - 20).toInt() in 90 until 110 && x < 24) 40 else 0
+            pixels[y * stride + x * 4 + 1] = green.toByte()
+        }
+        return IntArray(rows * ScrollMeter.BANDS).also { ScrollMeter.profile(pixels, stride, width, rows, it) }
+    }
+
+    /** [screen], with a tooltip drawn over rows 120 to 140 of the frame: it stays where it is drawn. */
+    private fun tooltip(first: Double): IntArray {
+        val pixels = ByteArray(rows * stride)
+        for (y in 0 until rows) for (x in 0 until width) {
+            val green = if (y < 20) 90 + y else if (y in 120 until 140 && x in 10 until 50) 0 else text(first + y - 20, x)
             pixels[y * stride + x * 4 + 1] = green.toByte()
         }
         return IntArray(rows * ScrollMeter.BANDS).also { ScrollMeter.profile(pixels, stride, width, rows, it) }
@@ -177,6 +198,31 @@ class ScrollChainTest {
         val result = steadyDrag(16, speed = 4.0, later = 6.0)
         assertNull(result.halves)
         assertEquals(80, result.moved)
+    }
+
+    @Test
+    fun aDragWhoseAppLitTheItemUnderThePointerFirstIsMeasuredFromTheLitFrame() {
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        chain.notch(1, 0)
+        chain.frame(lit(0.0), 16 * ms) // the app answers the touch before the scroll
+        for (frame in 1..9) {
+            chain.notch(1, frame * 16 * ms)
+            chain.frame(lit(frame * 5.0), frame * 16 * ms + 20 * ms)
+        }
+        val result = chain.finish()
+        assertEquals(10, result.units)
+        assertEquals(45, result.moved)
+        assertTrue(result.whole)
+    }
+
+    @Test
+    fun aTooltipShownOrHiddenOverStillContentIsNoMove() {
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        chain.notch(10, 0)
+        chain.frame(screen(20.0), 16 * ms)
+        chain.frame(tooltip(20.0), 32 * ms) // shown as the content stops
+        chain.frame(screen(20.0), 300 * ms) // and hidden
+        assertEquals(20, chain.finish().moved)
     }
 
     @Test

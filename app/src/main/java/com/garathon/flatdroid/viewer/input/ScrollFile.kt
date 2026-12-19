@@ -49,11 +49,15 @@ class ScrollFile(private val file: File, private val writer: Executor) {
         }
     }
 
-    /** The app's toolkit, once read. */
+    /**
+     * The app's toolkit, once read. Another one than was kept (the app changed it in an update)
+     * drops the speeds: they were learnt from the old one's steps.
+     */
     var toolkit: Toolkit?
         get() = Toolkit.of(toolkitKey)
         set(value) {
             if (value?.key == toolkitKey) return
+            if (toolkitKey != null) speeds.clear()
             toolkitKey = value?.key
             changed = true
         }

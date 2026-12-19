@@ -209,6 +209,11 @@ class NativeFrames private constructor(
         return profile(frame, columns, ScrollMeter.acrossStep(height), out)
     }
 
+    override fun pixels(fb: Framebuffer, out: ByteArray): Boolean {
+        if (updating || frame == 0L || width != fb.width || height != fb.height) return false
+        return copyPixels(frame, out)
+    }
+
     companion object {
         /** A [NativeFrames] reading [socket], or null where it can't run (the caller checks for Android 10). */
         fun open(socket: LocalSocket, frameRate: Int): NativeFrames? {
@@ -239,6 +244,7 @@ class NativeFrames private constructor(
         }
 
         @JvmStatic private external fun profile(frame: Long, columns: Boolean, step: Int, out: IntArray): Boolean
+        @JvmStatic private external fun copyPixels(frame: Long, out: ByteArray): Boolean
         @JvmStatic private external fun errors(
             before: IntArray, after: IntArray, lines: Int, top: Int, bottom: Int, bands: Int, cap: Int,
             sign: Int, min: Int, max: Int, step: Int, out: FloatArray,

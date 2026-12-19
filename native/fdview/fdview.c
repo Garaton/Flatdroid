@@ -239,6 +239,16 @@ JNIEXPORT jboolean JNICALL FN(profile)(JNIEnv *env, jclass cls, jlong handle, jb
     return sums != NULL;
 }
 
+/* The frame's pixels into [out] (its whole size), for debug builds' scroll recordings. False when out is too small. */
+JNIEXPORT jboolean JNICALL FN(copyPixels)(JNIEnv *env, jclass cls, jlong handle, jbyteArray out) {
+    (void)cls;
+    struct frame *f = FRAME(handle);
+    jsize size = f->width * f->height * BYTES_PER_PIXEL;
+    if (f->pixels == NULL || (*env)->GetArrayLength(env, out) < size) return JNI_FALSE;
+    (*env)->SetByteArrayRegion(env, out, 0, size, (const jbyte *)f->pixels);
+    return JNI_TRUE;
+}
+
 /*
  * As ScrollMeter's search ([scroll_errors]): [before] and [after] are profiles of [lines] lines,
  * [out] gets one value for each move from [min] to [max]. False when the arguments don't fit them.

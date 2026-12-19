@@ -11,6 +11,7 @@ import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.session.HiddenPause
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.util.debug.DebugLog
+import com.garathon.flatdroid.util.debug.ScrollRecorder
 import com.garathon.flatdroid.viewer.clipboard.ClipboardImageProvider
 import com.garathon.flatdroid.viewer.clipboard.ClipboardImages
 import com.garathon.flatdroid.viewer.frames.FrameDrawer
@@ -140,13 +141,25 @@ object ViewerConnection {
         // Speeds kept in the cache before each app had its own file: dropped, learnt again.
         for (old in OLD_SCROLL_SPEEDS) File(cacheDir, old).delete()
         scrollFile = appId?.let { ScrollFile(AppData.scrollFile(context, it), scrollWorker) }
+        scrollRecorder = ScrollRecorder.create(
+            cacheDir,
+            size = { display?.framebuffer?.let { it.width to it.height } },
+            pointer = { pointerX to pointerY },
+            pixels = { out, lock ->
+                val display = display
+                val frames = frames
+                if (display == null || frames == null) false
+                else if (lock) synchronized(display.frameLock) { frames.pixels(display.framebuffer, out) }
+                else frames.pixels(display.framebuffer, out)
+            },
+        )
         speedDisplay = if (!wayland) "x11" else if (xwayland) "xwayland" else "wayland"
         toolkit = scrollFile?.toolkit
         speed = loadSpeed(across = false)
         speedAcross = loadSpeed(across = true)
         startFromToolkit()
-        // The first look once the app has had time to load its libraries.
-        toolkitTried = android.os.SystemClock.uptimeMillis() - TOOLKIT_RETRY_MS + TOOLKIT_FIRST_MS
+        // The look once the app has had time to load its libraries.
+        toolkitFrom = android.os.SystemClock.uptimeMillis() + TOOLKIT_FIRST_MS
         // The client a copy or a text field came through, so one from a connection already closed is dropped.
         var copiesFrom: WaylandClient? = null
         val input = waylandSocket?.let { socket ->
@@ -590,7 +603,11 @@ object ViewerConnection {
         ready = { units -> units >= ScrollMeter.MIN_STEPS || units * scrollUnit(across) >= MIN_MEASURED_TRAVEL },
         perNotch = { typicalUnit * ScrollSpeed.PLAUSIBLE },
         measured = { result, profileNanos -> scrollMeasured(across, result, profileNanos) },
+        recorders = { scrollRecorder },
     )
+
+    /** Debug builds: measured drags without a value kept to look at ([ScrollRecorder]), from the session's start. */
+    private var scrollRecorder: ScrollRecorder? = null
 
     /**
      * Brings both speeds up to the frame as it is now (its orientation and size, the session's
@@ -622,31 +639,42 @@ object ViewerConnection {
         }
     }
 
-    // The app's toolkit, once read ([Toolkit]): kept with its speeds, read once per app.
+    // The app's toolkit ([Toolkit]): kept with its speeds, until read again once a session.
     private var toolkit: Toolkit? = null
-    private var toolkitTried = 0L
-    private var toolkitReading = false
+    private var toolkitFrom = 0L
+    private var toolkitRead = false
 
-    /** Reads the app's toolkit if not known and not read lately (its libraries may load late). Main thread. */
+    /**
+     * Reads the app's toolkit, once a session, at the first touch from [TOOLKIT_FIRST_MS] on (its
+     * libraries may load late): an update may have changed it. Not recognised, the one kept stays (the
+     * read may have found no processes). Main thread.
+     */
     private fun findToolkit() {
         val file = scrollFile ?: return
-        val now = android.os.SystemClock.uptimeMillis()
-        if (toolkit != null || toolkitReading || now - toolkitTried < TOOLKIT_RETRY_MS) return
-        toolkitReading = true
-        toolkitTried = now
+        if (toolkitRead || android.os.SystemClock.uptimeMillis() < toolkitFrom) return
+        toolkitRead = true
         scrollWorker.execute {
             val t0 = System.nanoTime()
             val found = runCatching { Toolkit.ofRunningApp() }.getOrNull()
             val tookMs = (System.nanoTime() - t0) / 1_000_000
             main.post {
-                toolkitReading = false
                 if (scrollFile !== file) return@post
                 DebugLog.i { "Viewer: toolkit ${found?.key ?: "not recognised"} (read in $tookMs ms)" }
-                if (found != null) {
-                    toolkit = found
-                    file.toolkit = found
-                    startFromToolkit()
+                if (found == null || found == toolkit) return@post
+                val replaced = toolkit != null
+                toolkit = found
+                file.toolkit = found
+                if (replaced) {
+                    // The speeds learnt with the old toolkit are gone: start again from the new one's.
+                    DebugLog.i { "Viewer: the app's toolkit changed: its scroll speeds are learnt again" }
+                    learnDown.cancel()
+                    learnAcross.cancel()
+                    speed = loadSpeed(across = false)
+                    speedAcross = loadSpeed(across = true)
+                    prepareScroll()
+                    sink?.scrollSpeedChanged()
                 }
+                startFromToolkit()
             }
         }
     }
@@ -763,9 +791,8 @@ object ViewerConnection {
      * counts, a failure too ([ScrollSpeed.MAX_FAILURES]).
      */
     private const val MIN_MEASURED_TRAVEL = 32f
-    /** The toolkit is read this long after the viewer opens, then at most this often until found. */
+    /** The toolkit is read at the first touch this long after the viewer opens. */
     private const val TOOLKIT_FIRST_MS = 5_000L
-    private const val TOOLKIT_RETRY_MS = 15_000L
 
     /**
      * What a wheel notch typically scrolls, in the app's pixels. Measured: a terminal about 45

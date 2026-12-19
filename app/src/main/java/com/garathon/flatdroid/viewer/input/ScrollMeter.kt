@@ -35,12 +35,20 @@ object ScrollMeter {
      */
     private const val COARSE_ROWS = 4
     private const val COARSE_LINES = 256
+    /** [shiftWithout] leaves out bands differing more than this many times the bands' median at the best move. */
+    private const val OUTLIER = 3f
+    /** [shiftWithout] leaves out at most this share of the bands that scroll. */
+    private const val MAX_LEFT_OUT = 0.25f
+    /** A band that changed this share of the lines beyond where the others did doesn't move with them ([shiftWithout]). */
+    private const val STRAY_SHARE = 0.05f
     /**
      * A sideways profile sums every this many rows of a frame [ACROSS_ROWS] tall, more in a taller
      * one ([acrossStep]): the content moves along the rows, so the rows left out are the same in
      * every frame, and a move is still found to the column.
      */
     private const val ACROSS_ROWS = 512
+    /** At most this share of the lines differing is something drawn over still content ([drawnOver]). */
+    private const val DRAWN_OVER = 0.1f
     /** A profile varying less than this share of its level is blank ([blank]). */
     private const val BLANK = 0.008f
     /** Frames differing less than this share of their level are the same frame (nothing scrolled, a cursor blinked). */
@@ -141,6 +149,22 @@ object ScrollMeter {
     }
 
     /**
+     * Only a few of the lines differ ([DRAWN_OVER] at most): something was drawn over content that
+     * stayed (a tooltip, a lit link), as a move of even one line changes nearly every line.
+     */
+    fun drawnOver(before: IntArray, after: IntArray, rows: Int): Boolean {
+        var differ = 0
+        for (y in 0 until rows) {
+            val at = y * BANDS
+            for (band in 0 until BANDS) if (before[at + band] != after[at + band]) {
+                differ++
+                break
+            }
+        }
+        return differ <= rows * DRAWN_OVER
+    }
+
+    /**
      * Either frame is nearly the same all over where the content scrolls ([Area]): a blank page,
      * nothing to follow (as after scrolling past the last lines).
      */
@@ -160,30 +184,35 @@ object ScrollMeter {
      * Only the part that scrolls is compared ([Area]). First every move on every fourth row; then, on
      * every row, around the best and around the best other match.
      */
-    fun shift(before: IntArray, after: IntArray, rows: Int, up: Boolean, min: Int, max: Int, fit: Boolean = false): Int? {
-        val area = Area.of(before, after, rows)
-        // A move beyond what can line up may have happened: a match below it would be a wrong one
-        // (lines further on that look alike), so no answer.
-        val limit = ((area.bottom - area.top) * MAX_MOVE).toInt()
-        val top = if (fit) minOf(max, limit) else max
-        if (top > limit || min > top) return null
-        val sign = if (up) -1 else 1
-        val errors = area.errors(sign, min, top, maxOf(COARSE_ROWS, rows / COARSE_LINES))
-        var best = 0
-        for (k in errors.indices) if (errors[k] < errors[best]) best = k
-        // The best's own dip (the difference rising either way from it) is the same match, a line
-        // or a column off; another match lies beyond it.
-        var left = best
-        while (left > 0 && errors[left - 1] >= errors[left]) left--
-        var right = best
-        while (right < errors.size - 1 && errors[right + 1] >= errors[right]) right++
-        var other = -1
-        for (k in errors.indices) if ((k < left || k > right) && (other < 0 || errors[k] < errors[other])) other = k
-        val (move, error) = area.refine(sign, min + best, min, top)
-        // Clearly the best: another move lining up nearly as well (a line further on) leaves it in doubt.
-        val against = if (other < 0) area.errors(sign, 0, 0)[0] else area.refine(sign, min + other, min, top).second
-        // And close in itself: a wrong move lines up about as badly as the content varies.
-        return if (error <= MATCH * against && against > 0f && error <= FIT * area.cap) sign * move else null
+    fun shift(before: IntArray, after: IntArray, rows: Int, up: Boolean, min: Int, max: Int, fit: Boolean = false): Int? =
+        Area.of(before, after, rows).shift(up, min, max, fit)
+
+    /**
+     * [shift] without the bands that don't move with the rest, at most [MAX_LEFT_OUT] of them, as
+     * an item an app lit under the pointer is in a sideways profile, or a still sidebar whose focus
+     * changed: first those that changed where the others stayed the same (the sidebar, which would
+     * otherwise count as content, in every band), then those that line up far worse than the rest
+     * at the best move ([OUTLIER]). What is left must line up as [shift] asks. Null as well when no
+     * band stands out. For confirming a move [shift] didn't: the search runs about three times more.
+     */
+    fun shiftWithout(before: IntArray, after: IntArray, rows: Int, up: Boolean, min: Int, max: Int, fit: Boolean = false): Int? {
+        val whole = Area.of(before, after, rows)
+        val active = (0 until BANDS).filter { whole.bands[it] }
+        val most = (active.size * MAX_LEFT_OUT).toInt()
+        if (most == 0) return null
+        val stray = Area.stray(before, after, rows, active, most)
+        val area = if (stray.isEmpty()) whole else Area.of(before, after, rows, stray)
+        val left = most - stray.size
+        val worse = if (left == 0) emptyList() else {
+            val (from, to) = area.range(min, max, fit) ?: return null
+            val sign = if (up) -1 else 1
+            val best = area.best(sign, from, to)
+            val each = active.filter { it !in stray }.associateWith { area.only(it).errors(sign, best, best)[0] }
+            val middle = median(each.values.toList())
+            each.filter { it.value > OUTLIER * middle }.entries.sortedByDescending { it.value }.take(left).map { it.key }
+        }
+        if (stray.isEmpty() && worse.isEmpty()) return null
+        return area.without(worse).shift(up, min, max, fit)
     }
 
     /**
@@ -198,7 +227,8 @@ object ScrollMeter {
         private val lines: Int,
         val top: Int,
         val bottom: Int,
-        private val bands: BooleanArray,
+        val bands: BooleanArray,
+        private val capOf: Area? = null,
     ) {
         /** [bands] as bits, for [search]. */
         private val mask = bands.foldIndexed(0) { i, m, on -> if (on) m or (1 shl i) else m }
@@ -207,7 +237,54 @@ object ScrollMeter {
          * something thin that stays put while the content moves (a scrollbar, a text cursor: a
          * whole column in a sideways profile) otherwise outweighs everything that lines up.
          */
-        val cap: Float by lazy { contrast().first }
+        val cap: Float by lazy { capOf?.cap ?: contrast().first }
+
+        /** The same area in [band] alone, with this one's [cap]. */
+        fun only(band: Int) = Area(before, after, lines, top, bottom, BooleanArray(BANDS) { it == band }, this)
+
+        /** The same area without [out]'s bands. */
+        fun without(out: List<Int>) = Area(before, after, lines, top, bottom, BooleanArray(BANDS) { bands[it] && it !in out })
+
+        /**
+         * The moves [shift] looks at, [min] to [max] ([fit]: cut to what can line up); null when a
+         * move beyond what can line up may have happened: a match below it would be a wrong one
+         * (lines further on that look alike).
+         */
+        fun range(min: Int, max: Int, fit: Boolean): Pair<Int, Int>? {
+            val limit = ((bottom - top) * MAX_MOVE).toInt()
+            val to = if (fit) minOf(max, limit) else max
+            return if (to > limit || min > to) null else min to to
+        }
+
+        /** The move from [min] to [max] (each [sign]ed) that lines up best: on every few rows, then on every row around it. */
+        fun best(sign: Int, min: Int, max: Int): Int {
+            val errors = errors(sign, min, max, maxOf(COARSE_ROWS, lines / COARSE_LINES))
+            var best = 0
+            for (k in errors.indices) if (errors[k] < errors[best]) best = k
+            return refine(sign, min + best, min, max).first
+        }
+
+        /** [ScrollMeter.shift] within this area. */
+        fun shift(up: Boolean, min: Int, max: Int, fit: Boolean): Int? {
+            val (from, top) = range(min, max, fit) ?: return null
+            val sign = if (up) -1 else 1
+            val errors = errors(sign, from, top, maxOf(COARSE_ROWS, lines / COARSE_LINES))
+            var best = 0
+            for (k in errors.indices) if (errors[k] < errors[best]) best = k
+            // The best's own dip (the difference rising either way from it) is the same match, a line
+            // or a column off; another match lies beyond it.
+            var left = best
+            while (left > 0 && errors[left - 1] >= errors[left]) left--
+            var right = best
+            while (right < errors.size - 1 && errors[right + 1] >= errors[right]) right++
+            var other = -1
+            for (k in errors.indices) if ((k < left || k > right) && (other < 0 || errors[k] < errors[other])) other = k
+            val (move, error) = refine(sign, from + best, from, top)
+            // Clearly the best: another move lining up nearly as well (a line further on) leaves it in doubt.
+            val against = if (other < 0) errors(sign, 0, 0)[0] else refine(sign, from + other, from, top).second
+            // And close in itself: a wrong move lines up about as badly as the content varies.
+            return if (error <= MATCH * against && against > 0f && error <= FIT * cap) sign * move else null
+        }
 
         /**
          * How much the frame after differs from the one before moved by each of [sign] * [min] to
@@ -257,14 +334,30 @@ object ScrollMeter {
         }
 
         companion object {
-            fun of(before: IntArray, after: IntArray, rows: Int): Area {
-                fun same(y: Int) = (0 until BANDS).all { before[y * BANDS + it] == after[y * BANDS + it] }
+            /** The area of [before] and [after] ([rows] lines), the bands in [out] left out. */
+            fun of(before: IntArray, after: IntArray, rows: Int, out: List<Int> = emptyList()): Area {
+                fun same(y: Int) = (0 until BANDS).all { it in out || before[y * BANDS + it] == after[y * BANDS + it] }
                 var top = 0
                 while (top < rows && same(top)) top++
                 var bottom = rows
                 while (bottom > top && same(bottom - 1)) bottom--
-                val bands = BooleanArray(BANDS) { band -> (top until bottom).any { before[it * BANDS + band] != after[it * BANDS + band] } }
+                val bands = BooleanArray(BANDS) { band -> band !in out && (top until bottom).any { before[it * BANDS + band] != after[it * BANDS + band] } }
                 return Area(before, after, rows, top, bottom, bands)
+            }
+
+            /**
+             * Of [active]'s bands, at most [most] that changed well beyond where the others did (lines
+             * the others kept the same at either end, more than [STRAY_SHARE] of them), farthest first.
+             */
+            fun stray(before: IntArray, after: IntArray, rows: Int, active: List<Int>, most: Int): List<Int> {
+                fun differs(y: Int, band: Int) = before[y * BANDS + band] != after[y * BANDS + band]
+                val tops = active.associateWith { band -> (0 until rows).firstOrNull { differs(it, band) } ?: rows }
+                val bottoms = active.associateWith { band -> (rows - 1 downTo 0).firstOrNull { differs(it, band) }?.plus(1) ?: 0 }
+                val top = median(tops.values.map(Int::toFloat))
+                val bottom = median(bottoms.values.map(Int::toFloat))
+                val beyond = (rows * STRAY_SHARE).toInt()
+                return active.map { it to maxOf(top - tops.getValue(it), bottoms.getValue(it) - bottom) }
+                    .filter { it.second > beyond }.sortedByDescending { it.second }.take(most).map { it.first }
             }
         }
     }
