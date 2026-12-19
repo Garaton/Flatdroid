@@ -187,6 +187,18 @@ class TouchGesturesTest {
     }
 
     @Test
+    fun aHairBackNearHalfAStepSendsNoNotchBackOnlyAWholeStepDoes() {
+        touch.down(100f, 500f)
+        touch.move(100f, 480f) // scrolling starts here
+        touch.move(100f, 450f) // 30 px up: past half a step, one notch down
+        touch.move(100f, 457f) // 7 px back: under half a step now, but no notch back
+        touch.move(100f, 452f)
+        touch.move(100f, 481f) // back a whole step from the notch: one notch up
+        touch.up(100f, 481f)
+        assertEquals(listOf("scroll 100,500 down 1 right 0", "scroll 100,500 down -1 right 0"), out.events)
+    }
+
+    @Test
     fun sidewaysHasAStepOfItsOwn() {
         touch.scrollStepAcross = 25f
         touch.down(500f, 500f)

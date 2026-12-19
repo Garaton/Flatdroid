@@ -5,6 +5,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -223,6 +224,22 @@ class ScrollChainTest {
         chain.frame(tooltip(20.0), 32 * ms) // shown as the content stops
         chain.frame(screen(20.0), 300 * ms) // and hidden
         assertEquals(20, chain.finish().moved)
+    }
+
+    @Test
+    fun anAppMovingInStepsOfSeveralNotchesIsMeasuredThroughItsMoves() {
+        // 30 lines a step for each 10 notches, its frames read a little after; the last notches add up to no step.
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        var sent = 0
+        for (tick in 1..34) {
+            chain.notch(2, tick * 16 * ms)
+            sent += 2
+            if (tick % 3 == 0) chain.frame(screen(sent / 10 * 30.0), tick * 16 * ms + 5 * ms)
+        }
+        chain.frame(screen(sent / 10 * 30.0), 900 * ms)
+        val result = chain.finish()
+        val perNotch = result.moved!!.toFloat() / result.units
+        assertTrue("$perNotch", abs(perNotch - 3f) <= 0.15f)
     }
 
     @Test

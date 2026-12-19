@@ -1,8 +1,11 @@
 package com.garathon.flatdroid.viewer.input
 
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /** What touch gestures do to the remote pointer; coordinates are the screen's (the view's). */
 interface PointerOutput {
@@ -79,6 +82,9 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
     private var scrollY = 0f
     private var sentDown = 0
     private var sentRight = 0
+    /** The way of the last notch sent down and across (signed), for [notches]. */
+    private var wayDown = 0
+    private var wayRight = 0
     private var lastX = 0f
     private var lastY = 0f
     /** Where the finger lifted from a scroll: the pointer goes there when the scroll has ended. */
@@ -113,6 +119,7 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
         following = pointerFollowsScroll
         scrollX = 0f; scrollY = 0f
         sentDown = 0; sentRight = 0
+        wayDown = 0; wayRight = 0
         if (!steering) output.hover(x, y)
     }
 
@@ -173,16 +180,31 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
 
     /**
      * Content follows the finger (moving up scrolls down): as many notches as the travel since
-     * scrolling started is worth, to the nearest one, less those already sent.
+     * scrolling started is worth, to the nearest one, less those already sent ([notches]).
      */
     private fun sendNotches(x: Float, y: Float) {
-        val down = ((scrollY - y) / stepDown).roundToInt() - sentDown
-        val right = ((scrollX - x) / stepAcross).roundToInt() - sentRight
+        val down = notches((scrollY - y) / stepDown, sentDown, wayDown)
+        val right = notches((scrollX - x) / stepAcross, sentRight, wayRight)
         if (down != 0 || right != 0) {
             output.scroll(atX, atY, down, right)
             sentDown += down
             sentRight += right
+            if (down != 0) wayDown = down.sign
+            if (right != 0) wayRight = right.sign
         }
+    }
+
+    /**
+     * The notches to send for a travel worth [steps], [sent] sent already, the last of them
+     * [way]: to the nearest step, but back against [way] only by a whole one. Android predicts a
+     * touch's position to the screen's refresh, and the next one can land a hair behind it: near
+     * half a step, that sent a notch back and forth (content jumping back by a step, a drag that
+     * looked turned back to its measuring).
+     */
+    private fun notches(steps: Float, sent: Int, way: Int): Int = when {
+        way > 0 && steps < sent -> ceil(steps).toInt() - sent
+        way < 0 && steps > sent -> floor(steps).toInt() - sent
+        else -> steps.roundToInt() - sent
     }
 
     /** A drag's scroll, and its fling, have ended (the app was told): the pointer goes to where the finger lifted. */

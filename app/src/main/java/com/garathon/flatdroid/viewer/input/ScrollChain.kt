@@ -208,11 +208,14 @@ class ScrollChain(
             // Notches went on after the content had stopped: it had reached its end, maybe partway through the last move.
             // The app's lag counts: one that animates its scroll moves on well after the notch it answers.
             lastNotchAt + maxOf(0L, firstMoveAt - firstNotchAt) - lastMoveAt > EDGE_NANOS ->
-                before?.let { partial(moveTimes.lastIndex - 1, it) } ?: skipped("the content stopped before the notches")
+                steps(atEnd = true)?.let { (units, moved) -> Result(units, moved, null, null, frames, searchNanos, wide) }
+                    ?: before?.let { partial(moveTimes.lastIndex - 1, it) } ?: skipped("the content stopped before the notches")
             else -> {
                 val whole = whole()
                 val halves = halves(units)
-                if (whole == null && halves == null) settled() ?: failed()
+                if (whole == null && halves == null) {
+                    settled() ?: steps()?.let { (units, moved) -> Result(units, moved, null, null, frames, searchNanos, wide) } ?: failed()
+                }
                 else Result(units, whole ?: moved, null, halves, frames, searchNanos, wide, whole != null)
             }
         }
@@ -224,6 +227,9 @@ class ScrollChain(
      * short to be sure or not confirmed.
      */
     private fun partial(index: Int, frame: IntArray): Result? {
+        // An app moving in steps: its lag is mostly the notches its first step took, so only its moves tell.
+        steps(upTo = index)?.let { (units, moved) -> return Result(units, moved, null, null, frames, searchNanos, wide, partial = true) }
+        if (inSteps(index)) return null
         // The notches sent by then follow from when the content started: unknown, a few notches off.
         if (index < 1 || firstMoveAt == Long.MIN_VALUE || startUnknown) return null
         val lag = maxOf(0L, firstMoveAt - firstNotchAt)
@@ -235,6 +241,53 @@ class ScrollChain(
         val halves = halves(units, movedThen, lag)
         if (whole == null && halves == null) return null
         return Result(units, whole ?: movedThen, null, halves, frames, searchNanos, wide, whole != null, partial = true)
+    }
+
+    /**
+     * An app that moves in steps of several notches ([STEP_NOTCHES] or more sent between its moves,
+     * the median; a GTK2 app on an X server), from its first move to the one at [upTo]: a line
+     * fitted through the notches sent by each move against what it had moved by then (the lag
+     * before each move is the same, so it drops out; the frames' timing spreads them a few notches
+     * either way), as the notches and the lines between those moves. Such an app's drags are too
+     * long to confirm by their ends, its halves each end partway through a step, and its lag is
+     * mostly the notches its first step took. Null when too short, or when the lines through each
+     * half of the moves differ more than [STEPS_AGREE] (the speed changed). It also stops when the
+     * last notches don't add up to a step, not only at the content's end: with [atEnd], null unless
+     * the notches sent after the last move could have moved it less than its usual move.
+     */
+    /** The content moved once per [STEP_NOTCHES] or more (the median) up to the move at [upTo] ([steps]). */
+    private fun inSteps(upTo: Int): Boolean {
+        if (upTo < 2) return false
+        fun sentBy(at: Long) = notchTimes.indexOfLast { it <= at }.let { if (it < 0) 0 else notchCounts[it] }
+        val sent = moveTimes.subList(1, upTo + 1).map(::sentBy)
+        return ScrollMeter.median(sent.zipWithNext { a, b -> (b - a).toFloat() }) >= STEP_NOTCHES
+    }
+
+    private fun steps(atEnd: Boolean = false, upTo: Int = moveTimes.lastIndex): Pair<Int, Int>? {
+        // Index 0 is the start, not a move.
+        if (upTo < STEPS_MIN_MOVES) return null
+        fun sentBy(at: Long) = notchTimes.indexOfLast { it <= at }.let { if (it < 0) 0 else notchCounts[it] }
+        val sent = moveTimes.subList(1, upTo + 1).map { sentBy(it).toDouble() }
+        val counts = moveCounts.subList(1, upTo + 1).map(Int::toDouble)
+        if (!inSteps(upTo)) return null
+        val lines = moveCounts[upTo] - moveCounts[1]
+        if (sent.last() - sent.first() < PARTIAL_MIN_NOTCHES || lines < MIN_HALF_LINES) return null
+        // The least-squares line's slope through moves [from] until [to].
+        fun slope(from: Int, to: Int): Double {
+            val meanSent = (from until to).sumOf { sent[it] } / (to - from)
+            val meanCount = (from until to).sumOf { counts[it] } / (to - from)
+            val spread = (from until to).sumOf { (sent[it] - meanSent) * (sent[it] - meanSent) }
+            return if (spread <= 0.0) 0.0 else (from until to).sumOf { (sent[it] - meanSent) * (counts[it] - meanCount) } / spread
+        }
+        val perNotch = slope(0, sent.size)
+        val a = slope(0, sent.size / 2)
+        val b = slope(sent.size / 2, sent.size)
+        if (perNotch <= 0.0 || a <= 0.0 || b <= 0.0 || abs(a - b) > STEPS_AGREE * (a + b) / 2) return null
+        if (atEnd) {
+            val usual = ScrollMeter.median(counts.zipWithNext { a, b -> (b - a).toFloat() })
+            if ((abs(notches) - sent.last()) * perNotch >= usual) return null
+        }
+        return (lines / perNotch).roundToInt() to lines
     }
 
     /**
@@ -316,6 +369,15 @@ class ScrollChain(
         const val MIN_HALF_LINES = 60
         /** A drag counted only up to a frame before its end ([partial]) had at least this many notches by then. */
         const val PARTIAL_MIN_NOTCHES = 8
+        /** An app moving once per this many notches or more moves in steps ([steps]). */
+        private const val STEP_NOTCHES = 6f
+        /** A line through fewer moves than this tells too little ([steps]). */
+        private const val STEPS_MIN_MOVES = 6
+        /**
+         * The lines through each half of the moves agree within this share ([steps]): wider than
+         * [HALVES_AGREE], as the frames' timing spreads moves of several notches each by a few notches.
+         */
+        private const val STEPS_AGREE = 0.2
         /** Halves agreeing within this share of their average count twice. */
         const val HALVES_AGREE = 0.05f
         private const val NO_MATCH = "no match"
