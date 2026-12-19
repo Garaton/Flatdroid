@@ -1,0 +1,257 @@
+package com.garathon.flatdroid.viewer.input
+
+import android.os.Handler
+import com.garathon.flatdroid.util.debug.DebugLog
+import java.util.concurrent.Executor
+import kotlin.math.abs
+
+/**
+ * Measures drags one way (down, or [across]: rows or columns) for an app's scroll speed
+ * ([ScrollSpeed]), frame to frame ([ScrollChain]). A drag's first notch asks [decide] whether to
+ * measure it and takes the frame as it is (main thread). Every frame read after that is profiled
+ * on the thread that read it, before it is shown, once the drag's notches are [ready] to count (a
+ * drag down that wiggles sideways profiles nothing sideways), and the search runs on [worker], so
+ * neither the main thread nor the reading waits for it. A notch moves the content at most
+ * [perNotch] lines ([ScrollChain]). The drag is measured once the content is still: the
+ * app answered the last notch and no frame changed for twice the longest gap between the drag's
+ * changes ([MIN_QUIET_MS] to [MAX_QUIET_MS]: an app animating its scroll slowly draws fewer
+ * frames), or the app answered nothing for [NO_ANSWER_MS], at most [MAX_SETTLE_MS] after the
+ * last notch. [measured] gets the drag's [ScrollChain.Result] on the main thread, with the time
+ * its frames took to profile (nanoseconds, for the log).
+ *
+ * [profile]: the current frame's profile of the given lines into the array, false when there is
+ * no whole frame of that size to read now; its last argument says whether to take the frame's
+ * lock (the main thread does, the reading thread writes the frame itself).
+ */
+class ScrollLearner(
+    private val across: Boolean,
+    private val main: Handler,
+    private val worker: Executor,
+    private val lines: () -> Int,
+    private val profile: (out: IntArray, across: Boolean, lines: Int, lock: Boolean) -> Boolean,
+    private val decide: () -> Boolean,
+    private val ready: (units: Int) -> Boolean,
+    private val perNotch: () -> Float,
+    private val measured: (ScrollChain.Result, Long) -> Unit,
+) {
+    private sealed class Event(val generation: Int) {
+        class Start(generation: Int, val lines: Int, val baseline: IntArray, val at: Long, val perNotch: Float) : Event(generation)
+        class Notch(generation: Int, val count: Int, val at: Long) : Event(generation)
+        class Frame(generation: Int, var profile: IntArray, var at: Long, var late: Boolean) : Event(generation)
+        class Broken(generation: Int, val reason: String) : Event(generation)
+        class Finish(generation: Int) : Event(generation)
+    }
+
+    // Main thread: the drag.
+    private var dragging = false
+    private var wanted = false
+    private val settle = Runnable { finish() }
+    /** When the last notch was sent (nanoseconds). */
+    private var lastNotchAt = 0L
+    /** The measured drag's notches so far (signed). */
+    private var units = 0
+
+    // Main thread and the reading thread: what is measured now.
+    @Volatile private var generation = 0
+    /** While measuring: the lines a frame's profile has. 0 otherwise. */
+    @Volatile private var measuring = 0
+    /** While measuring: frames are profiled ([ready]); else passed over, and the next one profiled is [late]. */
+    @Volatile private var profiling = false
+    /** Reading thread: frames were passed over since the drag started. */
+    @Volatile private var passedOver = false
+
+    // Every thread, under [lock]: what waits for the worker, and arrays to reuse.
+    private val lock = Any()
+    private val events = ArrayDeque<Event>()
+    private val spare = ArrayDeque<IntArray>()
+    private var frames = 0
+    private var draining = false
+
+    /** Written by the worker: when the measured drag's frames last changed, and the longest gap between changes (nanoseconds). */
+    @Volatile private var changedAt = 0L
+    @Volatile private var longestGap = 0L
+
+    // Worker.
+    private var chain: ScrollChain? = null
+    private var chainGeneration = -1
+    private var profileNanos = 0L
+
+    /** Main thread: [count] notches sent this way (signed). */
+    fun sent(count: Int) {
+        if (count == 0) return
+        if (!dragging) {
+            dragging = true
+            wanted = decide()
+        }
+        if (wanted && measuring == 0) {
+            start(count)
+        } else if (measuring != 0) {
+            post(Event.Notch(generation, count, System.nanoTime()))
+            units += count
+            if (!profiling && ready(abs(units))) profiling = true
+        }
+        lastNotchAt = System.nanoTime()
+        main.removeCallbacks(settle)
+        main.postDelayed(settle, if (measuring != 0) CHECK_MS else IDLE_MS)
+    }
+
+    /** From the frame as it is now; the notch goes in before any frame can (the reading thread waits for [measuring]). */
+    private fun start(count: Int) {
+        val lines = lines()
+        if (lines <= 0) return
+        val baseline = take(lines * ScrollMeter.BANDS)
+        val at = System.nanoTime()
+        if (!profile(baseline, across, lines, true)) return give(baseline) // an update is being read: the next notch tries again
+        val generation = ++generation
+        synchronized(lock) { profileNanos = 0L }
+        post(Event.Start(generation, lines, baseline, at, perNotch()))
+        post(Event.Notch(generation, count, at))
+        units = count
+        profiling = ready(abs(count))
+        passedOver = false
+        measuring = lines
+    }
+
+    /** Main thread: the drag ended; measured once the content is still. */
+    private fun finish() {
+        if (measuring != 0) {
+            val now = System.nanoTime()
+            val behind = synchronized(lock) { frames > 0 }
+            val quiet = (2 * longestGap).coerceIn(MIN_QUIET_MS * MS, MAX_QUIET_MS * MS)
+            val answered = changedAt > lastNotchAt
+            val still = !behind && ((answered && now - changedAt >= quiet) || now - lastNotchAt >= NO_ANSWER_MS * MS)
+            if (!still && now - lastNotchAt < MAX_SETTLE_MS * MS) {
+                main.postDelayed(settle, CHECK_MS)
+                return
+            }
+        }
+        dragging = false
+        wanted = false
+        if (measuring == 0) return
+        measuring = 0
+        post(Event.Finish(generation))
+    }
+
+    /** Main thread: the connection closed; a drag being measured is dropped. */
+    fun cancel() {
+        main.removeCallbacks(settle)
+        dragging = false
+        wanted = false
+        measuring = 0
+        profiling = false
+        generation++
+    }
+
+    /** The reading thread: an update was read, and isn't shown yet. */
+    fun frameRead() {
+        val lines = measuring
+        if (lines == 0) return
+        if (!profiling) {
+            passedOver = true
+            return
+        }
+        val late = passedOver
+        passedOver = false
+        val generation = generation
+        val out = take(lines * ScrollMeter.BANDS)
+        val t0 = System.nanoTime()
+        if (!profile(out, across, lines, false)) {
+            give(out)
+            return post(Event.Broken(generation, "the frame was resized"))
+        }
+        val at = System.nanoTime()
+        synchronized(lock) { profileNanos += at - t0 }
+        post(Event.Frame(generation, out, at, late))
+    }
+
+    private fun post(event: Event) {
+        val start = synchronized(lock) {
+            if (event is Event.Frame && frames >= MAX_WAITING) {
+                // The worker is behind: the newest waiting frame gives way to this one (the next
+                // one is compared over the gap), so the last frame of a drag is always measured.
+                val newest = events.last { it is Event.Frame } as Event.Frame
+                if (newest.generation != event.generation) return spare.addLast(event.profile)
+                spare.addLast(newest.profile)
+                newest.profile = event.profile
+                newest.at = event.at
+                newest.late = newest.late || event.late
+                return
+            }
+            if (event is Event.Frame) frames++
+            events.addLast(event)
+            !draining.also { draining = true }
+        }
+        if (start) worker.execute(::drain)
+    }
+
+    private fun drain() {
+        while (true) {
+            val event = synchronized(lock) {
+                events.removeFirstOrNull().also {
+                    if (it == null) draining = false
+                    if (it is Event.Frame) frames--
+                }
+            } ?: return
+            try {
+                handle(event)
+            } catch (e: RuntimeException) {
+                chain = null
+                DebugLog.w { "Viewer: scroll measuring failed: $e" }
+            }
+        }
+    }
+
+    private fun handle(event: Event) {
+        if (event is Event.Start) {
+            chain = ScrollChain(event.lines, event.baseline, event.at, event.perNotch)
+            chainGeneration = event.generation
+            changedAt = event.at
+            longestGap = 0L
+            return
+        }
+        val chain = chain.takeIf { event.generation == chainGeneration }
+        when (event) {
+            is Event.Frame -> if (chain == null) give(event.profile) else {
+                chain.frame(event.profile, event.at, event.late)?.let(::give)
+                longestGap = chain.longestGap
+                changedAt = chain.changedAt
+            }
+            is Event.Notch -> chain?.notch(event.count, event.at)
+            is Event.Broken -> chain?.broken(event.reason)
+            is Event.Finish -> if (chain != null) {
+                this.chain = null
+                val result = chain.finish()
+                val profiling = synchronized(lock) { profileNanos }
+                main.post { measured(result, profiling) }
+            }
+            is Event.Start -> Unit
+        }
+    }
+
+    private fun take(size: Int): IntArray = synchronized(lock) {
+        while (spare.isNotEmpty()) spare.removeLast().takeIf { it.size == size }?.let { return it }
+        IntArray(size)
+    }
+
+    private fun give(array: IntArray) = synchronized(lock) {
+        if (spare.size < MAX_SPARE) spare.addLast(array)
+    }
+
+    companion object {
+        /** How often a measured drag looks whether the content is still. */
+        const val CHECK_MS = 50L
+        /** The least and most time without a changed frame that counts as still. */
+        const val MIN_QUIET_MS = 150L
+        const val MAX_QUIET_MS = 1_000L
+        /** A last notch the app hasn't answered by then moved nothing (the content was at its end). */
+        const val NO_ANSWER_MS = 1_000L
+        /** The longest wait after the last notch: content that never stops (a video) is measured as it is. */
+        const val MAX_SETTLE_MS = 3_000L
+        /** A drag that isn't measured has ended this long after its last notch. */
+        const val IDLE_MS = 300L
+        private const val MS = 1_000_000L
+        /** Frames waiting for the worker at most. */
+        private const val MAX_WAITING = 4
+        private const val MAX_SPARE = MAX_WAITING + 2
+    }
+}

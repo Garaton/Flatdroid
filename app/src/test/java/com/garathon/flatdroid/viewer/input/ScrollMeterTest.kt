@@ -51,20 +51,40 @@ class ScrollMeterTest {
         val out = IntArray(2 * ScrollMeter.BANDS)
         ScrollMeter.profile(pixels, stride, width, 2, out)
         assertEquals(0, out[0])
-        assertEquals((0 until 8).sum(), out[ScrollMeter.BANDS])
-        assertEquals((56 until 64).sum(), out[2 * ScrollMeter.BANDS - 1])
+        val per = width / ScrollMeter.BANDS
+        assertEquals((0 until per).sum(), out[ScrollMeter.BANDS])
+        assertEquals((width - per until width).sum(), out[2 * ScrollMeter.BANDS - 1])
     }
 
     @Test
     fun aColumnProfileSumsEachBandOfRows() {
-        val height = 16
+        val height = 2 * ScrollMeter.BANDS
         val pixels = ByteArray(height * stride)
         for (y in 0 until height) pixels[y * stride + 3 * 4 + 1] = y.toByte() // column 3
         val out = IntArray(width * ScrollMeter.BANDS)
         ScrollMeter.profile(pixels, stride, width, height, out, columns = true)
         assertEquals(0 + 1, out[3 * ScrollMeter.BANDS]) // rows 0 and 1
-        assertEquals(14 + 15, out[3 * ScrollMeter.BANDS + ScrollMeter.BANDS - 1])
+        assertEquals(height - 2 + height - 1, out[3 * ScrollMeter.BANDS + ScrollMeter.BANDS - 1])
         assertEquals(0, out[4 * ScrollMeter.BANDS])
+    }
+
+    @Test
+    fun aTallFramesColumnProfileTakesEveryOtherRowAndStillFindsTheColumn() {
+        val height = 1024
+        assertEquals(2, ScrollMeter.acrossStep(height))
+        fun sideways(first: Double): ByteArray {
+            val p = ByteArray(height * rows * 4)
+            for (y in 0 until height) for (x in 0 until rows) p[(y * rows + x) * 4 + 1] = (if (x < 20) 90 + x else text(first + x - 20, y % width)).toByte()
+            return p
+        }
+        fun columns(p: ByteArray) = IntArray(rows * ScrollMeter.BANDS).also { ScrollMeter.profile(p, rows * 4, rows, height, it, columns = true) }
+        val before = sideways(0.0)
+        val out = columns(before)
+        for (x in listOf(0, 57, rows - 1)) for (band in 0 until ScrollMeter.BANDS) {
+            val rowsOf = (0 until height).filter { it * ScrollMeter.BANDS / height == band && it % 2 == 0 }
+            assertEquals(rowsOf.sumOf { before[(it * rows + x) * 4 + 1].toInt() and 0xff }, out[x * ScrollMeter.BANDS + band])
+        }
+        assertEquals(-37, ScrollMeter.shift(out, columns(sideways(37.0)), rows, up = true, min = 10, max = 120))
     }
 
     @Test
@@ -183,10 +203,10 @@ class ScrollMeterTest {
     }
 
     @Test
-    fun theMedianLeavesTheNewestOutOfAnEvenCount() {
+    fun theMedianOfAnEvenCountIsTheMeanOfItsMiddle() {
         assertEquals(48f, ScrollMeter.median(listOf(48f)), 0f)
         assertEquals(48f, ScrollMeter.median(listOf(48f, 50f, 12f, 47f, 49f)), 1f)
-        // A second measurement alone doesn't move the first.
-        assertEquals(14f, ScrollMeter.median(listOf(14f, 1.2f)), 0f)
+        assertEquals(15f, ScrollMeter.median(listOf(14f, 16f)), 0f)
+        assertEquals(47.5f, ScrollMeter.median(listOf(48f, 50f, 12f, 47f)), 0f)
     }
 }

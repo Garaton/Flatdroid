@@ -206,22 +206,21 @@ class NativeFrames private constructor(
 
     override fun profile(fb: Framebuffer, out: IntArray, columns: Boolean): Boolean {
         if (updating || frame == 0L || width != fb.width || height != fb.height) return false
-        profile(frame, ScrollMeter.BANDS, columns, out)
-        return true
+        return profile(frame, columns, ScrollMeter.acrossStep(height), out)
     }
 
     companion object {
         /** A [NativeFrames] reading [socket], or null where it can't run (the caller checks for Android 10). */
         fun open(socket: LocalSocket, frameRate: Int): NativeFrames? {
             return runCatching {
-                System.loadLibrary("fdview")
+                load()
                 NativeFrames(ParcelFileDescriptor.dup(socket.fileDescriptor), frameRate)
             }.onFailure { DebugLog.w { "Viewer: no native frames: $it" } }.getOrNull()
         }
 
         /** A [NativeFrames] the compositor copies into ([share]), or null where it can't run. */
         fun shared(frameRate: Int): NativeFrames? = runCatching {
-            System.loadLibrary("fdview")
+            load()
             NativeFrames(null, frameRate)
         }.onFailure { DebugLog.w { "Viewer: no native frames: $it" } }.getOrNull()
 
@@ -233,7 +232,17 @@ class NativeFrames private constructor(
         @JvmStatic private external fun share(frame: Long, width: Int, height: Int, memfd: Boolean, bgra: Boolean): Int
         @JvmStatic private external fun readRect(fd: Int, frame: Long, x: Int, y: Int, width: Int, height: Int): Int
         @JvmStatic private external fun moveRect(frame: Long, sx: Int, sy: Int, x: Int, y: Int, width: Int, height: Int)
-        @JvmStatic private external fun profile(frame: Long, bands: Int, columns: Boolean, out: IntArray)
+        /** fdview, and its scroll search for [ScrollMeter] (7.5 times faster than Kotlin's on a Cortex-A53). */
+        private fun load() {
+            System.loadLibrary("fdview")
+            ScrollMeter.search = ScrollMeter.Search(::errors)
+        }
+
+        @JvmStatic private external fun profile(frame: Long, columns: Boolean, step: Int, out: IntArray): Boolean
+        @JvmStatic private external fun errors(
+            before: IntArray, after: IntArray, lines: Int, top: Int, bottom: Int, bands: Int, cap: Int,
+            sign: Int, min: Int, max: Int, step: Int, out: FloatArray,
+        ): Boolean
         @JvmStatic private external fun attach(frame: Long, surface: Surface?): Boolean
         @JvmStatic private external fun post(frame: Long, left: Int, top: Int, right: Int, bottom: Int)
     }

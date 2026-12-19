@@ -38,15 +38,10 @@ import com.garathon.flatdroid.viewer.input.MAX_TYPED
 import com.garathon.flatdroid.viewer.input.PointerOutput
 import com.garathon.flatdroid.viewer.input.TextBridge
 import com.garathon.flatdroid.viewer.input.TextField
-import com.garathon.flatdroid.viewer.input.ScrollMeter
-import com.garathon.flatdroid.viewer.input.ScrollSpeed
 import com.garathon.flatdroid.viewer.input.TouchGestures
 import com.garathon.flatdroid.viewer.input.ViewerKeys
 import com.garathon.flatdroid.viewer.protocol.Rfb
 import com.garathon.flatdroid.viewer.protocol.Display
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.round
@@ -244,21 +239,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private val config = ViewConfiguration.get(context)
     private val gestures = TouchGestures(this, config.scaledTouchSlop.toFloat(), ViewerConnection.WHEEL_NOTCH)
 
-    /** The connection's client, from the last frame: a scroll measurement reads its framebuffer. */
+    /** The connection's client, from the last frame. */
     private var client: Display? = null
-    /**
-     * While an app's scroll speed down or across is still being learnt
-     * ([ViewerConnection.measuringScroll]), a drag is measured that way ([Measure]). The drag
-     * itself is never held back for it, and frames in between aren't read.
-     */
-    private val measureDown = Measure(across = false)
-    private val measureAcross = Measure(across = true)
-    /** When the last frame came, while measuring. */
-    private var lastFrameAt = 0L
-    private val measured = Runnable {
-        measureDown.finish()
-        measureAcross.finish()
-    }
     private val hold = Runnable { gestures.holdRecognised() }
 
     /** A drag let go with speed goes on, slowing down as Android's lists do. */
@@ -360,7 +342,6 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         var copied: Boolean
         synchronized(client.frameLock) {
             val fb = client.framebuffer
-            if (measureDown.measuring || measureAcross.measuring) lastFrameAt = SystemClock.uptimeMillis()
             copyMeter.step(0)
             if (fb.width != frameWidth || fb.height != frameHeight) {
                 moved = false
@@ -411,90 +392,6 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         frames?.show(destination)
     }
 
-    /**
-     * A drag's scroll one way ([across] or down), measured: the frame before its first notch that
-     * way against the frame once the content has settled, [SCROLL_SETTLE_MS] after the last notch
-     * ([ScrollMeter], of rows down, of columns across).
-     */
-    private inner class Measure(private val across: Boolean) {
-        var measuring = false
-            private set
-        private var notches = 0
-        private var lastNotchAt = 0L
-        private var lines = 0
-        private var before = IntArray(0)
-        private var after = IntArray(0)
-
-        /** [count] notches sent this way (signed): the first starts measuring, from the frame as it is now. */
-        fun sent(count: Int) {
-            if (count == 0 || !(measuring || connection.measuringScroll(across))) return
-            if (!measuring) start()
-            if (!measuring) return
-            notches += count
-            lastNotchAt = SystemClock.uptimeMillis()
-            removeCallbacks(measured)
-            postDelayed(measured, SCROLL_SETTLE_MS)
-        }
-
-        private fun start() {
-            val client = client ?: return
-            synchronized(client.frameLock) {
-                val fb = client.framebuffer
-                if (fb.width != frameWidth || fb.height != frameHeight) return
-                val count = if (across) fb.width else fb.height
-                if (before.size != count * ScrollMeter.BANDS) {
-                    before = IntArray(count * ScrollMeter.BANDS)
-                    after = IntArray(count * ScrollMeter.BANDS)
-                }
-                if (frames?.profile(fb, before, across) != true) return
-                lines = count
-            }
-            notches = 0
-            if (!measureDown.measuring && !measureAcross.measuring) lastFrameAt = SystemClock.uptimeMillis()
-            measuring = true
-        }
-
-        /**
-         * The content has settled after a measured drag: how far it moved over the notches sent
-         * adjusts the app's speed. A drag that couldn't scroll (the end of the page, nothing
-         * scrollable there, a blank page), or scrolled further than a frame can show, teaches nothing.
-         */
-        fun finish() {
-            if (!measuring) return
-            val client = client ?: return
-            val read = synchronized(client.frameLock) {
-                val fb = client.framebuffer
-                if ((if (across) fb.width else fb.height) != lines || fb.width != frameWidth || fb.height != frameHeight) null else frames?.profile(fb, after, across)
-            }
-            if (read == false) return run { postDelayed(measured, PROFILE_RETRY_MS) } // an update is being read
-            measuring = false
-            val count = abs(notches)
-            val way = if (across) "across" else "down"
-            val skipped = when {
-                read == null -> "the frame was resized"
-                count < ScrollMeter.MIN_NOTCHES -> null
-                // Notches went on after the frames had stopped: the content had reached its end.
-                lastNotchAt - lastFrameAt > EDGE_MS -> "the content stopped before the notches"
-                !ScrollMeter.changed(before, after, lines) -> "nothing moved"
-                ScrollMeter.blank(before, after, lines) -> "nothing to follow (a blank page)"
-                else -> ""
-            }
-            if (skipped != "") return run { skipped?.let { DebugLog.i { "Viewer: scroll $way not measured: $it" } } }
-            val typical = connection.typicalUnit
-            val min = ceil(count * typical / ScrollSpeed.PLAUSIBLE).toInt()
-            val max = floor(count * typical * ScrollSpeed.PLAUSIBLE).toInt()
-            // The content may have moved further than a frame can line up: a match would be a wrong one.
-            if (max > lines * ScrollMeter.MAX_MOVE) return DebugLog.i { "Viewer: scroll $way not measured: may have moved too far to compare" }
-            val t0 = System.nanoTime()
-            val moved = ScrollMeter.shift(before, after, lines, notches > 0, min, max)
-            val tookMs = (System.nanoTime() - t0) / 1_000_000
-            val unit = moved?.let { abs(it).toFloat() / count }
-            val result = connection.scrollMeasured(across, unit)
-            DebugLog.i { "Viewer: scroll $way of $count units measured ${unit?.let { "%.1f px a unit".format(java.util.Locale.ROOT, it) } ?: "nothing recognisable"} in $tookMs ms: $result" }
-            setScrollSteps()
-        }
-    }
-
     /** The finger travel per scroll unit, down and across, at the current zoom: the content follows the finger. */
     private fun setScrollSteps() {
         gestures.scrollStep = connection.scrollUnit(across = false) * scale()
@@ -536,6 +433,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     override fun beforePaste() {
         onBeforePaste?.invoke()
     }
+
+    override fun scrollSpeedChanged() = setScrollSteps()
 
     override fun zoomTo(zoom: Float) {
         if (frameWidth == 0) return
@@ -695,11 +594,14 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 stopPlacing()
                 (velocity ?: VelocityTracker.obtain().also { velocity = it }).clear()
                 velocity?.addMovement(event)
-                // A notch's worth of the framebuffer, at the current zoom: the content follows the finger.
+                // A notch's worth of the framebuffer, at the current zoom, at the speed for the frame as it
+                // is now (a rotation since the last touch): the content follows the finger.
+                connection.prepareScroll()
                 setScrollSteps()
-                // Only in steps: moves apart from them keep apps scrolling. Wheel notches come with
-                // the pointer's place in the same event, and a move between them ends Gecko's scroll.
-                gestures.pointerFollowsScroll = connection.scrollsInSteps
+                // Only a Wayland app's steps: moves apart from them keep it scrolling. Wheel notches
+                // come with the pointer's place in the same event, and a move between them ends
+                // Gecko's scroll; X11 apps on Xwayland drop steps after moves.
+                gestures.pointerFollowsScroll = connection.pointerFollowsScroll
                 touchAfterTap = followsTap(event.eventTime, event.x, event.y)
                 gestures.down(event.x, event.y, touchAfterTap)
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
@@ -1049,8 +951,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         // The pointer goes where the scroll is: the next hover moves it again.
         hoverX = -1
         flushRelease()
-        measureDown.sent(down)
-        measureAcross.sent(right)
+        connection.scrollSent(down, right)
         if (connection.scrollsInSteps) {
             val (rx, ry) = remote(x, y)
             return connection.scrollSteps(rx, ry, down, right)
@@ -1078,10 +979,6 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     override fun hover(x: Float, y: Float) {
         hoverTo(x, y)
-    }
-
-    override fun scrollHover(x: Float, y: Float) {
-        if (hoverTo(x, y)) connection.primeScroll()
     }
 
     /** [hover]; true if the pointer was sent somewhere new. */
@@ -1345,12 +1242,6 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         private const val ASK_CURSOR_MS = 150L
         /** The same after a selection: past a double tap's second tap, which would select again. */
         private const val ASK_AFTER_SELECTION_MS = 450L
-        /** After the last notch, how long the content may still move (apps that scroll smoothly animate it). */
-        private const val SCROLL_SETTLE_MS = 600L
-        /** Notches sent this long after the content last moved: it had reached its end. */
-        private const val EDGE_MS = 200L
-        /** A settled frame being updated is read again this much later. */
-        private const val PROFILE_RETRY_MS = 50L
         /** Longer than GTK 4 looks back for a touchpad's speed when it lifts (150 ms). */
         private const val STEP_STOP_DELAY_MS = 250L
         /** How long after a scroll's stop the pointer goes to where the finger lifted ([TouchGestures.scrollEnded]). */

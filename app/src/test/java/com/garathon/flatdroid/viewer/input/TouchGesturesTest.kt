@@ -171,14 +171,19 @@ class TouchGesturesTest {
     }
 
     @Test
-    fun aNewStepDuringADragRecountsTheNotchesSent() {
+    fun aNewStepDuringADragAppliesFromTheNextScroll() {
         touch.down(100f, 500f)
         touch.move(100f, 480f)
         touch.move(100f, 430f) // one notch at 50 px
-        touch.scrollStep = 100f // it scrolled 100: the finger is half a notch behind
-        touch.move(100f, 390f) // 90 px: still one
-        touch.move(100f, 320f) // 160 px: two
-        assertEquals(listOf("scroll 100,500 down 1 right 0", "scroll 100,500 down 1 right 0"), out.events)
+        touch.scrollStep = 100f // learnt meanwhile: this drag keeps 50
+        touch.move(100f, 380f) // 100 px: two
+        touch.up(100f, 380f)
+        touch.scrollEnded()
+        out.events.clear()
+        touch.down(100f, 500f)
+        touch.move(100f, 480f)
+        touch.move(100f, 380f) // 100 px at the new step: one
+        assertEquals(listOf("scroll 100,500 down 1 right 0"), out.events.filter { it.startsWith("scroll") })
     }
 
     @Test

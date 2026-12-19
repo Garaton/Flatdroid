@@ -1,0 +1,307 @@
+package com.garathon.flatdroid.viewer.input
+
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * One drag's scroll one way, measured frame to frame: each frame's profile ([ScrollMeter.profile])
+ * against the last one that lined up, the moves summed. A frame's move is first looked for around
+ * the one the frames before it predict, and among every plausible move only when nothing lines up
+ * there. A frame that lines up with nothing (the content changed otherwise, a frame read halfway)
+ * is passed over, and the next is compared with the last good one, up to [MAX_MISSED] in a row.
+ * Moves stay small from frame to frame, so a drag or fling of any length is measured, where one
+ * comparison over the whole drag can only measure what stays on screen.
+ *
+ * One frame matched to lines that only look alike would skew the sum, so the sum must be
+ * confirmed: by the first frame against the last ([ScrollMeter.shift] near the sum), where the
+ * content stayed on screen; otherwise, and when that finds no match, by the drag's halves. A long
+ * drag is split in two ([Result.halves]): halves that agree are two measurements. The notch that
+ * ends the first half and the frame showing it are matched through the app's lag, taken from how
+ * long the content took to start and to stop after the notches.
+ *
+ * A drag that loses the content before its end (frames that never line up again), or whose
+ * content stopped at its end before the notches did, still counts up to the last frame that is
+ * sure ([Result.partial]): the notches sent by then, less the app's lag at the start, against
+ * what the content moved, confirmed the same way.
+ *
+ * A drag whose frames don't line up on the way (frames read while the app was still drawing them,
+ * as X11 apps' can be during a smooth scroll) is measured once the content is still: the first
+ * frame against the newest, over every move that can line up ([Result.settled]), when it moved at
+ * least [MIN_HALF_LINES]: a small part that changed otherwise (a row lit under the pointer) lines
+ * up a line or a few off.
+ *
+ * A frame's move is looked for only as far as the notches sent so far can have moved the content
+ * at [perNotch] lines a notch at most (the fastest plausible speed, [ScrollSpeed.PLAUSIBLE]), less
+ * what it moved already: at a drag's start that is a few lines, where every plausible move is a
+ * third of the frame.
+ *
+ * [baseline]: the profile of [lines] lines the drag started from, at [startNanos]. One thread.
+ */
+class ScrollChain(
+    private val lines: Int,
+    private val baseline: IntArray,
+    startNanos: Long,
+    private val perNotch: Float = Float.MAX_VALUE,
+) {
+    /**
+     * How a drag measured: [units] notches moved the content [moved] lines in all; null when it
+     * gave no value, or with [skipped] when the drag couldn't teach anything (no reason: too short
+     * to say). [halves]: each half's lines a notch, when they agree.
+     */
+    class Result(
+        val units: Int,
+        val moved: Int?,
+        val skipped: String?,
+        val halves: Pair<Float, Float>?,
+        val frames: Int,
+        val searchNanos: Long,
+        /** Frames whose move was searched among every plausible one (none lined up near the prediction, or none was made). */
+        val wide: Int,
+        /** [moved] was confirmed by the first frame against the last (else by the halves). */
+        val whole: Boolean = false,
+        /** Measured up to a frame before the drag's end (the content was lost, or stopped at its end). */
+        val partial: Boolean = false,
+        /** Measured by the first frame against where the content settled alone (the frames between didn't line up). */
+        val settled: Boolean = false,
+    )
+
+    private var last = baseline
+    /** The good frame before [last], kept for a drag whose last move may have stopped short at the content's end. */
+    private var before: IntArray? = null
+    /** The newest frame, when it didn't line up with [last] (else [last] is the newest). */
+    private var newest: IntArray? = null
+    /** When the newest frame that differed from the one before it was read (at first, the start). */
+    var changedAt = startNanos
+        private set
+    /** The longest time between two frames that changed, since the content first moved (0 before). */
+    var longestGap = 0L
+        private set
+    private var changes = 0
+    private var moved = 0
+    /** The last good frame's move a frame (frames passed over count). */
+    private var step = 0
+    private var missed = 0
+    private var notches = 0
+    private var reversed = false
+    private var broken: String? = null
+    private var blank = false
+    private var frames = 0
+    private var searchNanos = 0L
+    private var wide = 0
+    private var firstNotchAt = Long.MIN_VALUE
+    private var lastNotchAt = Long.MIN_VALUE
+    private var firstMoveAt = Long.MIN_VALUE
+    private var lastMoveAt = Long.MIN_VALUE
+    /** The content had moved by the first frame looked at ([frame]'s late): when it started is unknown. */
+    private var startUnknown = false
+    /** Notches sent so far, with when: time, then the count (both ways' sum taken as it goes). */
+    private val notchTimes = mutableListOf<Long>()
+    private val notchCounts = mutableListOf<Int>()
+    /** Lines moved so far at each frame that moved, from the start. */
+    private val moveTimes = mutableListOf(startNanos)
+    private val moveCounts = mutableListOf(0)
+
+    /** [count] notches sent (signed, down or right positive) at [at]. */
+    fun notch(count: Int, at: Long) {
+        if (count == 0) return
+        if (notches != 0 && (count > 0) != (notches > 0)) reversed = true
+        notches += count
+        if (firstNotchAt == Long.MIN_VALUE) firstNotchAt = at
+        lastNotchAt = at
+        notchTimes += at
+        notchCounts += abs(notches)
+    }
+
+    /** The drag can't be measured any more ([reason]). */
+    fun broken(reason: String) {
+        if (broken == null) broken = reason
+    }
+
+    /**
+     * The next frame's [profile], read at [at]; [late]: frames were read before it that weren't
+     * profiled. Returns an array no longer needed ([profile] or the one before), if any.
+     */
+    fun frame(profile: IntArray, at: Long, late: Boolean = false): IntArray? {
+        if ((broken != null && broken != NO_MATCH) || reversed || notches == 0) return profile
+        if (ScrollMeter.changed(newest ?: last, profile, lines)) {
+            if (changes++ > 0) longestGap = maxOf(longestGap, at - changedAt)
+            changedAt = at
+        }
+        // Lost: only where the content settles still counts.
+        if (broken != null) return newest(profile)
+        frames++
+        if (!ScrollMeter.changed(last, profile, lines)) {
+            newest = null
+            return profile
+        }
+        val t0 = System.nanoTime()
+        val found = find(profile)
+        searchNanos += System.nanoTime() - t0
+        if (found == null) {
+            if (ScrollMeter.blank(last, profile, lines)) blank = true
+            if (++missed > MAX_MISSED) broken = NO_MATCH
+            return newest(profile)
+        }
+        newest = null
+        moved += found
+        step = (found.toFloat() / (missed + 1)).roundToInt().coerceAtLeast(1)
+        missed = 0
+        if (firstMoveAt == Long.MIN_VALUE) {
+            firstMoveAt = at
+            startUnknown = late
+        }
+        lastMoveAt = at
+        moveTimes += at
+        moveCounts += moved
+        val old = before
+        before = last
+        last = profile
+        return old?.takeIf { it !== baseline }
+    }
+
+    /** [profile] is the newest frame, not lined up: the one it replaces is returned. */
+    private fun newest(profile: IntArray): IntArray? {
+        val old = newest
+        newest = profile
+        return old
+    }
+
+    /** How far the content moved from the last good frame to [profile] (lines), or null. */
+    private fun find(profile: IntArray): Int? {
+        val up = notches > 0
+        val reach = abs(notches) * perNotch - moved
+        val widest = minOf((lines * MAX_STEP).toInt(), if (reach >= Int.MAX_VALUE) Int.MAX_VALUE else maxOf(1, reach.toInt()))
+        if (step > 0) {
+            val predicted = step * (missed + 1)
+            val min = maxOf(1, predicted / 2 - SLACK)
+            val max = minOf(widest, predicted * 2 + SLACK)
+            val near = ScrollMeter.shift(last, profile, lines, up, min, max, fit = true)?.let(::abs)
+            // At an end of the range, the best may lie beyond it.
+            if (near != null && (near > min || min == 1) && (near < max || max == widest)) return near
+        }
+        wide++
+        return ScrollMeter.shift(last, profile, lines, up, 1, widest, fit = true)?.let(::abs)
+    }
+
+    /** The drag has ended and the content settled. */
+    fun finish(): Result {
+        val units = abs(notches)
+        fun skipped(reason: String?) = Result(units, null, reason, null, frames, searchNanos, wide)
+        fun failed() = Result(units, null, null, null, frames, searchNanos, wide)
+        return when {
+            units < ScrollMeter.MIN_NOTCHES -> skipped(null)
+            reversed -> skipped("the drag turned back")
+            broken != null && broken != NO_MATCH -> skipped(broken)
+            // The last frames didn't line up: where the content settled is unknown, but up to the last good frame it is known.
+            broken != null || missed > 0 -> if (blank) skipped(BLANK) else partial(moveTimes.lastIndex, last) ?: settled() ?: failed()
+            moved == 0 -> skipped(if (blank) BLANK else "nothing moved")
+            // Notches went on after the content had stopped: it had reached its end, maybe partway through the last move.
+            // The app's lag counts: one that animates its scroll moves on well after the notch it answers.
+            lastNotchAt + maxOf(0L, firstMoveAt - firstNotchAt) - lastMoveAt > EDGE_NANOS ->
+                before?.let { partial(moveTimes.lastIndex - 1, it) } ?: skipped("the content stopped before the notches")
+            else -> {
+                val whole = whole()
+                val halves = halves(units)
+                if (whole == null && halves == null) settled() ?: failed()
+                else Result(units, whole ?: moved, null, halves, frames, searchNanos, wide, whole != null)
+            }
+        }
+    }
+
+    /**
+     * The drag up to the good frame at [index] of the moves ([frame], its profile): the notches sent
+     * by then, less the lag the content started with, against what it had moved; null when too
+     * short to be sure or not confirmed.
+     */
+    private fun partial(index: Int, frame: IntArray): Result? {
+        // The notches sent by then follow from when the content started: unknown, a few notches off.
+        if (index < 1 || firstMoveAt == Long.MIN_VALUE || startUnknown) return null
+        val lag = maxOf(0L, firstMoveAt - firstNotchAt)
+        val by = moveTimes[index] - lag
+        val units = notchTimes.indexOfLast { it <= by }.let { if (it < 0) 0 else notchCounts[it] }
+        val movedThen = moveCounts[index]
+        if (units < PARTIAL_MIN_NOTCHES || movedThen < MIN_HALF_LINES) return null
+        val whole = whole(frame, movedThen)
+        val halves = halves(units, movedThen, lag)
+        if (whole == null && halves == null) return null
+        return Result(units, whole ?: movedThen, null, halves, frames, searchNanos, wide, whole != null, partial = true)
+    }
+
+    /**
+     * The first frame against where the content settled (the newest frame), over every move that
+     * can line up: the whole drag's notches against it, or null (also for a move too small to be sure).
+     */
+    private fun settled(): Result? {
+        val end = newest ?: last
+        if (end === baseline) return null
+        val reach = abs(notches) * perNotch
+        val most = if (reach >= lines) lines else maxOf(1, reach.toInt())
+        val move = ScrollMeter.shift(baseline, end, lines, notches > 0, 1, most, fit = true)?.let(::abs) ?: return null
+        if (move < MIN_HALF_LINES) return null
+        return Result(abs(notches), move, null, null, frames, searchNanos, wide, whole = true, settled = true)
+    }
+
+    /** The first frame against [frame] (the last), near [sum]: the move found there (more exact than the sum), or null. */
+    private fun whole(frame: IntArray = last, sum: Int = moved): Int? {
+        val slack = CONFIRM_SLACK + sum / CONFIRM_SHARE
+        return ScrollMeter.shift(baseline, frame, lines, notches > 0, maxOf(1, sum - slack), sum + slack)?.let(::abs)
+    }
+
+    /**
+     * Each half's lines a notch, when the drag (its first [units] notches, [total] lines) is long
+     * enough and they agree within [HALVES_AGREE]. [lag]: the app's, from the first notch to the
+     * first move and from the last notch to the last move (the last alone when the start is unknown).
+     */
+    private fun halves(
+        units: Int, total: Int = moved,
+        lag: Long = maxOf(0L, if (startUnknown) lastMoveAt - lastNotchAt else ((firstMoveAt - firstNotchAt) + (lastMoveAt - lastNotchAt)) / 2),
+    ): Pair<Float, Float>? {
+        if (units < 2 * MIN_HALF_NOTCHES) return null
+        val half = notchCounts.indexOfFirst { it >= units / 2 }
+        val first = notchCounts[half]
+        if (first < MIN_HALF_NOTCHES || units - first < MIN_HALF_NOTCHES) return null
+        val firstMoved = movedAt(notchTimes[half] + lag)
+        if (firstMoved < MIN_HALF_LINES || total - firstMoved < MIN_HALF_LINES) return null
+        val a = firstMoved / first
+        val b = (total - firstMoved) / (units - first)
+        return if (abs(a - b) <= HALVES_AGREE * (a + b) / 2) a to b else null
+    }
+
+    /** Lines moved by [at], between the frames before and after it. */
+    private fun movedAt(at: Long): Float {
+        val next = moveTimes.indexOfFirst { it >= at }
+        if (next < 0) return moved.toFloat()
+        if (next == 0) return 0f
+        val t0 = moveTimes[next - 1]
+        val t1 = moveTimes[next]
+        val m0 = moveCounts[next - 1]
+        val m1 = moveCounts[next]
+        return m0 + (m1 - m0) * ((at - t0).toFloat() / (t1 - t0).coerceAtLeast(1))
+    }
+
+    companion object {
+        /** A frame's move is at most this share of the lines (measured: up to 18% in fast drags at 30 frames a second). */
+        const val MAX_STEP = 0.3f
+        /** Frames in a row that may line up with nothing before the drag gives no value. */
+        const val MAX_MISSED = 3
+        /** Lines around the predicted move (half to twice it) also searched. */
+        private const val SLACK = 2
+        /** The first frame against the last is searched this many lines, and a 1/[CONFIRM_SHARE] of the sum, either side of it (rounding adds up over frames). */
+        private const val CONFIRM_SLACK = 3
+        private const val CONFIRM_SHARE = 50
+        /**
+         * Notches unanswered this long (sent after the content last moved, plus the lag it started
+         * with): it had reached its end. A frame or two late is the app's own unevenness.
+         */
+        private const val EDGE_NANOS = 100_000_000L
+        /** Each half has at least this many notches, and moved at least [MIN_HALF_LINES]: a line's error stays small. */
+        const val MIN_HALF_NOTCHES = 4
+        const val MIN_HALF_LINES = 60
+        /** A drag counted only up to a frame before its end ([partial]) had at least this many notches by then. */
+        const val PARTIAL_MIN_NOTCHES = 8
+        /** Halves agreeing within this share of their average count twice. */
+        const val HALVES_AGREE = 0.05f
+        private const val NO_MATCH = "no match"
+        private const val BLANK = "nothing to follow (a blank page)"
+    }
+}

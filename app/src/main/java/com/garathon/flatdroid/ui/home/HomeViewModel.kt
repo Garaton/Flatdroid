@@ -280,6 +280,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun clearUnusedAppData() = whileAllIdle { context, appId ->
         AppFiles.dirs(File(AppData.root(context), appId), appId).forEach { AndroidTarFs.deleteTree(it) }
         AppData.settingsFile(context, appId).delete()
+        AppData.scrollFile(context, appId).delete()
     }
 
     /**
@@ -298,6 +299,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     AppFiles.dirs(File(AppData.root(context), appId), appId).forEach { AndroidTarFs.deleteTree(it) }
                     AppData.settingsFile(context, appId).delete()
+                    AppData.scrollFile(context, appId).delete()
                 }
                 // Nothing left of it: its folder goes too, with an Alpine program's link store.
                 File(AppData.root(context), appId).let { if (AppFiles.onlyLinkStoreLeft(it)) AndroidTarFs.deleteTree(it) }

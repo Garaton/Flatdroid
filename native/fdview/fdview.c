@@ -19,6 +19,8 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "scroll.h"
+
 #define FN(name) Java_com_garathon_flatdroid_viewer_frames_NativeFrames_##name
 #define BYTES_PER_PIXEL 4
 /* Android's HAL_PIXEL_FORMAT_BGRA_8888: a compositor's XRGB8888 frame as it is in memory. The
@@ -220,36 +222,43 @@ JNIEXPORT void JNICALL FN(moveRect)(JNIEnv *env, jclass cls, jlong handle, jint 
     }
 }
 
-/*
- * As ScrollMeter.profile: for each row, each band of columns' summed green, row after row; or, with
- * [columns], for each column, each band of rows' summed green, column after column.
- */
-JNIEXPORT void JNICALL FN(profile)(JNIEnv *env, jclass cls, jlong handle, jint bands, jboolean columns, jintArray out) {
+/* As ScrollMeter.profile ([scroll_profile]): of the frame as it is. False when out is too small. */
+JNIEXPORT jboolean JNICALL FN(profile)(JNIEnv *env, jclass cls, jlong handle, jboolean columns, jint step, jintArray out) {
     (void)cls;
     struct frame *f = FRAME(handle);
-    jint *sums = (*env)->GetIntArrayElements(env, out, NULL);
-    if (sums == NULL) return;
-    size_t pitch = (size_t)f->width * BYTES_PER_PIXEL;
-    if (columns) {
-        memset(sums, 0, (size_t)f->width * (size_t)bands * sizeof(jint));
-        for (jint y = 0; y < f->height; y++) {
-            const uint8_t *row = f->pixels + (size_t)y * pitch + 1;
-            jint *band = sums + (jint)((int64_t)y * bands / f->height);
-            for (jint x = 0; x < f->width; x++) band[x * bands] += row[(size_t)x * BYTES_PER_PIXEL];
-        }
-    } else {
-        for (jint y = 0; y < f->height; y++) {
-            const uint8_t *row = f->pixels + (size_t)y * pitch;
-            for (jint band = 0; band < bands; band++) {
-                size_t from = (size_t)(f->width * band / bands) * BYTES_PER_PIXEL;
-                size_t to = (size_t)(f->width * (band + 1) / bands) * BYTES_PER_PIXEL;
-                jint sum = 0;
-                for (size_t i = from + 1; i < to; i += BYTES_PER_PIXEL) sum += row[i];
-                sums[y * bands + band] = sum;
-            }
-        }
+    jsize need = (columns ? f->width : f->height) * SCROLL_BANDS;
+    if (f->pixels == NULL || (*env)->GetArrayLength(env, out) < need) return JNI_FALSE;
+    uint32_t *acc = NULL;
+    if (columns && (acc = malloc((size_t)f->width * sizeof *acc)) == NULL) return JNI_FALSE;
+    jint *sums = (*env)->GetPrimitiveArrayCritical(env, out, NULL);
+    if (sums != NULL) {
+        scroll_profile(f->pixels, (size_t)f->width * BYTES_PER_PIXEL, f->width, f->height, columns, step, sums, acc);
+        (*env)->ReleasePrimitiveArrayCritical(env, out, sums, 0);
     }
-    (*env)->ReleaseIntArrayElements(env, out, sums, 0);
+    free(acc);
+    return sums != NULL;
+}
+
+/*
+ * As ScrollMeter's search ([scroll_errors]): [before] and [after] are profiles of [lines] lines,
+ * [out] gets one value for each move from [min] to [max]. False when the arguments don't fit them.
+ */
+JNIEXPORT jboolean JNICALL FN(errors)(JNIEnv *env, jclass cls, jintArray before, jintArray after, jint lines,
+                                      jint top, jint bottom, jint bands, jint cap, jint sign, jint min, jint max,
+                                      jint step, jfloatArray out) {
+    (void)cls;
+    if (lines <= 0 || top < 0 || bottom > lines || top > bottom || min < 0 || max < min || max > lines || step < 1 ||
+        (sign != 1 && sign != -1) || cap < 1 || (int64_t)lines * SCROLL_BANDS > (*env)->GetArrayLength(env, before) ||
+        (int64_t)lines * SCROLL_BANDS > (*env)->GetArrayLength(env, after) || max - min + 1 > (*env)->GetArrayLength(env, out))
+        return JNI_FALSE;
+    jint *b = (*env)->GetPrimitiveArrayCritical(env, before, NULL);
+    jint *a = b != NULL ? (*env)->GetPrimitiveArrayCritical(env, after, NULL) : NULL;
+    jfloat *o = a != NULL ? (*env)->GetPrimitiveArrayCritical(env, out, NULL) : NULL;
+    if (o != NULL) scroll_errors(b, a, top, bottom, (uint32_t)bands, cap, sign, min, max, step, o);
+    if (o != NULL) (*env)->ReleasePrimitiveArrayCritical(env, out, o, 0);
+    if (a != NULL) (*env)->ReleasePrimitiveArrayCritical(env, after, a, JNI_ABORT);
+    if (b != NULL) (*env)->ReleasePrimitiveArrayCritical(env, before, b, JNI_ABORT);
+    return o != NULL;
 }
 
 /* Frames are shown through [surface] from now on (null: nowhere). False when it can't be used. */

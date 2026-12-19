@@ -55,6 +55,13 @@ object AppData {
 
     fun settingsFile(context: Context, appId: String): File = File(settingsDir(context), "$appId.properties")
 
+    /**
+     * The touch scroll speeds Flatdroid learnt for the app (`appsettings/<ID>.scroll`,
+     * [com.garathon.flatdroid.viewer.input.ScrollFile]): beside its settings and gone with them,
+     * but not in a settings zip, as they belong to this device's screen.
+     */
+    fun scrollFile(context: Context, appId: String): File = File(settingsDir(context), "$appId.scroll")
+
     /** The app's settings, with what those the user hasn't changed follow (the security level's defaults). */
     fun settings(context: Context, appId: String) = AppSettingsStore(
         settingsFile(context, appId),

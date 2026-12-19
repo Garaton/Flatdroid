@@ -510,6 +510,9 @@ class WaylandClient(
      */
     val stepPixels: Float get() = SCROLL_STEP * outputScale * TYPICAL_STEP_FACTOR
 
+    /** The output's scale (the app's Interface size): framebuffer pixels per pixel of the app's. */
+    val scale: Float get() = outputScale
+
     /**
      * Scrolls [down] and [right] steps (positive: the content moves up and left), at ([x], [y]) of a
      * [width]×[height] framebuffer.
@@ -523,22 +526,6 @@ class WaylandClient(
         send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_FINGER))
         if (down != 0) send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_VERTICAL, fixed(down * SCROLL_STEP)))
         if (right != 0) send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_HORIZONTAL, fixed(right * SCROLL_STEP)))
-        send(WaylandWire.message(pointer, POINTER_FRAME))
-    }
-
-    /**
-     * After the pointer moved during a scroll: a scroll of the least amount Wayland carries
-     * (1/256 of a pixel, down and across), so the next step counts in apps on Xwayland. GTK and
-     * Gecko there took the first step after each pointer move as none (a drag that moved the
-     * pointer before every step scrolled a GTK 3 editor about a line; with this, at least as far
-     * as with the pointer still). Only for an X11 app ([maximizeNewWindows]): unneeded in Wayland apps.
-     */
-    fun primeScroll() = input {
-        if (pointers == 0 || !maximizeNewWindows) return@input
-        val time = SystemClock.uptimeMillis().toInt()
-        send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_FINGER))
-        send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_VERTICAL, 1))
-        send(WaylandWire.message(pointer, POINTER_AXIS, time, AXIS_HORIZONTAL, 1))
         send(WaylandWire.message(pointer, POINTER_FRAME))
     }
 

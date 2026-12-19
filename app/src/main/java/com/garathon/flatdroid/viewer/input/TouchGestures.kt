@@ -14,8 +14,6 @@ interface PointerOutput {
     fun scroll(x: Float, y: Float, down: Int, right: Int)
     /** The pointer goes to the finger without a button, as a mouse hovers there. */
     fun hover(x: Float, y: Float)
-    /** As [hover], while a drag scrolls ([TouchGestures.pointerFollowsScroll]): the next step must still count. */
-    fun scrollHover(x: Float, y: Float) = hover(x, y)
     /** The hold was recognised (the moment to vibrate). */
     fun held()
     /** While [TouchGestures.steering]: the finger travelled [dx], [dy] (screen px); the pointer moves by as much. */
@@ -31,7 +29,7 @@ interface PointerOutput {
  * finger cancels the gesture (it zooms instead). Not thread-safe: called from the UI thread.
  *
  * [slop]: movement (px) that still counts as holding still; [scrollStep]: finger travel (px) per
- * wheel notch, which may change between moves. A drag let go with speed goes on through [flingTo]
+ * wheel notch, which a scroll takes up when it starts. A drag let go with speed goes on through [flingTo]
  * (the viewer moves a virtual finger on, slowing down).
  *
  * The pointer hovers where the finger is from the moment it touches until a drag scrolls. A
@@ -46,14 +44,20 @@ interface PointerOutput {
  * instead of scrolling, also during a held drag; taps and holds stay clicks.
  */
 class TouchGestures(private val output: PointerOutput, private val slop: Float, scrollStep: Float) {
-    /** Changed during a drag, the notches already sent count at the new step: the content stays with the finger. */
+    /**
+     * Changed during a scroll (a speed just learnt), it applies from the next one: the scroll and
+     * its fling keep the step they started with, so the content doesn't jump under the finger.
+     */
     var scrollStep = scrollStep
     /** As [scrollStep], sideways (apps may scroll a different distance across than down). */
     var scrollStepAcross = scrollStep
+    /** The steps of the scroll going on. */
+    private var stepDown = scrollStep
+    private var stepAcross = scrollStep
 
     /**
      * The pointer follows the finger while it scrolls, so what is under it lights up as it would
-     * under a mouse ([follow]). For scrolls in steps; read at each [down].
+     * under a mouse ([follow]). For a Wayland app's scrolls in steps; read at each [down].
      */
     var pointerFollowsScroll = false
     private var following = false
@@ -129,6 +133,8 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
                 } else {
                     state = State.SCROLLING
                     scrollX = x; scrollY = y
+                    stepDown = scrollStep
+                    stepAcross = scrollStepAcross
                 }
             }
             State.SCROLLING -> {
@@ -157,7 +163,7 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
      */
     private fun follow(x: Float, y: Float) {
         atX = x; atY = y
-        output.scrollHover(x, y)
+        output.hover(x, y)
     }
 
     private fun look(x: Float, y: Float) {
@@ -170,8 +176,8 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
      * scrolling started is worth, to the nearest one, less those already sent.
      */
     private fun sendNotches(x: Float, y: Float) {
-        val down = ((scrollY - y) / scrollStep).roundToInt() - sentDown
-        val right = ((scrollX - x) / scrollStepAcross).roundToInt() - sentRight
+        val down = ((scrollY - y) / stepDown).roundToInt() - sentDown
+        val right = ((scrollX - x) / stepAcross).roundToInt() - sentRight
         if (down != 0 || right != 0) {
             output.scroll(atX, atY, down, right)
             sentDown += down

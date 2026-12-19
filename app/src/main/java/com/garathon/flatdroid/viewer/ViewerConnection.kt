@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Looper
 import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.session.HiddenPause
+import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.clipboard.ClipboardImageProvider
 import com.garathon.flatdroid.viewer.clipboard.ClipboardImages
@@ -18,8 +19,13 @@ import com.garathon.flatdroid.viewer.frames.SharedFrame
 import com.garathon.flatdroid.viewer.frames.SharedPixels
 import com.garathon.flatdroid.viewer.frames.TileFrames
 import com.garathon.flatdroid.viewer.input.Keysyms
+import com.garathon.flatdroid.viewer.input.ScrollChain
+import com.garathon.flatdroid.viewer.input.ScrollFile
+import com.garathon.flatdroid.viewer.input.ScrollLearner
+import com.garathon.flatdroid.viewer.input.ScrollMeter
 import com.garathon.flatdroid.viewer.input.ScrollSpeed
 import com.garathon.flatdroid.viewer.input.TextField
+import com.garathon.flatdroid.viewer.input.Toolkit
 import com.garathon.flatdroid.viewer.protocol.Display
 import com.garathon.flatdroid.viewer.protocol.Framebuffer
 import com.garathon.flatdroid.viewer.protocol.RfbClient
@@ -30,11 +36,15 @@ import com.garathon.flatdroid.viewer.protocol.WaylandFramesListener
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 /** Where the connection's news goes: the viewer on screen. Called on the main thread. */
 interface ViewerSink {
@@ -67,6 +77,8 @@ interface ViewerSink {
     fun pointerHidden(hidden: Boolean) {}
     /** The app's focused text field changed ([TextField]), or null: none, or the app doesn't say. */
     fun textField(field: TextField?) {}
+    /** A drag's measurement changed the app's scroll speed ([ViewerConnection.scrollUnit]). */
+    fun scrollSpeedChanged() {}
     /** The connection ended; [error] says why when it wasn't closed on purpose. */
     fun closed(error: String?)
 }
@@ -111,8 +123,8 @@ object ViewerConnection {
      * ([ClipboardImages], kept in [context]'s cache), if [shareClipboard],
      * and keeps the output at [outputRefresh] (per second; null to leave it), and the frames come
      * straight from the compositor there ([WaylandFrames]): [socketPath] is then only the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose later main windows
-     * the [WaylandClient] maximises. [appId]'s touch scroll speed as last measured ([ScrollSpeed]) is
-     * read from [cacheDir]. [frameRate]: the session's frames a second, which the frames' surface
+     * the [WaylandClient] maximises. [appId]'s touch scroll speeds as last measured ([ScrollSpeed]) are
+     * read from its [ScrollFile]. [frameRate]: the session's frames a second, which the frames' surface
      * asks the display for (0 for none). Main thread.
      */
     fun open(
@@ -124,11 +136,17 @@ object ViewerConnection {
         close()
         path = socketPath
         wayland = waylandSocket != null
-        speedsFile = File(cacheDir, SCROLL_SPEEDS).also { moveOldSpeeds(File(cacheDir, OLD_SCROLL_SPEEDS), it) }
-        speedKey = appId?.let { ScrollSpeed.key(it, wayland, maximizeNewWindows) }
-        val saved = speedKey?.let { speeds() }
-        speed = speedKey?.let { key -> ScrollSpeed.load(key) { saved?.getProperty(it) } } ?: ScrollSpeed()
-        speedAcross = speedKey?.let { key -> ScrollSpeed.load(key) { saved?.getProperty("$it$ACROSS") } } ?: ScrollSpeed()
+        xwayland = wayland && maximizeNewWindows
+        // Speeds kept in the cache before each app had its own file: dropped, learnt again.
+        for (old in OLD_SCROLL_SPEEDS) File(cacheDir, old).delete()
+        scrollFile = appId?.let { ScrollFile(AppData.scrollFile(context, it), scrollWorker) }
+        speedDisplay = if (!wayland) "x11" else if (xwayland) "xwayland" else "wayland"
+        toolkit = scrollFile?.toolkit
+        speed = loadSpeed(across = false)
+        speedAcross = loadSpeed(across = true)
+        startFromToolkit()
+        // The first look once the app has had time to load its libraries.
+        toolkitTried = android.os.SystemClock.uptimeMillis() - TOOLKIT_RETRY_MS + TOOLKIT_FIRST_MS
         // The client a copy or a text field came through, so one from a connection already closed is dropped.
         var copiesFrom: WaylandClient? = null
         val input = waylandSocket?.let { socket ->
@@ -176,6 +194,9 @@ object ViewerConnection {
                     meter?.invoke(damagedBytes, 0L)
                     ViewerDebug.updateDone()
                     updateCount.incrementAndGet()
+                    // Before the next capture is asked for (once shown), which writes over the frame.
+                    learnDown.frameRead()
+                    learnAcross.frameRead()
                     if (!framePosted) {
                         framePosted = true
                         main.post { frameArrived(source) }
@@ -262,6 +283,8 @@ object ViewerConnection {
                 override fun updateDone() {
                     ViewerDebug.updateDone()
                     updateCount.incrementAndGet()
+                    learnDown.frameRead()
+                    learnAcross.frameRead()
                     if (!framePosted) {
                         framePosted = true
                         main.post { frameArrived(client) }
@@ -344,6 +367,7 @@ object ViewerConnection {
         awaiting = false
         frames?.let { sink?.frame(display, it)?.also { shownCount.incrementAndGet() } }
         requestIfWanted()
+        findToolkit()
     }
 
     /** Updates from the display server and frames shown, counted for the profiler ([takeCounts]). */
@@ -386,6 +410,8 @@ object ViewerConnection {
         if (this.sink !== sink) return
         shown = visible
         SessionController.viewerVisible(visible)
+        // Leaving Flatdroid is the last moment it surely runs: Android may end it while out of sight.
+        if (!visible) scrollFile?.save()
         // Nobody sees the output while hidden: the apps needn't draw more than about once a second.
         // Only with the output's real size: the refresh goes with a mode, and a direct display's 1×1
         // stand-in before its first frame would become the output's size (an app's window maximized to it).
@@ -516,6 +542,15 @@ object ViewerConnection {
     val scrollsInSteps: Boolean get() = waylandClient?.canScroll == true
 
     /**
+     * The pointer follows the finger while a drag scrolls ([TouchGestures.pointerFollowsScroll]):
+     * only for a Wayland app scrolling in steps. On Xwayland the pointer stays where the drag
+     * started, as on X11 and on a touchpad: X11 apps there took a scroll after each pointer move as
+     * none (Qt nearly every step, GTK and Firefox the first), and the scroll went to whatever the
+     * pointer reached (a browser's sidebar stopped a page's scroll).
+     */
+    val pointerFollowsScroll: Boolean get() = scrollsInSteps && !xwayland
+
+    /**
      * What a touch scroll unit typically moves, in framebuffer pixels: a step on Wayland
      * ([WaylandClient.stepPixels]), else a wheel notch ([WHEEL_NOTCH]).
      */
@@ -531,62 +566,206 @@ object ViewerConnection {
         return typicalUnit * share
     }
 
-    /** The app's speed down or [across] is still being learnt: the viewer measures drags ([scrollMeasured]). */
-    fun measuringScroll(across: Boolean): Boolean {
+    /** Touch scroll units sent, [down] and [right] (signed): drags are measured for the app's speed ([ScrollLearner]). Main thread. */
+    fun scrollSent(down: Int, right: Int) {
+        learnDown.sent(down)
+        learnAcross.sent(right)
+    }
+
+    /** One thread for the scroll measurements' searches, only while there are some. */
+    private val scrollWorker = ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "viewer-scroll") }
+    private val learnDown = learner(across = false)
+    private val learnAcross = learner(across = true)
+
+    private fun learner(across: Boolean) = ScrollLearner(
+        across, main, scrollWorker,
+        lines = { display?.framebuffer?.let { if (across) it.width else it.height } ?: 0 },
+        profile = ::profileFrame,
+        decide = {
+            prepareSpeed(across)
+            (if (across) speedAcross else speed).measures()
+        },
+        // A drag's one notch sideways (or down) is a wiggle unless it is worth enough travel (a wheel notch).
+        // Not more: frames not read while the content starts to move leave its lag unknown ([ScrollChain]).
+        ready = { units -> units >= ScrollMeter.MIN_STEPS || units * scrollUnit(across) >= MIN_MEASURED_TRAVEL },
+        perNotch = { typicalUnit * ScrollSpeed.PLAUSIBLE },
+        measured = { result, profileNanos -> scrollMeasured(across, result, profileNanos) },
+    )
+
+    /**
+     * Brings both speeds up to the frame as it is now (its orientation and size, the session's
+     * start profile, the typical unit, the toolkit's layouts). Called as a touch starts, before its
+     * scroll takes its step, so the first drag after a rotation already scrolls at that
+     * orientation's speed; and again as a drag is measured. Main thread.
+     */
+    fun prepareScroll() {
+        prepareSpeed(across = false)
+        prepareSpeed(across = true)
+    }
+
+    private fun prepareSpeed(across: Boolean) {
         val speed = if (across) speedAcross else speed
+        findToolkit()
+        speed.keepsLearning = Toolkit.scrollsByView(toolkit)
+        // Only once the toolkit is known: an empty list would mark the session's layouts as known.
+        toolkit?.let { speed.knowLayouts(Toolkit.layouts(it, speedDisplay, across), Toolkit.startLines(speedDisplay, across)) }
         // On Wayland only once the virtual pointer is there: until then the typical unit is a notch's.
-        if (!wayland || scrollsInSteps) display?.framebuffer?.let { speed.setup(if (across) it.width else it.height, typicalUnit) }
-        return speed.measuring
+        if (!wayland || scrollsInSteps) display?.framebuffer?.let {
+            val waylandSteps = scrollsInSteps && !xwayland
+            // In the app's own pixels: its steps follow its size at its scale, not the framebuffer's.
+            val scale = waylandClient?.scale ?: 1f
+            speed.setup(
+                ((if (across) it.width else it.height) / scale).roundToInt(), typicalUnit,
+                Toolkit.scrollsByHeight(toolkit, waylandSteps), Toolkit.heightPower(toolkit, waylandSteps),
+                landscape = it.width > it.height,
+            )?.let { change -> DebugLog.i { "Viewer: scroll ${if (across) "across" else "down"} in $change" } }
+        }
+    }
+
+    // The app's toolkit, once read ([Toolkit]): kept with its speeds, read once per app.
+    private var toolkit: Toolkit? = null
+    private var toolkitTried = 0L
+    private var toolkitReading = false
+
+    /** Reads the app's toolkit if not known and not read lately (its libraries may load late). Main thread. */
+    private fun findToolkit() {
+        val file = scrollFile ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (toolkit != null || toolkitReading || now - toolkitTried < TOOLKIT_RETRY_MS) return
+        toolkitReading = true
+        toolkitTried = now
+        scrollWorker.execute {
+            val t0 = System.nanoTime()
+            val found = runCatching { Toolkit.ofRunningApp() }.getOrNull()
+            val tookMs = (System.nanoTime() - t0) / 1_000_000
+            main.post {
+                toolkitReading = false
+                if (scrollFile !== file) return@post
+                DebugLog.i { "Viewer: toolkit ${found?.key ?: "not recognised"} (read in $tookMs ms)" }
+                if (found != null) {
+                    toolkit = found
+                    file.toolkit = found
+                    startFromToolkit()
+                }
+            }
+        }
+    }
+
+    /** The toolkit's speeds are where the app starts on this display if it has none of its own. */
+    private fun startFromToolkit() {
+        val found = toolkit ?: return
+        var changed = false
+        for ((speed, across) in listOf(speed to false, speedAcross to true)) {
+            val start = Toolkit.start(found, speedDisplay, across) ?: continue
+            if (speed.known) continue
+            speed.start(start, Toolkit.startLines(speedDisplay, across))
+            changed = true
+            DebugLog.i { "Viewer: scroll ${if (across) "across" else "down"} starts at ${found.key}'s %.2f".format(Locale.ROOT, start) }
+        }
+        if (changed) sink?.scrollSpeedChanged()
+    }
+
+    /** The latest frame's profile of [lines] rows (or columns [across]) into [out]; false when there is none whole of that size now. */
+    private fun profileFrame(out: IntArray, across: Boolean, lines: Int, lock: Boolean): Boolean {
+        val display = display ?: return false
+        val frames = frames ?: return false
+        fun read(): Boolean {
+            val fb = display.framebuffer
+            return (if (across) fb.width else fb.height) == lines && frames.profile(fb, out, across)
+        }
+        return if (lock) synchronized(display.frameLock) { read() } else read()
     }
 
     // The app's speed down and across, and where speeds are kept: by app and display.
     private var speed = ScrollSpeed()
     private var speedAcross = ScrollSpeed()
-    private var speedsFile: File? = null
-    private var speedKey: String? = null
+    private var scrollFile: ScrollFile? = null
+    /** The display the speeds are for ([Toolkit.DISPLAYS]). */
+    private var speedDisplay = "wayland"
 
     /**
-     * A drag's measurement, down or [across]: one unit moved the content [pixels] (framebuffer
-     * pixels), or null when it gave no value. The speed is kept for the app's next session. What
-     * came of it, for the log.
+     * A drag's measurement, down or [across] ([ScrollChain.Result], in framebuffer pixels): the
+     * speed is kept for the app's next session, and the viewer's scroll follows it.
      */
-    fun scrollMeasured(across: Boolean, pixels: Float?): String {
+    private fun scrollMeasured(across: Boolean, result: ScrollChain.Result, profileNanos: Long) {
+        val way = if (across) "across" else "down"
+        // A wiggle sideways in a drag down (or the other way) moves too little to find, and isn't a failure.
+        val travel = result.units * scrollUnit(across)
+        val tooShort = result.units < ScrollMeter.MIN_STEPS || travel < MIN_MEASURED_TRAVEL
+        // One notch counts only when it moves far enough to measure exactly (a wheel notch).
+        val tooCoarse = result.units < ScrollMeter.MIN_STEPS && travel < MIN_MEASURED_TRAVEL
+        // A short drag that found a short move: a line off is too much of it.
+        val tooSmall = result.moved != null && travel < MIN_MEASURED_TRAVEL && result.moved < MIN_MEASURED_TRAVEL
+        if (result.skipped != null || (result.moved == null && tooShort) || tooCoarse || tooSmall) {
+            val reason = result.skipped ?: if (tooSmall) "${result.moved} px, too little to be sure" else null
+            reason?.let { DebugLog.i { "Viewer: scroll $way not measured: $it" } }
+            return
+        }
         val speed = if (across) speedAcross else speed
-        val result = speed.measured(pixels?.div(typicalUnit))
-        val file = speedsFile
-        val key = speedKey
-        if (pixels != null && file != null && key != null) {
-            val all = speeds()
-            all.setProperty(if (across) "$key$ACROSS" else key, speed.saved())
-            runCatching { file.outputStream().use { all.store(it, null) } }.onFailure { DebugLog.w { "Viewer: scroll speeds not saved: $it" } }
+        val typical = typicalUnit
+        val pixels = result.moved?.let { it.toFloat() / result.units }
+        val halves = result.halves?.let { (a, b) -> a / typical to b / typical }
+        val outcome = speed.measured(pixels?.div(typical), halves, sure = halves != null || (result.whole && !result.settled && !result.partial))
+        scrollFile?.let { file ->
+            file.put(speedDisplay, across, speed.saved())
+            if (pixels != null) shareSpeed(file, across, speed)
         }
-        return result
+        DebugLog.i {
+            val frames = result.frames.coerceAtLeast(1)
+            "Viewer: scroll $way of ${result.units} units measured " +
+                (pixels?.let { "%.1f px a unit".format(Locale.ROOT, it) } ?: "nothing recognisable") +
+                (result.halves?.let { (a, b) -> " (halves %.1f and %.1f)".format(Locale.ROOT, a, b) } ?: "") +
+                (if (result.moved == null) "" else if (result.settled) ", from where it settled" else if (result.whole) ", confirmed by its ends" else ", confirmed by its halves") +
+                (if (result.partial) " (up to its last sure frame)" else "") +
+                " over ${result.frames} frames (${result.wide} searched wide), %.2f ms a frame to profile, %.2f to search: $outcome"
+                    .format(Locale.ROOT, profileNanos / 1e6 / frames, result.searchNanos / 1e6 / frames)
+        }
+        sink?.scrollSpeedChanged()
+    }
+
+    /** The other displays than this session's ([Toolkit.DISPLAYS]). */
+    private fun otherDisplays(): List<String> = Toolkit.DISPLAYS.filter { it != speedDisplay }
+
+    /**
+     * The app's speed on this display, down or [across]: its own; for a toolkit whose displays
+     * differ by a steady factor ([Toolkit.displayFactor]) and nothing kept for this display, the
+     * most used other display's profiles copied over by it; else none yet.
+     */
+    private fun loadSpeed(across: Boolean): ScrollSpeed {
+        val file = scrollFile ?: return ScrollSpeed()
+        file.speed(speedDisplay, across)?.let { return ScrollSpeed(it) }
+        val source = otherDisplays().mapNotNull { other ->
+            val factor = Toolkit.displayFactor(toolkit, other, speedDisplay, across) ?: return@mapNotNull null
+            file.speed(other, across)?.let { Triple(other, ScrollSpeed(it), factor) }
+        }.maxByOrNull { it.second.uses }
+        if (source != null) {
+            DebugLog.i { "Viewer: scroll ${if (across) "across" else "down"} starts from ${source.first}'s layouts" }
+            return ScrollSpeed().apply { seed(source.second, source.third) }
+        }
+        return ScrollSpeed()
     }
 
     /**
-     * Speeds kept before drags that may have moved further than a frame shows were left out: some
-     * were settled on wrong measurements. They are learnt again, from where they were.
+     * [speed] was learnt on this display: for a toolkit whose displays differ by a steady factor,
+     * the app's speeds kept for its other displays take its profiles again as guesses ([ScrollSpeed.seed]).
      */
-    private fun moveOldSpeeds(old: File, new: File) {
-        if (!old.isFile) return
-        if (!new.exists()) runCatching {
-            val all = java.util.Properties().apply { old.inputStream().use(::load) }
-            for (key in all.stringPropertyNames()) all.setProperty(key, ScrollSpeed(all.getProperty(key)).unsettled().saved())
-            new.outputStream().use { all.store(it, null) }
+    private fun shareSpeed(file: ScrollFile, across: Boolean, speed: ScrollSpeed) {
+        for (other in otherDisplays()) {
+            val factor = Toolkit.displayFactor(toolkit, speedDisplay, other, across) ?: continue
+            val kept = file.speed(other, across) ?: continue
+            file.put(other, across, ScrollSpeed(kept).apply { seed(speed, factor) }.saved())
         }
-        old.delete()
     }
 
-    private fun speeds() = java.util.Properties().apply {
-        runCatching { speedsFile?.takeIf { it.isFile }?.inputStream()?.use(::load) }
-    }
-
-    /** The file in the cache that keeps each app's scroll speed. */
-    private const val SCROLL_SPEEDS = "scroll-speeds-2.properties"
-    /** Where they were kept before ([moveOldSpeeds]). */
-    private const val OLD_SCROLL_SPEEDS = "scroll-speeds.properties"
-    /** The key's ending for an app's speed across. */
-    private const val ACROSS = ".across"
+    private val OLD_SCROLL_SPEEDS = listOf("scroll-speeds.properties", "scroll-speeds-2.properties")
+    /**
+     * Framebuffer pixels a drag must be worth (or have moved, for a value) before its measurement
+     * counts, a failure too ([ScrollSpeed.MAX_FAILURES]).
+     */
+    private const val MIN_MEASURED_TRAVEL = 32f
+    /** The toolkit is read this long after the viewer opens, then at most this often until found. */
+    private const val TOOLKIT_FIRST_MS = 5_000L
+    private const val TOOLKIT_RETRY_MS = 15_000L
 
     /**
      * What a wheel notch typically scrolls, in the app's pixels. Measured: a terminal about 45
@@ -604,12 +783,6 @@ object ViewerConnection {
         val fb = display?.framebuffer ?: return
         val client = waylandClient ?: return
         send { client.scroll(x, y, fb.width, fb.height, down, right) }
-    }
-
-    /** The pointer moved during a touch scroll in steps: the next step still counts ([WaylandClient.primeScroll]). */
-    fun primeScroll() {
-        val client = waylandClient ?: return
-        send { client.primeScroll() }
     }
 
     /**
@@ -631,6 +804,8 @@ object ViewerConnection {
     /** Android's clipboard has new text: announced (also to a connection still being made); read only when an app pastes. */
     @Volatile private var clipboardOffered = false
     private var wayland = false
+    /** An X11 app on Xwayland ([open]'s maximizeNewWindows). */
+    private var xwayland = false
     @Volatile private var waylandClient: WaylandClient? = null
     private const val CLIPBOARD_WAIT_MS = 2_000L
 
@@ -668,6 +843,7 @@ object ViewerConnection {
 
     /** Ends the connection (the session ended, or a new one starts). Main thread. */
     fun close() {
+        scrollFile?.save()
         val socket = socket
         this.socket = null
         client = null
@@ -682,10 +858,13 @@ object ViewerConnection {
         waylandClient?.close()
         waylandClient = null
         wayland = false
+        xwayland = false
         awaiting = false
         framePosted = false
         sender?.shutdown()
         sender = null
+        learnDown.cancel()
+        learnAcross.cancel()
         runCatching { socket?.shutdownInput() }
         runCatching { socket?.close() }
     }

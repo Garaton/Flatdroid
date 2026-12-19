@@ -1,0 +1,123 @@
+package com.garathon.flatdroid.viewer.input
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class ToolkitTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    @Test
+    fun gtkVersionsAreTold() {
+        assertEquals(Toolkit.GTK3, Toolkit.detect(sequenceOf("libgtk-3.so.0", "libglib-2.0.so.0")))
+        assertEquals(Toolkit.GTK4, Toolkit.detect(sequenceOf("libgtk-4.so.1")))
+    }
+
+    @Test
+    fun flutterInItsGtkWindowIsFlutter() {
+        assertEquals(Toolkit.FLUTTER, Toolkit.detect(sequenceOf("libgtk-3.so.0", "libflutter_linux_gtk.so", "libapp.so")))
+        assertEquals(false, Toolkit.scrollsByHeight(Toolkit.FLUTTER, waylandSteps = false))
+        assertNull(Toolkit.heightPower(Toolkit.FLUTTER, waylandSteps = false))
+    }
+
+    @Test
+    fun browsersThatLoadGtkForDialogsAreTheirOwn() {
+        assertEquals(Toolkit.GECKO, Toolkit.detect(sequenceOf("libgtk-3.so.0", "libxul.so")))
+        assertEquals(Toolkit.CHROMIUM, Toolkit.detect(sequenceOf("libgtk-3.so.0", Toolkit.CHROMIUM_PROCESS)))
+    }
+
+    @Test
+    fun qtAppsAreQtWithOrWithoutTheirWebEngine() {
+        assertEquals(Toolkit.QT, Toolkit.detect(sequenceOf("libQt6Gui.so.6")))
+        assertEquals(Toolkit.QT, Toolkit.detect(sequenceOf("libQt6Gui.so.6", "libQt6WebEngineCore.so.6", Toolkit.CHROMIUM_PROCESS)))
+    }
+
+    @Test
+    fun anAppWithNoneOfThemHasNoToolkit() {
+        assertNull(Toolkit.detect(sequenceOf("libSDL2-2.0.so.0", "libc.so.6")))
+    }
+
+    /** A 64-bit little-endian shared library named [soname]: one loaded segment, a dynamic section and its strings. */
+    private fun library(soname: String): ByteArray {
+        val strings = byteArrayOf(0) + soname.toByteArray() + byteArrayOf(0)
+        val phoff = 64
+        val dynamicAt = phoff + 2 * 56
+        val strtabAt = dynamicAt + 3 * 16
+        val size = strtabAt + strings.size
+        val vaddr = 0x10000L
+        val b = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(0, 0x464c457f).put(4, 2).put(5, 1).put(6, 1)
+        b.putLong(0x20, phoff.toLong()).putShort(0x36, 56).putShort(0x38, 2)
+        // PT_LOAD over the whole file at vaddr; PT_DYNAMIC.
+        b.putInt(phoff, 1).putLong(phoff + 8, 0).putLong(phoff + 16, vaddr).putLong(phoff + 32, size.toLong())
+        b.putInt(phoff + 56, 2).putLong(phoff + 56 + 8, dynamicAt.toLong()).putLong(phoff + 56 + 32, 48)
+        b.putLong(dynamicAt, 5).putLong(dynamicAt + 8, vaddr + strtabAt) // DT_STRTAB
+        b.putLong(dynamicAt + 16, 14).putLong(dynamicAt + 24, 1) // DT_SONAME
+        b.position(strtabAt)
+        b.put(strings)
+        return b.array()
+    }
+
+    @Test
+    fun aLibraryIsKnownByItsOwnNameUnderAnyFileName() {
+        val file = folder.newFile(".l2s.0109b73fe7ebee5df42786746b1c7e8e.file0001.0003")
+        file.writeBytes(library("libgtk-4.so.1"))
+        assertEquals("libgtk-4.so.1", ElfName.soname(file))
+        val data = folder.newFile(".l2s.17e3231514ec626f.file0001.0002")
+        data.writeBytes(ByteArray(200) { it.toByte() })
+        assertNull(ElfName.soname(data))
+    }
+
+    @Test
+    fun everyToolkitStartsOnEveryDisplayBothWays() {
+        for (toolkit in Toolkit.entries) for (display in listOf("wayland", "xwayland", "x11")) for (across in listOf(false, true)) {
+            val start = Toolkit.start(toolkit, display, across) ?: error("$toolkit $display $across")
+            assertEquals(start, ScrollSpeed().apply { start(start) }.share, 0f) // plausible: taken
+        }
+        assertEquals(0.2f, Toolkit.start(Toolkit.GECKO, "x11", across = true))
+        assertNull(Toolkit.start(Toolkit.GECKO, "vnc"))
+    }
+
+    @Test
+    fun aToolkitsSpeedIsOnlyWhereAnAppWithoutOneStarts() {
+        val fresh = ScrollSpeed()
+        fresh.start(1.35f)
+        assertEquals(1.35f, fresh.share, 0f)
+        assertEquals(true, fresh.measuring)
+        val saved = ScrollSpeed("unit=5.00 good=0.900 o=p last=1\np=0.900 pr=1020 u=1.00")
+        saved.start(1.35f)
+        assertEquals(0.9f, saved.share, 0f)
+    }
+
+    @Test
+    fun onlySomeToolkitsScrollByTheirHeight() {
+        assertEquals(true, Toolkit.scrollsByHeight(Toolkit.GTK3, waylandSteps = true))
+        assertEquals(true, Toolkit.scrollsByHeight(null, waylandSteps = true))
+        assertEquals(false, Toolkit.scrollsByHeight(Toolkit.GTK4, waylandSteps = true))
+        assertEquals(true, Toolkit.scrollsByHeight(Toolkit.GTK4, waylandSteps = false))
+        assertEquals(true, Toolkit.scrollsByHeight(Toolkit.QT, waylandSteps = true))
+        assertEquals(true, Toolkit.scrollsByView(Toolkit.QT))
+        for (t in listOf(Toolkit.GECKO, Toolkit.CHROMIUM, Toolkit.GTK3, Toolkit.GTK4, null)) assertEquals(false, Toolkit.scrollsByView(t))
+        for (t in listOf(Toolkit.GECKO, Toolkit.CHROMIUM)) assertEquals(false, Toolkit.scrollsByHeight(t, waylandSteps = false))
+        assertEquals(3, Toolkit.layouts(Toolkit.QT, "wayland", across = false).size)
+        assertEquals(0.21f, Toolkit.layouts(Toolkit.QT, "x11", across = true).first())
+        for (t in listOf(Toolkit.GTK3, Toolkit.GECKO, null)) assertEquals(emptyList<Float>(), Toolkit.layouts(t, "wayland", across = false))
+        assertEquals(2f / 3, Toolkit.heightPower(Toolkit.GTK3, waylandSteps = true))
+        assertEquals(2f / 3, Toolkit.heightPower(Toolkit.GTK4, waylandSteps = false))
+        assertNull(Toolkit.heightPower(Toolkit.GTK4, waylandSteps = true))
+        for (t in listOf(Toolkit.QT, null)) assertNull(Toolkit.heightPower(t, waylandSteps = false))
+    }
+
+    @Test
+    fun onlyQtsDisplaysDifferByAFactor() {
+        assertEquals(0.55f / 1.4f, Toolkit.displayFactor(Toolkit.QT, "wayland", "x11", across = false)!!, 0.001f)
+        assertEquals(1.2f / 0.45f, Toolkit.displayFactor(Toolkit.QT, "x11", "wayland", across = true)!!, 0.001f)
+        assertEquals(null, Toolkit.displayFactor(Toolkit.GECKO, "wayland", "x11", across = false))
+        assertEquals(null, Toolkit.displayFactor(Toolkit.QT, "wayland", "wayland", across = false))
+    }
+}

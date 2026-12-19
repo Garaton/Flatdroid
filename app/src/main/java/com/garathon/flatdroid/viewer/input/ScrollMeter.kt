@@ -3,19 +3,24 @@ package com.garathon.flatdroid.viewer.input
 import kotlin.math.abs
 
 /**
- * How far a drag moved an app's content, for learning its scroll speed ([ScrollSpeed]): the frame
- * before the drag's first notch and the frame once the content settled are each reduced to a
- * profile ([profile]: per row, the summed green of each of [BANDS] bands of columns), and the move
- * is the shift that lines the two up best ([shift]). Lined up by difference rather than equality,
- * so content the compositor resampled (at a fractional interface size, text moved by part of a
- * pixel comes out slightly different) still matches, and searched only among the moves the
- * notches sent make plausible. Two frames a drag, while an app's speed is still being learnt.
+ * How far an app's content moved between two frames, for learning its scroll speed
+ * ([ScrollSpeed], [ScrollChain]): each frame is reduced to a profile ([profile]: per row, the
+ * summed green of each of [BANDS] bands of columns), and the move is the shift that lines the two
+ * up best ([shift]). Lined up by difference rather than equality, so content the compositor
+ * resampled (at a fractional interface size, text moved by part of a pixel comes out slightly
+ * different) still matches, and searched only among the moves given. The search's sums run in
+ * [search]: fdview's (NEON) once the viewer loaded it, this file's own before Android 10.
  */
 object ScrollMeter {
     /** The width is cut into this many bands of columns, compared each on its own (a still sidebar is left out). */
-    const val BANDS = 8
-    /** Fewer notches than this measure too coarsely. */
-    const val MIN_NOTCHES = 2
+    const val BANDS = 16
+    /**
+     * A drag is measured from one notch: a wheel notch (the standalone X server) moves the content
+     * a whole amount, so one measures exactly. Small steps are held to [MIN_STEPS].
+     */
+    const val MIN_NOTCHES = 1
+    /** Fewer notches than this measure too coarsely when they move little each (Wayland's 1 pixel steps). */
+    const val MIN_STEPS = 2
     /** At most this share of the scrolling rows may move: the rest must still be on screen to line up. */
     const val MAX_MOVE = 0.75f
     /** Measurements a speed is the median of. */
@@ -24,29 +29,51 @@ object ScrollMeter {
     private const val MATCH = 0.75f
     /** The best move's difference must be at most this share of how much the content varies ([Area.contrast]). */
     private const val FIT = 0.25f
-    /** The first search takes every this many rows. */
+    /**
+     * The first search takes every this many rows, or more in a taller frame, so it looks at about
+     * [COARSE_LINES] (its cost grows with the frame's lines twice: once for the moves, once for the rows).
+     */
     private const val COARSE_ROWS = 4
+    private const val COARSE_LINES = 256
+    /**
+     * A sideways profile sums every this many rows of a frame [ACROSS_ROWS] tall, more in a taller
+     * one ([acrossStep]): the content moves along the rows, so the rows left out are the same in
+     * every frame, and a move is still found to the column.
+     */
+    private const val ACROSS_ROWS = 512
     /** A profile varying less than this share of its level is blank ([blank]). */
     private const val BLANK = 0.008f
     /** Frames differing less than this share of their level are the same frame (nothing scrolled, a cursor blinked). */
     private const val UNCHANGED = 0.002f
 
+    /** The rows a sideways profile of a frame [height] rows tall takes one of ([ACROSS_ROWS]). */
+    fun acrossStep(height: Int): Int = maxOf(1, (height + ACROSS_ROWS / 2) / ACROSS_ROWS)
+
     /**
      * The profile of [pixels] ([width] pixels of 4 bytes a row, rows [stride] bytes apart,
      * [height] rows) into [out]: for each row, each band of columns' summed green, row after row;
-     * or, for [columns] (a sideways scroll), for each column, each band of rows', column after
-     * column. The rest of this object takes either as "lines".
+     * or, for [columns] (a sideways scroll), for each column, each band of rows' (every
+     * [acrossStep]th), column after column. The rest of this object takes either as "lines". As
+     * fdview's (scroll.h), which the viewer uses from Android 10.
      */
     fun profile(pixels: ByteArray, stride: Int, width: Int, height: Int, out: IntArray, columns: Boolean = false) {
         if (columns) {
-            out.fill(0, 0, width * BANDS)
-            for (y in 0 until height) {
-                val band = (y.toLong() * BANDS / height).toInt()
-                var i = y * stride + 1
-                for (x in 0 until width) {
-                    out[x * BANDS + band] += pixels[i].toInt() and 0xff
-                    i += 4
+            // Each band of rows summed into a running row, then written out once: every pixel read in order.
+            val step = acrossStep(height)
+            val acc = IntArray(width)
+            for (band in 0 until BANDS) {
+                var from = ((height.toLong() * band + BANDS - 1) / BANDS).toInt()
+                val to = ((height.toLong() * (band + 1) + BANDS - 1) / BANDS).toInt()
+                from += (step - from % step) % step
+                acc.fill(0)
+                for (y in from until to step step) {
+                    var i = y * stride + 1
+                    for (x in 0 until width) {
+                        acc[x] += pixels[i].toInt() and 0xff
+                        i += 4
+                    }
                 }
+                for (x in 0 until width) out[x * BANDS + band] = acc[x]
             }
             return
         }
@@ -63,6 +90,44 @@ object ScrollMeter {
             }
         }
     }
+
+    /**
+     * The search's sums: for each move sign * m, m from min to max, how much `after` differs from
+     * `before` moved by it (down: positive) within lines top to bottom, in the bands set in
+     * `bands` (bit n: band n), on every step-th line, each band's difference at most cap; the
+     * average into out[m - min], [Float.MAX_VALUE] where nothing overlaps. False when it couldn't
+     * (the arguments don't fit the arrays): [KotlinSearch] then does it.
+     */
+    fun interface Search {
+        fun errors(
+            before: IntArray, after: IntArray, lines: Int, top: Int, bottom: Int, bands: Int, cap: Int,
+            sign: Int, min: Int, max: Int, step: Int, out: FloatArray,
+        ): Boolean
+    }
+
+    /** [Search] in Kotlin, as fdview's plain C path. */
+    val KotlinSearch = Search { before, after, _, top, bottom, bands, cap, sign, min, max, step, out ->
+        val active = Integer.bitCount(bands and 0xffff)
+        for (m in min..max) {
+            val move = sign * m
+            val from = maxOf(top, top - move)
+            val to = minOf(bottom, bottom - move)
+            var sum = 0L
+            var rows = 0
+            for (y in from until to step step) {
+                val b = y * BANDS
+                val a = (y + move) * BANDS
+                for (band in 0 until BANDS) if ((bands shr band) and 1 != 0) sum += minOf(abs(after[a + band] - before[b + band]), cap)
+                rows++
+            }
+            val n = rows * active
+            out[m - min] = if (n == 0) Float.MAX_VALUE else sum.toFloat() / n
+        }
+        true
+    }
+
+    /** The [Search] used: fdview's once loaded ([com.garathon.flatdroid.viewer.frames.NativeFrames]). */
+    @Volatile var search: Search = KotlinSearch
 
     /** The two profiles of [rows] rows differ: something on screen changed. */
     fun changed(before: IntArray, after: IntArray, rows: Int): Boolean {
@@ -87,21 +152,23 @@ object ScrollMeter {
     /**
      * How many rows (or columns) the content moved from [before] to [after] (profiles of [rows]
      * lines): up (or left) when [up] (scrolled down or right), by [min] to [max] lines. Null when a
-     * move of [max] couldn't line up (too much of the content would be gone), or when no move in
+     * move of [max] couldn't line up (too much of the content would be gone; with [fit], [max] is
+     * cut to what can line up instead, for moves predicted to stay well below it), or when no move in
      * that range lines the two up clearly better than any other (the content changed otherwise, or
      * repeats itself, as lines that look alike do), so a doubtful match never counts.
      *
      * Only the part that scrolls is compared ([Area]). First every move on every fourth row; then, on
      * every row, around the best and around the best other match.
      */
-    fun shift(before: IntArray, after: IntArray, rows: Int, up: Boolean, min: Int, max: Int): Int? {
+    fun shift(before: IntArray, after: IntArray, rows: Int, up: Boolean, min: Int, max: Int, fit: Boolean = false): Int? {
         val area = Area.of(before, after, rows)
         // A move beyond what can line up may have happened: a match below it would be a wrong one
         // (lines further on that look alike), so no answer.
-        if (max > ((area.bottom - area.top) * MAX_MOVE).toInt() || min > max) return null
-        val top = max
+        val limit = ((area.bottom - area.top) * MAX_MOVE).toInt()
+        val top = if (fit) minOf(max, limit) else max
+        if (top > limit || min > top) return null
         val sign = if (up) -1 else 1
-        val errors = FloatArray(top - min + 1) { area.error(sign * (min + it), COARSE_ROWS) }
+        val errors = area.errors(sign, min, top, maxOf(COARSE_ROWS, rows / COARSE_LINES))
         var best = 0
         for (k in errors.indices) if (errors[k] < errors[best]) best = k
         // The best's own dip (the difference rising either way from it) is the same match, a line
@@ -114,7 +181,7 @@ object ScrollMeter {
         for (k in errors.indices) if ((k < left || k > right) && (other < 0 || errors[k] < errors[other])) other = k
         val (move, error) = area.refine(sign, min + best, min, top)
         // Clearly the best: another move lining up nearly as well (a line further on) leaves it in doubt.
-        val against = if (other < 0) area.error(0) else area.refine(sign, min + other, min, top).second
+        val against = if (other < 0) area.errors(sign, 0, 0)[0] else area.refine(sign, min + other, min, top).second
         // And close in itself: a wrong move lines up about as badly as the content varies.
         return if (error <= MATCH * against && against > 0f && error <= FIT * area.cap) sign * move else null
     }
@@ -128,10 +195,13 @@ object ScrollMeter {
     private class Area(
         private val before: IntArray,
         private val after: IntArray,
+        private val lines: Int,
         val top: Int,
         val bottom: Int,
         private val bands: BooleanArray,
     ) {
+        /** [bands] as bits, for [search]. */
+        private val mask = bands.foldIndexed(0) { i, m, on -> if (on) m or (1 shl i) else m }
         /**
          * How much the content varies ([contrast]), and the most one part's difference counts:
          * something thin that stays put while the content moves (a scrollbar, a text cursor: a
@@ -139,22 +209,17 @@ object ScrollMeter {
          */
         val cap: Float by lazy { contrast().first }
 
-        /** How much the frame after differs from the one before moved by [move] rows (down: positive), within the area, on every [step]th row. */
-        fun error(move: Int, step: Int = 1): Float {
+        /**
+         * How much the frame after differs from the one before moved by each of [sign] * [min] to
+         * [max] rows (down: positive), within the area, on every [step]th row.
+         */
+        fun errors(sign: Int, min: Int, max: Int, step: Int = 1): FloatArray {
+            val out = FloatArray(max - min + 1)
             val capped = maxOf(1, cap.toInt())
-            val from = maxOf(top, top - move)
-            val to = minOf(bottom, bottom - move)
-            var sum = 0L
-            var n = 0
-            for (y in from until to step step) {
-                val b = y * BANDS
-                val a = (y + move) * BANDS
-                for (band in 0 until BANDS) if (bands[band]) {
-                    sum += minOf(abs(after[a + band] - before[b + band]), capped)
-                    n++
-                }
+            if (!search.errors(before, after, lines, top, bottom, mask, capped, sign, min, max, step, out)) {
+                KotlinSearch.errors(before, after, lines, top, bottom, mask, capped, sign, min, max, step, out)
             }
-            return if (n == 0) Float.MAX_VALUE else sum.toFloat() / n
+            return out
         }
 
         /** How much the content varies: how far the area's parts of [profile] lie from their average, on average; and that average. */
@@ -180,14 +245,13 @@ object ScrollMeter {
 
         /** Of the moves (each [sign]ed) [around] and a row either side, within [min] to [max], the one that lines up best, and its difference. */
         fun refine(sign: Int, around: Int, min: Int, max: Int): Pair<Int, Float> {
+            val from = maxOf(min, around - 1)
+            val errors = errors(sign, from, minOf(max, around + 1))
             var move = around
             var least = Float.MAX_VALUE
-            for (m in maxOf(min, around - 1)..minOf(max, around + 1)) {
-                val e = error(sign * m)
-                if (e < least) {
-                    least = e
-                    move = m
-                }
+            for (k in errors.indices) if (errors[k] < least) {
+                least = errors[k]
+                move = from + k
             }
             return move to least
         }
@@ -200,17 +264,18 @@ object ScrollMeter {
                 var bottom = rows
                 while (bottom > top && same(bottom - 1)) bottom--
                 val bands = BooleanArray(BANDS) { band -> (top until bottom).any { before[it * BANDS + band] != after[it * BANDS + band] } }
-                return Area(before, after, top, bottom, bands)
+                return Area(before, after, rows, top, bottom, bands)
             }
         }
     }
 
     /**
-     * The middle of [values] (oldest first). For an even count the newest is left out, so a
-     * second measurement alone never moves the value halfway towards one that went wrong.
+     * The middle of [values]; for an even count the mean of the two middle ones, so every
+     * measurement counts at once ([ScrollSpeed] holds one far off until another agrees).
      */
     fun median(values: List<Float>): Float {
-        val sorted = (if (values.size % 2 == 0) values.dropLast(1) else values).sorted()
-        return sorted[sorted.size / 2]
+        val sorted = values.sorted()
+        val half = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[half] else (sorted[half - 1] + sorted[half]) / 2
     }
 }

@@ -59,7 +59,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 - Build: `./gradlew assembleDebug` (release: `./gradlew assembleRelease`, signed on the owner's machine; each release bumps `versionName` and `versionCode` in `app/build.gradle.kts`)
 - Unit tests: `./gradlew testDebugUnitTest testReleaseUnitTest` (release builds have their own source set). CI runs these plus `assembleDebug` and lint on pushes and pull requests to `main`.
 - Lint: `./gradlew lintArm64Debug` (CI runs it; errors fail the build). `OsConstants.O_CLOEXEC`, `Os.fcntlInt` and `ProcessBuilder`'s redirects exist (hidden) from Android 7.0, checked on the API 24 and 26 images, so their `NewApi` errors are suppressed where they are used, each with its reason.
-- Native host tests (in `native/`): `fdwalk/test.sh --sanitize`, `fdframe/test.sh --sanitize [ndk dir]` (with the NDK it also runs the NEON code on an adb phone), `fdsec/test.sh <ndk dir>`, `fdv4l2/test.sh <ndk dir>`. Run the matching one after changing that C.
+- Native host tests (in `native/`): `fdwalk/test.sh --sanitize`, `fdframe/test.sh --sanitize [ndk dir]` and `fdview/test.sh --sanitize [ndk dir]` (with the NDK they also run the NEON code on an adb phone), `fdsec/test.sh <ndk dir>`, `fdv4l2/test.sh <ndk dir>`. Run the matching one after changing that C.
 - Install and run: `./gradlew installArm64Debug` (Waydroid: `installX86_64Debug`), then `adb shell am start -n com.garathon.flatdroid/.MainActivity`
 - Logs: `adb logcat --pid=$(adb shell pidof com.garathon.flatdroid)`
 - On a debug build, Flatdroid's files: `adb shell run-as com.garathon.flatdroid` (`files/alpine/rootfs`, `files/appdata/<ID>`, `files/*.properties`, `no_backup/work`, `cache/logs/flatdroid.log`).
