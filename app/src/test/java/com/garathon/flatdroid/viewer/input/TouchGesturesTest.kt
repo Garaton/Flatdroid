@@ -33,6 +33,29 @@ class TouchGesturesTest {
     }
 
     @Test
+    fun aDoubleTapsSecondTouchDraggedHoldsTheDoubleClickToSelectByWords() {
+        touch.down(100f, 200f, afterTap = true)
+        touch.move(103f, 201f) // within the slop: nothing yet
+        touch.move(160f, 205f) // a drag: pressed where it went down, then moved, not scrolled
+        touch.up(200f, 210f)
+        assertEquals(listOf("press 0 100,200", "move 160,205", "release 200,210"), out.events)
+    }
+
+    @Test
+    fun aDoubleTapsSecondTouchHeldKeepsTheDoubleClickPressed() {
+        touch.down(100f, 200f, afterTap = true)
+        touch.holdRecognised() // not a right-click: the word stays selected
+        touch.move(180f, 200f)
+        touch.up(180f, 200f)
+        assertEquals(listOf("held", "press 0 100,200", "move 180,200", "release 180,200"), out.events)
+        // Let go at once, it is the double click's second tap.
+        out.events.clear()
+        touch.down(100f, 200f, afterTap = true)
+        touch.up(100f, 200f)
+        assertEquals(listOf("click 0 100,200"), out.events)
+    }
+
+    @Test
     fun aDragScrollsOneNotchPerStepAndTheContentFollowsTheFinger() {
         touch.down(100f, 500f)
         touch.move(100f, 480f) // past the slop: scrolling starts here

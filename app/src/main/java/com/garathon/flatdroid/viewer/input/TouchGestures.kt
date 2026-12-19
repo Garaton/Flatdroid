@@ -25,8 +25,10 @@ interface PointerOutput {
 /**
  * One finger, phone-style: a tap clicks; a drag scrolls (the content follows the finger); a hold
  * ([holdRecognised], after the system's long-press delay without moving) then a move drags with the
- * left button, a hold then lift is a right-click. A second finger cancels the gesture (it zooms
- * instead). Not thread-safe: called from the UI thread.
+ * left button, a hold then lift is a right-click. A touch that follows a tap as a double tap's
+ * second ([down]'s afterTap) and then moves or holds presses the left button at once and keeps
+ * it, so the app gets a held double click: a drag selects by words, as in Android's text. A second
+ * finger cancels the gesture (it zooms instead). Not thread-safe: called from the UI thread.
  *
  * [slop]: movement (px) that still counts as holding still; [scrollStep]: finger travel (px) per
  * wheel notch, which may change between moves. A drag let go with speed goes on through [flingTo]
@@ -95,8 +97,12 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
     /** The gesture waits for [holdRecognised] (the view schedules it at the long-press delay). */
     val waitingForHold: Boolean get() = state == State.DOWN
 
-    fun down(x: Float, y: Float) {
+    /** The touch is a double tap's second: a move or hold presses instead of scrolling or holding. */
+    private var afterTap = false
+
+    fun down(x: Float, y: Float, afterTap: Boolean = false) {
         state = State.DOWN
+        this.afterTap = afterTap && !steering
         downX = x; downY = y
         lastX = x; lastY = y
         atX = x; atY = y
@@ -111,6 +117,10 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
         when (state) {
             State.DOWN -> if (!moved(x, y)) {
                 if (!steering) output.hover(x, y)
+            } else if (afterTap) {
+                state = State.DRAGGING
+                output.press(BUTTON_LEFT, downX, downY)
+                output.move(x, y)
             } else {
                 // Either starts where the finger crossed the slop: no jump of a slop's worth.
                 if (steering) {
@@ -176,8 +186,14 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
 
     fun holdRecognised() {
         if (state != State.DOWN) return
-        state = State.HELD
         output.held()
+        if (afterTap) {
+            // The double click stays held: what it selected, a later move extends.
+            state = State.DRAGGING
+            output.press(BUTTON_LEFT, downX, downY)
+            return
+        }
+        state = State.HELD
     }
 
     fun up(x: Float, y: Float) {

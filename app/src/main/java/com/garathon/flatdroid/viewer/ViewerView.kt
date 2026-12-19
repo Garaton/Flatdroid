@@ -47,6 +47,7 @@ import com.garathon.flatdroid.viewer.protocol.Display
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -690,7 +691,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 // Only in steps: moves apart from them keep apps scrolling. Wheel notches come with
                 // the pointer's place in the same event, and a move between them ends Gecko's scroll.
                 gestures.pointerFollowsScroll = connection.scrollsInSteps
-                gestures.down(event.x, event.y)
+                touchAfterTap = followsTap(event.eventTime, event.x, event.y)
+                gestures.down(event.x, event.y, touchAfterTap)
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -864,8 +866,23 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * once the keyboard edits, which replaces a selection anyway.
      */
     private var selectionPossible = false
-    /** When the last tap went down ([click]). */
+    /** When the last tap was let go ([click]), and where (in the view) it went. */
     private var lastTapAt = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+    /** The touch going on is a double or triple tap's later one ([followsTap]). */
+    private var touchAfterTap = false
+
+    /**
+     * A touch down at [downAt] at ([x], [y]) follows the last tap as Android's double taps do: 40 ms
+     * to the system's double tap timeout (300 ms) after it was let go, within its double tap slop
+     * (100 dp). Not with a modifier key held (a Ctrl-click is one click).
+     */
+    private fun followsTap(downAt: Long, x: Float, y: Float): Boolean {
+        val gap = downAt - lastTapAt
+        return !keys.modifiersOn && gap >= DOUBLE_TAP_MIN_MS && gap <= ViewConfiguration.getDoubleTapTimeout() &&
+            hypot(x - lastTapX, y - lastTapY) <= ViewConfiguration.get(context).scaledDoubleTapSlop
+    }
     /**
      * After a lone tap, the keyboard asks the app where its cursor went ([TextBridge.askCursor]),
      * unless it did as the app took the tap. The tap let go of any selection.
@@ -921,11 +938,18 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * second (an old game's menus) missed a press that was already over. Any input meanwhile sends
      * the release first ([flushRelease]).
      */
-    override fun click(button: Int, x: Float, y: Float) {
+    override fun click(button: Int, tapX: Float, tapY: Float) {
         val now = SystemClock.uptimeMillis()
         // The second or third tap of a double or triple tap selects in most apps.
-        val lone = button == 0 && now - lastTapAt > MULTI_TAP_MS && !keys.modifiersOn
+        val again = button == 0 && touchAfterTap
+        val lone = button == 0 && !again && !keys.modifiersOn
+        // A finger's second tap lands apart from its first, further than apps let a double click's
+        // clicks lie (GTK and Qt: 5 pixels): it goes where the first went, as Android's double tap does.
+        val x = if (again) lastTapX else tapX
+        val y = if (again) lastTapY else tapY
         lastTapAt = now
+        lastTapX = x
+        lastTapY = y
         // A selection there before stays until the button is let go: the app is asked only after.
         val selectedBefore = selectionPossible || bridge?.selected == true
         if (!lone) selectionPossible = true
@@ -952,6 +976,14 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     override fun press(button: Int, x: Float, y: Float) {
         // A hold or a drag: it may select.
         selectionPossible = true
+        if (touchAfterTap) {
+            // A double tap held or dragged: the app's double click, where the first tap went. No triple after it.
+            touchAfterTap = false
+            lastTapAt = 0L
+            touch(0, lastTapX, lastTapY)
+            mouseButtons = 1 shl button
+            return touch(mouseButtons, lastTapX, lastTapY)
+        }
         touch(0, x, y)
         mouseButtons = 1 shl button
         touch(mouseButtons, x, y)
@@ -1295,8 +1327,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
          * Cortex-A53 took 100 ms in every try, 75 ms in most, 50 ms and less rarely.
          */
         private const val CLICK_RELEASE_MS = 100L
-        /** Taps closer together than this are a double or triple tap (GTK's double click is 400 ms). */
-        private const val MULTI_TAP_MS = 500L
+        /** A double tap's second touch at least this long after the first was let go (Android's hidden minimum). */
+        private const val DOUBLE_TAP_MIN_MS = 40L
         /**
          * How long after a lone tap's release the app is asked where its cursor went, if it didn't
          * tell as it took the tap (GTK 3 does, and is asked then).
