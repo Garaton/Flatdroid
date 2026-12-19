@@ -44,6 +44,7 @@ import com.garathon.flatdroid.util.io.readBytesUpTo
 import java.io.File
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import com.garathon.flatdroid.ui.theme.motion
 
 /** Decoded icons: at most 1/16 of the app's heap, and 16 MB, apart from screenshots. */
 private val memory = BitmapMemoryCache(minOf(Runtime.getRuntime().maxMemory() / 16, 16L * 1024 * 1024).toInt())
@@ -80,10 +81,11 @@ fun AppIcon(file: File?, modifier: Modifier = Modifier, decodePx: Int? = null, p
     // An icon that wasn't ready fades in the first time it is shown; one in memory, or shown before, is there at once.
     // (A null path can't be looked up in the concurrent set: it throws.)
     val alpha = remember(file) { Animatable(if (image != null || (file != null && file.path in shownBefore)) 1f else 0f) }
+    val fade = motion(tween<Float>(FADE_MILLIS))
     LaunchedEffect(image) {
         if (image != null) {
             file?.let { shownBefore += it.path }
-            alpha.animateTo(1f, tween(FADE_MILLIS))
+            alpha.animateTo(1f, fade)
         }
     }
     if (image != null) Image(image, contentDescription = null, modifier = modifier.alpha(alpha.value).clip(RoundedCornerShape(8.dp))) else Box(modifier)

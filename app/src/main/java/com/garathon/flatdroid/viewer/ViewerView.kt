@@ -51,6 +51,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
+import com.garathon.flatdroid.settings.LiveSettings
 
 /**
  * The session's screen: the framebuffer ([FrameDrawer]) drawn fitted to the view (black bars around it), with
@@ -195,9 +196,17 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         }
     }
 
-    /** Moves the frame back to [to], smoothly. */
+    /** Moves the frame back to [to], smoothly (at once with reduce motion). */
     private fun placeBack(to: Placement) {
         if (zoom == to.zoom && offsetX == to.x && offsetY == to.y) return
+        if (LiveSettings.user.value?.reduceMotion == true) {
+            moved = to.moved
+            zoom = to.zoom
+            offsetX = to.x
+            offsetY = to.y
+            layoutFrame()
+            return reportVisible()
+        }
         val fromZoom = zoom
         val fromX = offsetX
         val fromY = offsetY

@@ -75,6 +75,7 @@ import java.util.Date
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.garathon.flatdroid.ui.theme.motion
 
 /** A row of the list and the pinned one: the same height, the divider not counted. */
 internal val ROW_HEIGHT = 64.dp
@@ -178,6 +179,7 @@ fun HomeScreen(
     val lazy = listState.list
     val isRunning = runningState != null
     val pinned = remember { Animatable(if (isRunning) 1f else 0f) }
+    val pin = motion(tween<Float>(PIN_MILLIS))
     // The last app that started or ran: the pinned row still shows it while it shrinks away after a stop.
     var lastState by remember { mutableStateOf(runningState) }
     LaunchedEffect(runningState) { if (runningState != null) lastState = runningState }
@@ -213,7 +215,7 @@ fun HomeScreen(
             }
         } else {
             fadeRow = null
-            pinned.animateTo(target, tween(PIN_MILLIS))
+            pinned.animateTo(target, pin)
         }
     }
     // Shown while it has any height (it also stays drawn, as it was, while it shrinks away).
@@ -260,7 +262,7 @@ fun HomeScreen(
         // The list fades in the first time it is shown.
         val fadeIn = remember { !listState.shownOnce }
         LaunchedEffect(apps != null) { if (apps != null) listState.shownOnce = true }
-        val listAlpha by animateFloatAsState(if (apps != null || !fadeIn) 1f else 0f, tween(LIST_FADE_MILLIS), label = "list fade")
+        val listAlpha by animateFloatAsState(if (apps != null || !fadeIn) 1f else 0f, motion(tween(LIST_FADE_MILLIS)), label = "list fade")
         Box(modifier = Modifier.weight(1f).fillMaxWidth().alpha(listAlpha)) {
             when {
                 apps == null -> Unit
@@ -329,7 +331,8 @@ private fun AppRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val background = remember(app.id, fadeFromHighlight) { Animatable(if (fadeFromHighlight) colors.secondaryContainer else colors.surface) }
-    LaunchedEffect(app.id, fadeFromHighlight) { if (fadeFromHighlight) background.animateTo(colors.surface, tween(ROW_FADE_MILLIS)) }
+    val fade = motion(tween<androidx.compose.ui.graphics.Color>(ROW_FADE_MILLIS))
+    LaunchedEffect(app.id, fadeFromHighlight) { if (fadeFromHighlight) background.animateTo(colors.surface, fade) }
     Row(
         modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT).background(background.value).clickable(enabled = enabled, onClick = onLaunch)
             .padding(start = 16.dp, end = 4.dp),

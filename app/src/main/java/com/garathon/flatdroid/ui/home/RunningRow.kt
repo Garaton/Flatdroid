@@ -46,6 +46,7 @@ import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.session.SessionState
 import com.garathon.flatdroid.ui.common.IconAction
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.theme.motion
 
 /**
  * The app that starts or runs, pinned above the list in the shape of a list row: its icon and
@@ -74,7 +75,8 @@ fun RunningRow(
     }
     val colors = MaterialTheme.colorScheme
     val background = remember { Animatable(if (fromRow) colors.surface else colors.secondaryContainer) }
-    LaunchedEffect(Unit) { if (fromRow) background.animateTo(colors.secondaryContainer, tween(300)) }
+    val fade = motion(tween<androidx.compose.ui.graphics.Color>(300))
+    LaunchedEffect(Unit) { if (fromRow) background.animateTo(colors.secondaryContainer, fade) }
     Column(modifier.fillMaxWidth().background(background.value)) {
         Row(
             Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(start = 16.dp, end = 4.dp),

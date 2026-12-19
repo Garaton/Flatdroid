@@ -148,6 +148,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
+import com.garathon.flatdroid.ui.theme.LocalReduceMotion
+import com.garathon.flatdroid.ui.theme.instantChange
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -253,9 +255,11 @@ class MainActivity : ComponentActivity() {
                         !setup.isComplete || setup.running -> AppStage.SETUP
                         else -> AppStage.MAIN
                     }
+                    val reduceMotion = LocalReduceMotion.current
                     AnimatedContent(
                         targetState = stage,
                         transitionSpec = {
+                            if (reduceMotion) return@AnimatedContent instantChange()
                             val shift = { width: Int -> width / 12 }
                             // Forward goes in from the right, back (a reset) from the left.
                             val forward = targetState.ordinal > initialState.ordinal
@@ -654,11 +658,13 @@ class MainActivity : ComponentActivity() {
         Column(modifier) {
         // Between levels (home, settings, the browser) the screen slides sideways; pages of one
         // level change inside their own screen.
+        val reduceMotion = LocalReduceMotion.current
         AnimatedContent(
             targetState = screen,
             modifier = Modifier.weight(1f),
             contentKey = { it.level },
             transitionSpec = {
+                if (reduceMotion) return@AnimatedContent instantChange()
                 val forward = targetState.level > initialState.level
                 // The settings screen is on the home screen's side: an app's from the left, the rest from the right.
                 val from = if (forward) targetState.side else -initialState.side

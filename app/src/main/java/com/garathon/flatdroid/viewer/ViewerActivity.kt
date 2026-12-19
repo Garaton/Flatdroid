@@ -119,6 +119,8 @@ import com.garathon.flatdroid.settings.LiveSettings
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.viewer.profiler.ProfilerOverlay
 import com.garathon.flatdroid.viewer.profiler.ProfilerView
+import com.garathon.flatdroid.ui.theme.motion
+import androidx.compose.animation.core.spring
 
 /**
  * The running session's screen, full screen under a slim bar (back to the app list, the soft
@@ -213,8 +215,9 @@ class ViewerActivity : ComponentActivity() {
                 // slides; read while laying out, like the keyboard.
                 var keysAlone by rememberSaveable { mutableStateOf(false) }
                 var keysWithKeyboard by rememberSaveable { mutableStateOf(true) }
-                val keysAloneOffset = animateIntAsState(if (keysAlone) 0 else rowHeight, label = "extra keys")
-                val keysWithKeyboardOffset = animateIntAsState(if (keysWithKeyboard) 0 else rowHeight, label = "extra keys with keyboard")
+                val slide = motion(spring(visibilityThreshold = 1))
+                val keysAloneOffset = animateIntAsState(if (keysAlone) 0 else rowHeight, slide, label = "extra keys")
+                val keysWithKeyboardOffset = animateIntAsState(if (keysWithKeyboard) 0 else rowHeight, slide, label = "extra keys with keyboard")
                 var confirmStop by rememberSaveable { mutableStateOf(false) }
                 val noWindow by remember {
                     SessionController.ui.map { (it.state as? SessionState.Running)?.noWindow == true }.distinctUntilChanged()

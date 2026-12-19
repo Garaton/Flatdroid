@@ -57,6 +57,7 @@ import com.garathon.flatdroid.ui.common.SaveAs
 import com.garathon.flatdroid.storage.Names
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.garathon.flatdroid.ui.theme.LocalReduceMotion
 
 /** A download is about to start on a metered connection (mobile data, mostly): the user decides, or it waits for Wi-Fi ([onWait]). */
 @Composable
@@ -280,6 +281,7 @@ fun UseLaunchDialog(sensor: Sensor, appName: String, onAnswer: (allow: Boolean) 
 fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val reduceMotion = LocalReduceMotion.current
     val context = LocalContext.current
     val tail = remember(lines) { LogTail.of(lines) }
     val saver = rememberLauncherForActivityResult(SaveAs()) { uri -> if (uri != null) scope.launch { saveLog(context, uri, lines) } }
@@ -304,8 +306,8 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { scope.launch { scroll.animateScrollTo(0) } }) { Text(stringResource(R.string.log_top)) }
-                TextButton(onClick = { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }) { Text(stringResource(R.string.log_bottom)) }
+                TextButton(onClick = { scope.launch { if (reduceMotion) scroll.scrollTo(0) else scroll.animateScrollTo(0) } }) { Text(stringResource(R.string.log_top)) }
+                TextButton(onClick = { scope.launch { if (reduceMotion) scroll.scrollTo(scroll.maxValue) else scroll.animateScrollTo(scroll.maxValue) } }) { Text(stringResource(R.string.log_bottom)) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },

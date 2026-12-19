@@ -56,6 +56,10 @@ import com.garathon.flatdroid.ui.common.LocalDeveloperOptions
 import com.garathon.flatdroid.ui.common.aboveKeyboard
 import com.garathon.flatdroid.ui.theme.Spacing
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.theme.motion
+import com.garathon.flatdroid.ui.theme.LocalReduceMotion
+import com.garathon.flatdroid.ui.theme.instantChange
+import androidx.compose.animation.core.spring
 
 /** A page of a settings screen: its icon in the rail, and its title (the rail has no text, the page shows it). */
 interface SettingsPage {
@@ -85,7 +89,7 @@ fun <P : SettingsPage> SettingsShell(
 ) {
     val focus = LocalFocusManager.current
     LaunchedEffect(dimmed) { if (dimmed) focus.clearFocus() }
-    val dim by animateFloatAsState(if (dimmed) 0.5f else 1f, label = "dim")
+    val dim by animateFloatAsState(if (dimmed) 0.5f else 1f, motion(spring()), label = "dim")
     // The keyboard takes the room under the page, so the page scrolls to what it covers. The navigation bar's
     // share of it is already padded by the screen.
     Column(modifier.fillMaxSize().aboveKeyboard()) {
@@ -103,11 +107,15 @@ fun <P : SettingsPage> SettingsShell(
         Row(Modifier.weight(1f).fillMaxWidth()) {
             SettingsRail(pages, selected, onSelect)
             val shift = with(LocalDensity.current) { PAGE_SHIFT.roundToPx() }
+            val reduceMotion = LocalReduceMotion.current
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 AnimatedContent(
                     targetState = selected,
                     modifier = Modifier.fillMaxSize().alpha(dim),
-                    transitionSpec = { pageTransition(pages.indexOf(targetState) > pages.indexOf(initialState), shift) },
+                    transitionSpec = {
+                        if (reduceMotion) instantChange()
+                        else pageTransition(pages.indexOf(targetState) > pages.indexOf(initialState), shift)
+                    },
                     label = "settings page",
                 ) { page -> CompositionLocalProvider(LocalDeveloperOptions provides developerOptions) { content(page) } }
                 // Everything on the page, whatever it is made of, looks and acts the same while applying.

@@ -54,6 +54,7 @@ import com.garathon.flatdroid.ui.dialogs.ResetDialog
 import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 import com.garathon.flatdroid.ui.theme.Spacing
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.theme.motion
 
 /**
  * The second screen of setup, the same for everyone: the steps with their state, how far the whole
@@ -177,7 +178,7 @@ private fun OverallProgress(ui: SetupUi) {
     val steps = SetupStep.entries.size
     val done = ui.completed.size
     val target = (done.toFloat() / steps).coerceIn(0f, 1f)
-    val progress by animateFloatAsState(target, tween(400), label = "setup progress")
+    val progress by animateFloatAsState(target, motion(tween(400)), label = "setup progress")
     // Nothing yet to say before setup starts.
     if (!ui.running && done == 0 && ui.failed == null) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -211,7 +212,7 @@ private fun StepRow(step: SetupStep, ui: SetupUi) {
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         // Fades between states only; progress within a state just moves the ring.
-        Crossfade(targetState = state, label = "step") { shown ->
+        Crossfade(targetState = state, animationSpec = motion(tween()), label = "step") { shown ->
             StepMark {
                 val fraction = ui.fraction
                 when (shown) {

@@ -167,6 +167,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.theme.motion
+import androidx.compose.animation.core.spring
 
 /** What Flathub said about an app's sizes and permissions. */
 private sealed interface Summary {
@@ -601,11 +603,11 @@ fun BrowseAppPager(
     val titles = remember { mutableStateMapOf<String, BarTitle?>() }
     val barTitle = pages.getOrNull(pager.currentPage)?.let { titles[it] }
     // The line under the bar comes and goes with the title, in step with its fade.
-    val lineAlpha by animateFloatAsState(if (barTitle != null) 1f else 0f, tween(), label = "line")
+    val lineAlpha by animateFloatAsState(if (barTitle != null) 1f else 0f, motion(tween()), label = "line")
     Column(modifier.fillMaxSize()) {
         // Close (back) at the far right, as the other screens close.
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Crossfade(barTitle, Modifier.weight(1f), tween(), label = "title") { title ->
+            Crossfade(barTitle, Modifier.weight(1f), motion(tween()), label = "title") { title ->
                 // As per-app settings' bar; an icon not downloaded yet leaves its place empty, as in the header.
                 if (title != null) AppTitle(title.icon, title.name, title.id, placeholder = false)
             }
@@ -659,12 +661,13 @@ private fun ScreenshotViewer(shots: List<Screenshot>, start: Int, onClose: () ->
         val pager = rememberPagerState(initialPage = start) { shots.size }
         val scope = rememberCoroutineScope()
         val dragY = remember { Animatable(0f) }
+        val back = motion(spring<Float>())
         val dismissPx = with(LocalDensity.current) { DISMISS_DRAG.toPx() }
         var zoomed by remember { mutableStateOf(false) }
         val swipe = Modifier.pointerInput(Unit) {
             detectVerticalDragGestures(
-                onDragEnd = { if (abs(dragY.value) > dismissPx) onClose() else scope.launch { dragY.animateTo(0f) } },
-                onDragCancel = { scope.launch { dragY.animateTo(0f) } },
+                onDragEnd = { if (abs(dragY.value) > dismissPx) onClose() else scope.launch { dragY.animateTo(0f, back) } },
+                onDragCancel = { scope.launch { dragY.animateTo(0f, back) } },
             ) { change, amount ->
                 change.consume()
                 scope.launch { dragY.snapTo(dragY.value + amount) }
