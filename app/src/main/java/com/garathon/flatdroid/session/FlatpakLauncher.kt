@@ -10,6 +10,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.provider.Settings
 import android.system.Os
 import android.view.Display
 import android.view.Surface
@@ -43,6 +45,7 @@ import com.garathon.flatdroid.session.helpers.SessionBus
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.session.helpers.WaylandVnc
 import com.garathon.flatdroid.storage.AppData
+import com.garathon.flatdroid.storage.LowStorage
 import com.garathon.flatdroid.flatpak.integrity.FileIntegrity
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
@@ -152,6 +155,9 @@ class FlatpakLauncher(private val context: Context) {
     private var alpineRoot: AlpineRoot? = null
     /** This session is the app's terminal ([LaunchOptions.shell]): the app itself doesn't run, so its use isn't counted. */
     private var shellSession = false
+    /** The app's cache is in the work folder for this launch ([RunningCache]). */
+    private var cacheInWork = false
+    private val runningCache = AppData.runningCache(context)
     /** An Alpine program's empty /app, emptied for each of its launches. */
     private val emptyApp = File(sessionDir, "alpine-app")
 
@@ -211,7 +217,33 @@ class FlatpakLauncher(private val context: Context) {
      * the user's answers about the microphone and camera when asked before the launch. [relaunch]:
      * the same session again after [needsX11], with the log kept and the launch counted once.
      */
-    fun run(appId: String, answers: Map<Sensor, Boolean> = emptyMap(), shell: Boolean = false, relaunch: Boolean = false): Boolean {
+    fun run(appId: String, answers: Map<Sensor, Boolean> = emptyMap(), shell: Boolean = false, relaunch: Boolean = false): Boolean = try {
+        launch(appId, answers, shell, relaunch)
+    } finally {
+        endWork(appId)
+    }
+
+    /**
+     * What the launch kept in the work folder, which holds only a running session: the app's root
+     * and private /tmp go, and its cache goes back to the cache.
+     */
+    private fun endWork(appId: String) {
+        cacheInWork = false
+        for (dir in listOf(File(AppData.rootsDir(context), appId), File(AppData.appTmpDir(context), appId))) {
+            try {
+                AndroidTarFs.deleteTree(dir)
+            } catch (e: Exception) {
+                SessionController.log("[flatdroid] couldn't remove ${dir.name} from the work folder: $e")
+            }
+        }
+        try {
+            runningCache.putBack(appId)
+        } catch (e: Exception) {
+            SessionController.log("[flatdroid] couldn't move the app's cache back: $e")
+        }
+    }
+
+    private fun launch(appId: String, answers: Map<Sensor, Boolean>, shell: Boolean, relaunch: Boolean): Boolean {
         ending = null
         needsX11 = false
         shellSession = shell
@@ -267,6 +299,12 @@ class FlatpakLauncher(private val context: Context) {
         // A launch in Temporary Home mode replaces the temporary home, so not while it is exported.
         if (StorageTasks.busyWith(appId) || (settings.homeMode == HomeMode.TEMPORARY && StorageTasks.exportingTempHome(StorageTaskService.pendingTasks(context)))) {
             throw LaunchException(context.getString(R.string.launch_storage_busy))
+        }
+        if (settings.homeMode != HomeMode.TEMPORARY) {
+            // Out of the cache while the app runs, where Android would clear it when storage runs low ([endWork] moves it back).
+            cacheInWork = runningCache.take(appId)
+            if (!cacheInWork) SessionController.log("[flatdroid] the app's cache couldn't move to the work folder; Android may clear it while the app runs")
+            warnIfStorageLow()
         }
         var plan = when (val result = plan(appId, settings, userSettings)) {
             is PlanResult.Ready -> result.plan
@@ -650,8 +688,6 @@ class FlatpakLauncher(private val context: Context) {
             SessionController.onDisplayResized = null
             step { helpers.stop() }
             step { endEscaped() }
-            // What the app's programs kept in their state folders goes with the session, as under Flatpak.
-            step { AndroidTarFs.deleteTree(File(AppData.appTmpDir(context), "$appId/$APP_STATE_DIR")) }
             // Once nothing of the program's runs any more: what it changed in Alpine.
             if (alpineBefore != null && checkAlpine && runningSince != null) step {
                 val started = SystemClock.elapsedRealtime()
@@ -1013,6 +1049,22 @@ class FlatpakLauncher(private val context: Context) {
         Handler(Looper.getMainLooper()).post { Toast.makeText(context, R.string.camera_portal_next_launch, Toast.LENGTH_LONG).show() }
     }
 
+    /** Below the free space Android clears caches up to ([LowStorage]): the user learns why the app's cache may be gone next time. */
+    private fun warnIfStorageLow() {
+        val resolver = context.contentResolver
+        val sdk = Build.VERSION.SDK_INT
+        // Global settings apps may read; Android's defaults when unset, or if a version refuses them.
+        val percent = runCatching { Settings.Global.getInt(resolver, LowStorage.PERCENT_KEY, LowStorage.defaultPercent(sdk)) }.getOrDefault(LowStorage.defaultPercent(sdk))
+        val maxBytes = runCatching { Settings.Global.getLong(resolver, LowStorage.MAX_BYTES_KEY, LowStorage.DEFAULT_MAX_BYTES) }.getOrDefault(LowStorage.DEFAULT_MAX_BYTES)
+        // Free space as Android's own trimming counts it, without the caches it could clear.
+        val data = StatFs(context.cacheDir.path)
+        val clearsUpTo = LowStorage.clearsUpTo(LowStorage.lowBytes(data.totalBytes, percent, maxBytes), sdk)
+        val free = data.availableBytes
+        if (free >= clearsUpTo) return
+        SessionController.log("[flatdroid] ${free shr 20} MiB of storage is free, Android will clear caches until ${clearsUpTo shr 20} MiB is free.")
+        Handler(Looper.getMainLooper()).post { Toast.makeText(context, R.string.launch_storage_low, Toast.LENGTH_LONG).show() }
+    }
+
     /** The app read a camera's or the screen's device: [AppSettings.videoFor] keeps it there. */
     private fun cameraDeviceUsed(store: AppSettingsStore) {
         runCatching { store.update { it.copy(cameraDeviceUsed = true) } }
@@ -1022,7 +1074,11 @@ class FlatpakLauncher(private val context: Context) {
         val temporary = settings.homeMode == HomeMode.TEMPORARY
         // In Temporary Home mode the app's settings and cache are new at every launch too.
         val appData = if (temporary) TempHomes.root(context) else File(AppData.root(context), appId)
-        val cache = if (temporary) File(appData, "cache") else File(AppData.cacheRoot(context), appId)
+        val cache = when {
+            temporary -> File(appData, "cache")
+            cacheInWork -> File(AppData.runningCacheRoot(context), appId)
+            else -> File(AppData.cacheRoot(context), appId)
+        }
         val tmpBase = File(AppData.appTmpDir(context), appId)
         val launcher = AppData.launcherFiles(context)
         val home = GuestPaths.HOME

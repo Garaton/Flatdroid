@@ -10,6 +10,7 @@ import com.garathon.flatdroid.launcher.LauncherFiles
 import com.garathon.flatdroid.settings.AppDefaults
 import com.garathon.flatdroid.settings.AppSettingsStore
 import com.garathon.flatdroid.setup.SetupController
+import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import java.io.File
 
 /**
@@ -38,9 +39,15 @@ object AppData {
 
     /**
      * Caches: `cache/appcache/<ID>/`, bound over the app's .cache, its XDG_CACHE_HOME
-     * (.var/app/<ID>/cache) and /var/cache, with /var/tmp in it. Deleted by every reset.
+     * (.var/app/<ID>/cache) and /var/cache, with /var/tmp in it. In [runningCacheRoot] while the
+     * app runs. Deleted by every reset.
      */
     fun cacheRoot(context: Context): File = File(context.cacheDir.canonicalFile, "appcache")
+
+    /** The running app's cache (`work/appcache/<ID>/`, [RunningCache]): Android empties the cache when storage runs low, also while its files are in use. */
+    fun runningCacheRoot(context: Context): File = File(workDir(context), "appcache")
+
+    fun runningCache(context: Context) = RunningCache(cacheRoot(context), runningCacheRoot(context), AndroidTarFs)
 
     /** Files the launcher shares between all Flatpaks (see [LauncherFiles]). */
     fun launcherDir(context: Context): File = File(context.filesDir.canonicalFile, "launcher")
@@ -80,7 +87,7 @@ object AppData {
      */
     fun workDir(context: Context): File = File(context.noBackupFilesDir.canonicalFile, "work")
 
-    /** Rebuilt for every launch: each app's root and private /tmp. */
+    /** Built for each launch and removed when the session ends: each app's root and private /tmp. */
     fun rootsDir(context: Context): File = File(workDir(context), "roots")
     fun appTmpDir(context: Context): File = File(workDir(context), "apptmp")
 

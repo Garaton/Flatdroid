@@ -196,7 +196,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val saved = SavedSizes.app(context, appId) ?: return@launch
             val measured = AppStorage(
                 app = saved.app,
-                cache = StorageSizes.contents(File(AppData.cacheRoot(context), appId)),
+                cache = StorageSizes.contents(File(AppData.cacheRoot(context), appId)) + StorageSizes.contents(File(AppData.runningCacheRoot(context), appId)),
                 privateHome = saved.privateHome,
                 settings = saved.settings,
             )
