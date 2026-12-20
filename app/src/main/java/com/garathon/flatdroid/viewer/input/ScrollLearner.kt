@@ -50,7 +50,8 @@ class ScrollLearner(
     private sealed class Event(val generation: Int) {
         class Start(generation: Int, val lines: Int, val baseline: IntArray, val at: Long, val perNotch: Float) : Event(generation)
         class Notch(generation: Int, val count: Int, val at: Long) : Event(generation)
-        class Frame(generation: Int, var profile: IntArray, var at: Long, var late: Boolean) : Event(generation)
+        /** [nanos]: the time taken to profile it (and the frames it took the place of). */
+        class Frame(generation: Int, var profile: IntArray, var at: Long, var late: Boolean, var nanos: Long) : Event(generation)
         class Broken(generation: Int, val reason: String) : Event(generation)
         class Finish(generation: Int) : Event(generation)
     }
@@ -63,6 +64,10 @@ class ScrollLearner(
     private var lastNotchAt = 0L
     /** The measured drag's recorder ([recorders] as it started). */
     @Volatile private var recorder: Recorder? = null
+    /** A new touch came during a drag ([touched]). */
+    private var touchedAgain = false
+    /** When the reading thread last read an update (nanoseconds). */
+    @Volatile private var lastFrameAt = 0L
     /** The measured drag's notches so far (signed). */
     private var units = 0
 
@@ -89,11 +94,13 @@ class ScrollLearner(
     // Worker.
     private var chain: ScrollChain? = null
     private var chainGeneration = -1
+    /** The measured drag's time spent profiling its frames. */
     private var profileNanos = 0L
 
     /** Main thread: [count] notches sent this way (signed). */
     fun sent(count: Int) {
         if (count == 0) return
+        if (touchedAgain) newTouch()
         if (!dragging) {
             dragging = true
             wanted = decide()
@@ -120,7 +127,6 @@ class ScrollLearner(
         val at = System.nanoTime()
         if (!profile(baseline, across, lines, true)) return give(baseline) // an update is being read: the next notch tries again
         val generation = ++generation
-        synchronized(lock) { profileNanos = 0L }
         post(Event.Start(generation, lines, baseline, at, perNotch()))
         post(Event.Notch(generation, count, at))
         recorder = recorders()
@@ -139,7 +145,7 @@ class ScrollLearner(
         if (measuring != 0) {
             val now = System.nanoTime()
             val behind = synchronized(lock) { frames > 0 }
-            val quiet = (2 * longestGap).coerceIn(MIN_QUIET_MS * MS, MAX_QUIET_MS * MS)
+            val quiet = quiet()
             val answered = changedAt > lastNotchAt
             val still = !behind && ((answered && now - changedAt >= quiet) || now - lastNotchAt >= NO_ANSWER_MS * MS)
             if (!still && now - lastNotchAt < MAX_SETTLE_MS * MS) {
@@ -149,16 +155,54 @@ class ScrollLearner(
         }
         dragging = false
         wanted = false
+        touchedAgain = false
         if (measuring == 0) return
         measuring = 0
         post(Event.Finish(generation))
     }
+
+    /** Main thread: a new touch; the drag before it ends at the touch's first notch ([newTouch]), a tap leaves it. */
+    fun touched() {
+        if (dragging) touchedAgain = true
+    }
+
+    /**
+     * A new touch's first notch can't be told from the drag before's, so that drag ends. The touch
+     * is a drag of its own when the content is still: then the measured one is measured, and else
+     * dropped, the touch not measured either (it starts from content that moves). A drag that
+     * stops at the content's end would otherwise wait for the app's answer and take in the next
+     * swipes, which turn back.
+     */
+    private fun newTouch() {
+        touchedAgain = false
+        main.removeCallbacks(settle)
+        val now = System.nanoTime()
+        val still = if (measuring != 0) {
+            val quiet = quiet()
+            // Frames waiting for the worker changed lately; [changedAt] doesn't have them yet.
+            synchronized(lock) { frames == 0 } && now - changedAt >= quiet && now - lastNotchAt >= quiet
+        } else {
+            now - lastFrameAt >= MIN_QUIET_MS * MS && now - lastNotchAt >= MIN_QUIET_MS * MS
+        }
+        if (measuring != 0) {
+            if (!still) post(Event.Broken(generation, "a new touch came before the content settled"))
+            measuring = 0
+            profiling = false
+            post(Event.Finish(generation))
+        }
+        dragging = !still
+        wanted = false
+    }
+
+    /** How long without a changed frame counts as still: twice the drag's longest gap between changes, within bounds. */
+    private fun quiet() = (2 * longestGap).coerceIn(MIN_QUIET_MS * MS, MAX_QUIET_MS * MS)
 
     /** Main thread: the connection closed; a drag being measured is dropped. */
     fun cancel() {
         main.removeCallbacks(settle)
         dragging = false
         wanted = false
+        touchedAgain = false
         measuring = 0
         profiling = false
         generation++
@@ -166,6 +210,7 @@ class ScrollLearner(
 
     /** The reading thread: an update was read, and isn't shown yet. */
     fun frameRead() {
+        lastFrameAt = System.nanoTime()
         val lines = measuring
         if (lines == 0) return
         if (!profiling) {
@@ -182,8 +227,7 @@ class ScrollLearner(
             return post(Event.Broken(generation, "the frame was resized"))
         }
         val at = System.nanoTime()
-        synchronized(lock) { profileNanos += at - t0 }
-        post(Event.Frame(generation, out, at, late))
+        post(Event.Frame(generation, out, at, late, at - t0))
         recorder?.frame(at, late)
     }
 
@@ -198,6 +242,7 @@ class ScrollLearner(
                 newest.profile = event.profile
                 newest.at = event.at
                 newest.late = newest.late || event.late
+                newest.nanos += event.nanos
                 return
             }
             if (event is Event.Frame) frames++
@@ -228,6 +273,7 @@ class ScrollLearner(
         if (event is Event.Start) {
             chain = ScrollChain(event.lines, event.baseline, event.at, event.perNotch)
             chainGeneration = event.generation
+            profileNanos = 0L
             changedAt = event.at
             longestGap = 0L
             return
@@ -235,6 +281,7 @@ class ScrollLearner(
         val chain = chain.takeIf { event.generation == chainGeneration }
         when (event) {
             is Event.Frame -> if (chain == null) give(event.profile) else {
+                profileNanos += event.nanos
                 chain.frame(event.profile, event.at, event.late)?.let(::give)
                 longestGap = chain.longestGap
                 changedAt = chain.changedAt
@@ -244,7 +291,7 @@ class ScrollLearner(
             is Event.Finish -> if (chain != null) {
                 this.chain = null
                 val result = chain.finish()
-                val profiling = synchronized(lock) { profileNanos }
+                val profiling = profileNanos
                 val recorder = recorder
                 main.post {
                     recorder?.finished(result)

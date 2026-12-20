@@ -36,10 +36,11 @@ import kotlin.math.sqrt
  * [FAR_OFF] or when the drag was sure (a fluke costs one drag: the one before is kept). The least
  * used profile goes past [MAX_PROFILES]: uses halve every [USES_HALF_LIFE] drags.
  *
- * A measurement more than [FAR_OFF] times away from the speed moves nothing alone: it is held
- * until the next one is far off the same way too (one drag can line up wrongly; two seldom do,
- * and the speed is the middle of them and later ones); against a starting guess, a sure drag
- * (confirmed by its ends or halves) counts at once. A speed being learnt that
+ * A measurement more than [FAR_OFF] times away from a measured speed moves nothing alone: it is
+ * held until the next one is far off the same way too (one drag can line up wrongly; two seldom
+ * do, and the speed is the middle of them and later ones). Against a guess (the start, the
+ * toolkit's, the other orientation's, a step back) any measurement counts at once: it is
+ * closer, and a wrong one is stepped back from. A speed being learnt that
  * gives no value [STEP_BACK_AFTER] times in a row may be far too fast or slow to measure (content
  * moving too far between frames): it moves halfway back toward [lastGood], kept between sessions too.
  * Not thread-safe: main thread.
@@ -488,9 +489,11 @@ class ScrollSpeed(saved: String? = null) {
                 }
             }
         }
-        // Far off: held until another is far off the same way, then both count; a sure drag
-        // replaces a guess at once (the other orientation's, a step back, the toolkit's).
-        val agreed = if (!(guess && sure) && (value > share * FAR_OFF || value < share / FAR_OFF)) {
+        // Far off a measured speed: held until another is far off the same way, then both count.
+        // Any measurement replaces a guess at once (the start, the other orientation's, a step
+        // back, the toolkit's): it is closer than the guess, and drags without a value in a row
+        // step back toward the guess ([STEP_BACK_AFTER]).
+        val agreed = if (!guess && (value > share * FAR_OFF || value < share / FAR_OFF)) {
             val waiting = held
             if (waiting == null || (waiting > share) != (value > share)) {
                 held = value

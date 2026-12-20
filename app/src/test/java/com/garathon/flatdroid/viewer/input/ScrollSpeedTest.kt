@@ -49,35 +49,37 @@ class ScrollSpeedTest {
 
     @Test
     fun aMeasurementFarOffWaitsForAnotherFarOffTheSameWay() {
-        val speed = ScrollSpeed()
+        fun measured() = ScrollSpeed().apply { measured(1f) }
+        val speed = measured()
         speed.measured(0.1f) // one drag lined up wrongly, say
         assertEquals(1f, speed.share, 0f)
         speed.measured(1.05f)
         speed.measured(0.1f) // the held one was dropped by the measurement between
         assertEquals(1f, speed.share, 0.06f)
-        val learnt = ScrollSpeed()
+        val learnt = measured()
         learnt.measured(0.1f)
-        learnt.measured(0.105f) // two drags agree: both count
-        assertEquals(0.1f, learnt.share, 0.005f)
-        val spread = ScrollSpeed()
+        learnt.measured(0.105f) // two drags agree: both count, the middle of the three
+        assertEquals(0.105f, learnt.share, 0.001f)
+        val spread = measured()
         spread.measured(2.27f)
         spread.measured(0.3f) // far the other way: held instead
         assertEquals(1f, spread.share, 0f)
         spread.measured(0.4f) // far the same way as the held one: both count
-        assertEquals(0.35f, spread.share, 0.001f)
-        val above = ScrollSpeed()
+        assertEquals(0.4f, spread.share, 0.001f)
+        val above = measured()
         above.measured(2.27f)
         above.measured(3.26f) // both far above, though apart
-        assertEquals(2.765f, above.share, 0.001f)
+        assertEquals(2.27f, above.share, 0.001f)
+        // Against the start, one counts at once.
+        assertEquals(0.1f, ScrollSpeed().apply { measured(0.1f) }.share, 0f)
     }
 
     @Test
     fun aSpeedThatMeasuresNothingMovesHalfwayBackTowardTheLastGoodOne() {
         val speed = ScrollSpeed()
-        speed.measured(0.1f)
-        speed.measured(0.1f)
+        speed.measured(0.1f) // replaces the start at once: a fluke, say
         assertEquals(0.1f, speed.share, 0.001f)
-        assertEquals(1f, speed.lastGood, 0f) // the speed both drags were measured at
+        assertEquals(1f, speed.lastGood, 0f) // the speed the drag was measured at
         repeat(ScrollSpeed.STEP_BACK_AFTER - 1) { speed.measured(null) }
         assertEquals(0.1f, speed.share, 0.001f)
         speed.measured(null)
@@ -147,8 +149,8 @@ class ScrollSpeedTest {
         assertEquals(2.5f, unsure.share, 0.001f) // landscape's own now
         val fresh = ScrollSpeed().apply { setup(1020, 5f, landscape = false); repeat(3) { measured(1f) } }
         fresh.setup(480, 5f, landscape = true)
-        fresh.measured(2.5f, sure = false)
-        assertEquals(1f, fresh.share, 0.001f)
+        fresh.measured(2.5f, sure = false) // any measurement replaces a guess
+        assertEquals(2.5f, fresh.share, 0.001f)
         // Against a speed learnt, a sure drag far off is held as before.
         val learnt = ScrollSpeed().apply { measured(1f) }
         learnt.measured(2.5f, sure = true)

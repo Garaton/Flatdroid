@@ -20,57 +20,66 @@ import java.util.concurrent.Executors
  *
  * [pixels]: the latest frame into the array, false when it can't (its last argument: take the
  * frame's lock). [size]: the frame's width and height now; [pointer]: the pointer's position.
+ * Each orientation records through its own [axis], as both can measure at once.
  */
 class ScrollRecorder private constructor(
     private val root: File,
     private val size: () -> Pair<Int, Int>?,
     private val pointer: () -> Pair<Int, Int>,
     private val pixels: (ByteArray, Boolean) -> Boolean,
-) : ScrollLearner.Recorder {
+) {
     private class Drag(val dir: File, val width: Int, val height: Int) {
         var frames = 0
         val text = StringBuilder()
     }
 
     private val lock = Any()
-    /** Drags started and not finished yet, oldest first; frames go to the newest. */
-    private val open = ArrayDeque<Drag>()
+    private val down = Axis()
+    private val across = Axis()
 
-    override fun started(across: Boolean, lines: Int, at: Long, lock: Boolean) {
-        val (width, height) = size() ?: return
-        val n = synchronized(Companion) { ++count }
-        val drag = Drag(File(root, "%04d-%s".format(Locale.ROOT, n, if (across) "across" else "down")), width, height)
-        val (x, y) = pointer()
-        drag.text.append("width=$width height=$height lines=$lines across=$across x=$x y=$y start=$at\n")
-        synchronized(this.lock) {
-            while (open.size >= MAX_OPEN) open.removeFirst().also { delete(it) }
-            open.addLast(drag)
+    /** The recorder of the drags down, or across. */
+    fun axis(across: Boolean): ScrollLearner.Recorder = if (across) this.across else down
+
+    private inner class Axis : ScrollLearner.Recorder {
+        /** Drags started and not finished yet, oldest first; frames go to the newest. */
+        private val open = ArrayDeque<Drag>()
+
+        override fun started(across: Boolean, lines: Int, at: Long, lock: Boolean) {
+            val (width, height) = size() ?: return
+            val n = synchronized(Companion) { ++count }
+            val drag = Drag(File(root, "%04d-%s".format(Locale.ROOT, n, if (across) "across" else "down")), width, height)
+            val (x, y) = pointer()
+            drag.text.append("width=$width height=$height lines=$lines across=$across x=$x y=$y start=$at\n")
+            synchronized(this@ScrollRecorder.lock) {
+                while (open.size >= MAX_OPEN) open.removeFirst().also { delete(it) }
+                open.addLast(drag)
+            }
+            copy(drag, at, lock)
         }
-        copy(drag, at, lock)
-    }
 
-    override fun notch(count: Int, at: Long) {
-        synchronized(lock) { open.peekLast()?.text?.append("notch $at $count\n") }
-    }
-
-    override fun frame(at: Long, late: Boolean) {
-        val drag = synchronized(lock) { open.peekLast() } ?: return
-        copy(drag, at, false, late)
-    }
-
-    override fun finished(result: ScrollChain.Result) {
-        val drag = synchronized(lock) { open.pollFirst() } ?: return
-        val keep = result.moved == null && result.skipped == null || File(root, "all").exists()
-        synchronized(lock) {
-            drag.text.append("result units=${result.units} moved=${result.moved} skipped=${result.skipped} frames=${result.frames} wide=${result.wide}\n")
+        override fun notch(count: Int, at: Long) {
+            synchronized(lock) { open.peekLast()?.text?.append("notch $at $count\n") }
         }
-        val text = synchronized(lock) { drag.text.toString() }
-        writer.execute {
-            if (!keep) return@execute delete(drag)
-            File(drag.dir, "drag.txt").writeText(text)
-            val kept = root.listFiles { f -> f.isDirectory }.orEmpty().sortedBy { it.name }
-            kept.dropLast(MAX_KEPT).forEach { it.deleteRecursively() }
-            DebugLog.i { "Viewer: scroll drag kept in ${drag.dir.name}" }
+
+        override fun frame(at: Long, late: Boolean) {
+            val drag = synchronized(lock) { open.peekLast() } ?: return
+            copy(drag, at, false, late)
+        }
+
+        override fun finished(result: ScrollChain.Result) {
+            val drag = synchronized(lock) { open.pollFirst() } ?: return
+            val keep = result.moved == null && result.skipped == null || File(root, "all").exists()
+            synchronized(lock) {
+                drag.text.append("result units=${result.units} moved=${result.moved} skipped=${result.skipped} frames=${result.frames} wide=${result.wide}\n")
+            }
+            val text = synchronized(lock) { drag.text.toString() }
+            writer.execute {
+                if (!keep) return@execute delete(drag)
+                File(drag.dir, "drag.txt").writeText(text)
+                val kept = root.listFiles { f -> f.isDirectory }.orEmpty().sortedBy { it.name }
+                kept.dropLast(MAX_KEPT).forEach { it.deleteRecursively() }
+                DebugLog.i { "Viewer: scroll drag kept in ${drag.dir.name}" }
+            }
         }
     }
 

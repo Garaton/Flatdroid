@@ -586,9 +586,15 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!hasFocus()) requestFocus()
-                // A touch stops a fling, as in Android's lists; a scroll in steps goes on without a stop.
+                // A touch stops a fling, as in Android's lists; a scroll in steps goes on without a stop,
+                // unless the touch is away from where it went: a Wayland app goes on scrolling the view
+                // a scroll started in (one pane of two), so it ends first.
                 stopFling()
+                if (stepScrollOpen && hypot(event.x - stepScrollX, event.y - stepScrollY) > NEW_SCROLL_DP * resources.displayMetrics.density) {
+                    stepScrollStop.run()
+                }
                 removeCallbacks(stepScrollStop)
+                connection.touchStarted()
                 removeCallbacks(hoverAfterScroll)
                 stopPanFling()
                 stopPlacing()
@@ -686,7 +692,13 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         postDelayed(stepScrollStop, STEP_STOP_DELAY_MS)
     }
 
+    /** A scroll in steps was sent and not told stopped yet, where its steps went ([TouchGestures]' anchor, view pixels). */
+    private var stepScrollOpen = false
+    private var stepScrollX = 0f
+    private var stepScrollY = 0f
+
     private val stepScrollStop = Runnable {
+        stepScrollOpen = false
         connection.scrollEnd()
         // A moment later: an app still ending its scroll ignored a move sent with the stop.
         postDelayed(hoverAfterScroll, HOVER_AFTER_STOP_MS)
@@ -953,6 +965,9 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         flushRelease()
         connection.scrollSent(down, right)
         if (connection.scrollsInSteps) {
+            stepScrollOpen = true
+            stepScrollX = x
+            stepScrollY = y
             val (rx, ry) = remote(x, y)
             return connection.scrollSteps(rx, ry, down, right)
         }
@@ -1244,6 +1259,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         private const val ASK_AFTER_SELECTION_MS = 450L
         /** Longer than GTK 4 looks back for a touchpad's speed when it lifts (150 ms). */
         private const val STEP_STOP_DELAY_MS = 250L
+        /** A touch this far (dp) from where a scroll in steps went ends that scroll first, as a finger's width does. */
+        private const val NEW_SCROLL_DP = 48f
         /** How long after a scroll's stop the pointer goes to where the finger lifted ([TouchGestures.scrollEnded]). */
         private const val HOVER_AFTER_STOP_MS = 50L
         /** The keyboard has stopped moving when the covered height stays this long. */

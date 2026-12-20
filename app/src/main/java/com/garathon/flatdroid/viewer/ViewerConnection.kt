@@ -579,6 +579,12 @@ object ViewerConnection {
         return typicalUnit * share
     }
 
+    /** A new touch: a drag being measured ends ([ScrollLearner.touched]). Main thread. */
+    fun touchStarted() {
+        learnDown.touched()
+        learnAcross.touched()
+    }
+
     /** Touch scroll units sent, [down] and [right] (signed): drags are measured for the app's speed ([ScrollLearner]). Main thread. */
     fun scrollSent(down: Int, right: Int) {
         learnDown.sent(down)
@@ -603,7 +609,7 @@ object ViewerConnection {
         ready = { units -> units >= ScrollMeter.MIN_STEPS || units * scrollUnit(across) >= MIN_MEASURED_TRAVEL },
         perNotch = { typicalUnit * ScrollSpeed.PLAUSIBLE },
         measured = { result, profileNanos -> scrollMeasured(across, result, profileNanos) },
-        recorders = { scrollRecorder },
+        recorders = { scrollRecorder?.axis(across) },
     )
 
     /** Debug builds: measured drags without a value kept to look at ([ScrollRecorder]), from the session's start. */
