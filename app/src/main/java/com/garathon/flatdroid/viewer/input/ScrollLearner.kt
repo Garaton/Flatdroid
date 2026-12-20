@@ -100,7 +100,8 @@ class ScrollLearner(
     /** Main thread: [count] notches sent this way (signed). */
     fun sent(count: Int) {
         if (count == 0) return
-        if (touchedAgain) newTouch()
+        if (touchedAgain) split("a new touch came before the content settled")
+        else if (measuring != 0 && units != 0 && (count > 0) != (units > 0)) split("the drag turned back before the content settled")
         if (!dragging) {
             dragging = true
             wanted = decide()
@@ -161,19 +162,19 @@ class ScrollLearner(
         post(Event.Finish(generation))
     }
 
-    /** Main thread: a new touch; the drag before it ends at the touch's first notch ([newTouch]), a tap leaves it. */
+    /** Main thread: a new touch; the drag before it ends at the touch's first notch ([split]), a tap leaves it. */
     fun touched() {
         if (dragging) touchedAgain = true
     }
 
     /**
-     * A new touch's first notch can't be told from the drag before's, so that drag ends. The touch
-     * is a drag of its own when the content is still: then the measured one is measured, and else
-     * dropped, the touch not measured either (it starts from content that moves). A drag that
-     * stops at the content's end would otherwise wait for the app's answer and take in the next
-     * swipes, which turn back.
+     * A new touch's first notch, or a notch the other way, can't be told from the drag before's, so
+     * that drag ends. What follows is a drag of its own when the content is still: then the
+     * measured one is measured, and else dropped ([reason]), what follows not measured either (it
+     * starts from content that moves). A drag that stops at the content's end would otherwise wait
+     * for the app's answer and take in the next swipes, or the way back, and turn back.
      */
-    private fun newTouch() {
+    private fun split(reason: String) {
         touchedAgain = false
         main.removeCallbacks(settle)
         val now = System.nanoTime()
@@ -185,7 +186,7 @@ class ScrollLearner(
             now - lastFrameAt >= MIN_QUIET_MS * MS && now - lastNotchAt >= MIN_QUIET_MS * MS
         }
         if (measuring != 0) {
-            if (!still) post(Event.Broken(generation, "a new touch came before the content settled"))
+            if (!still) post(Event.Broken(generation, reason))
             measuring = 0
             profiling = false
             post(Event.Finish(generation))
