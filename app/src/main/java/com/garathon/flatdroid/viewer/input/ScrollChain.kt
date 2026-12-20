@@ -371,8 +371,8 @@ class ScrollChain(
         const val PARTIAL_MIN_NOTCHES = 8
         /** An app moving once per this many notches or more moves in steps ([steps]). */
         private const val STEP_NOTCHES = 6f
-        /** A line through fewer moves than this tells too little ([steps]). */
-        private const val STEPS_MIN_MOVES = 6
+        /** A line through fewer moves than this tells too little ([steps]): 4, as a landscape phone's drag in a GTK2 text view gives 4 steps of 10 notches. */
+        private const val STEPS_MIN_MOVES = 4
         /**
          * The lines through each half of the moves agree within this share ([steps]): wider than
          * [HALVES_AGREE], as the frames' timing spreads moves of several notches each by a few notches.

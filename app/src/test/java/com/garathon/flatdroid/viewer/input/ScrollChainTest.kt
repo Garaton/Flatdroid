@@ -243,6 +243,23 @@ class ScrollChainTest {
     }
 
     @Test
+    fun aShortScreensFourStepsAreEnough() {
+        // A notch every 33 ms, a step of 20 lines shown after the 7th, 17th, 27th and 37th of 38
+        // (a recorded drag's): the first step's notches look like a lag of about 220 ms, so the drag
+        // seems to stop at the content's end.
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        val stepsAt = listOf(7, 17, 27, 37)
+        for (n in 1..38) {
+            chain.notch(1, n * 33 * ms)
+            if (n in stepsAt) chain.frame(screen((stepsAt.indexOf(n) + 1) * 20.0), n * 33 * ms + 20 * ms)
+        }
+        chain.frame(screen(80.0), 1_900 * ms)
+        val result = chain.finish()
+        val perNotch = result.moved!!.toFloat() / result.units
+        assertTrue("$perNotch", abs(perNotch - 2f) <= 0.1f)
+    }
+
+    @Test
     fun aShortDragHasNoHalves() {
         val result = steadyDrag(6, speed = 5.0)
         assertNull(result.halves)

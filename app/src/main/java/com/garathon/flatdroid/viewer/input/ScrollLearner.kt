@@ -178,10 +178,11 @@ class ScrollLearner(
         touchedAgain = false
         main.removeCallbacks(settle)
         val now = System.nanoTime()
+        // The least quiet time, not the drag's own ([quiet]): an app that moves in coarse steps
+        // pauses between them for a long time while the notches go on, and the finger has moved on.
         val still = if (measuring != 0) {
-            val quiet = quiet()
             // Frames waiting for the worker changed lately; [changedAt] doesn't have them yet.
-            synchronized(lock) { frames == 0 } && now - changedAt >= quiet && now - lastNotchAt >= quiet
+            synchronized(lock) { frames == 0 } && now - changedAt >= MIN_QUIET_MS * MS && now - lastNotchAt >= MIN_QUIET_MS * MS
         } else {
             now - lastFrameAt >= MIN_QUIET_MS * MS && now - lastNotchAt >= MIN_QUIET_MS * MS
         }
