@@ -650,6 +650,8 @@ class FlatpakLauncher(private val context: Context) {
             SessionController.onDisplayResized = null
             step { helpers.stop() }
             step { endEscaped() }
+            // What the app's programs kept in their state folders goes with the session, as under Flatpak.
+            step { AndroidTarFs.deleteTree(File(AppData.appTmpDir(context), "$appId/$APP_STATE_DIR")) }
             // Once nothing of the program's runs any more: what it changed in Alpine.
             if (alpineBefore != null && checkAlpine && runningSince != null) step {
                 val started = SystemClock.elapsedRealtime()
@@ -1077,6 +1079,7 @@ class FlatpakLauncher(private val context: Context) {
             runtimeCache = File(cache, RUNTIME_CACHE_DIR),
             runtimeDir = File(tmpBase, "run"),
             mergedDirs = File(tmpBase, "merged"),
+            appState = File(tmpBase, APP_STATE_DIR),
             userId = Os.getuid(),
             // Also under the app's cache: cleared with it, and only this app's own launches read it.
             ldCache = File(cache, LD_CACHE_DIR),
@@ -1137,6 +1140,8 @@ class FlatpakLauncher(private val context: Context) {
             if (guest in LaunchPlanner.RUNTIME_CACHE_DIRS) File(host).mkdirs()
         }
         plan.ldCache?.let(::prepareLdCache)
+        // The app's state folders' scratch: new for each session (this folder was emptied above).
+        for (dir in plan.appState) dir.mkdirs()
         // Mount points for the further binds: in the root, or in the app's own directory they fall in.
         for ((host, guest) in plan.binds.extra) {
             if (guest == "/app" || guest.startsWith("/app/") || guest.startsWith("/usr/")) continue
@@ -1349,6 +1354,8 @@ class FlatpakLauncher(private val context: Context) {
         const val MAX_ZONE_BYTES = 1L shl 16
         /** Hidden subdirectory of the app's cache holding the runtime-cache scratch overlays. */
         const val RUNTIME_CACHE_DIR = ".flatdroid-runtime"
+        /** Under the app's per-launch folder: the scratch for its state folders ([HostDirs.appState]). */
+        const val APP_STATE_DIR = "app-var"
         const val LD_CACHE_DIR = ".flatdroid-ld"
     }
 }

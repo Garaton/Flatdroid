@@ -75,6 +75,11 @@ data class HostDirs(
     val ldCache: File? = null,
     /** Per-launch folder for the extensions' merged folders ([MergedDir]), one subfolder each; null merges none. */
     val mergedDirs: File? = null,
+    /**
+     * Per-session folder for the app's state folders ([LaunchPlanner.appStateDirs]): a scratch for
+     * each is bound over the deployment's, removed when the session ends; null binds none.
+     */
+    val appState: File? = null,
 )
 
 /**
@@ -187,6 +192,8 @@ data class LaunchPlan(
     val filter: Fdsec.Filter,
     /** The app's ld.so.cache; null when there is none (no [HostDirs.ldCache], or no `ldconfig` in the runtime). */
     val ldCache: LdCache? = null,
+    /** The scratch folders made before launch, parents first ([HostDirs.appState]). */
+    val appState: List<File> = emptyList(),
     /** The extensions' merged folders, written before the launch. */
     val mergedDirs: List<MergedDir> = emptyList(),
 )
@@ -267,6 +274,18 @@ class LaunchPlanner(
         // (what the file check baselines) isn't changed by the app's own normal operation.
         // Alpine's fontconfig keeps its cache in /var, which isn't in an Alpine program's root.
         if (alpine == null) for (guest in RUNTIME_CACHE_DIRS) extraBinds += runtimeCacheScratch(dirs.runtimeCache, guest).path to guest
+        // The same for the folders the app's own programs keep their state in (a library's locks and
+        // caches under /app/var, empty as shipped): read-only under Flatpak, so those writes failed
+        // there; here they would land in the deployment.
+        val appState = mutableListOf<File>()
+        if (alpine == null && dirs.appState != null) {
+            for (rel in appStateDirs(File(app.files, "var"))) {
+                val scratch = File(dirs.appState, rel)
+                extraBinds += scratch.path to "/app/var/$rel"
+                appState += scratch
+                appState += emptyFolders(File(app.files, "var/$rel")).map { File(scratch, it) }
+            }
+        }
         if (alpine != null) {
             extraBinds += alpine.binds
             extraBinds += alpine.l2sBinds
@@ -432,6 +451,7 @@ class LaunchPlanner(
                 filter = Fdsec.Filter(extraSyscalls = options.extraSyscalls, noInternet = !options.network),
                 ldCache = ldCache,
                 mergedDirs = mergedDirs,
+                appState = appState,
             )
         )
     }
@@ -636,6 +656,44 @@ class LaunchPlanner(
          * check reports its files changing on an ordinary launch.
          */
         val RUNTIME_CACHE_DIRS = listOf("/usr/lib/fontconfig/cache")
+
+        /** Entries looked at under an app's `/app/var` before it counts as holding files. */
+        private const val APP_STATE_MAX_ENTRIES = 256
+
+        /**
+         * The largest folders under [dir] (the deployment's `/app/var`) that hold only folders, relative
+         * to it: [dir] itself as "" is never one, so what the app ships beside them stays as shipped.
+         * A link or a file anywhere in a folder keeps it out; past [APP_STATE_MAX_ENTRIES] entries, none.
+         */
+        fun appStateDirs(dir: File): List<String> {
+            if (!isPlainDir(dir)) return emptyList()
+            val found = mutableListOf<String>()
+            var budget = APP_STATE_MAX_ENTRIES
+            // Whether [d] holds only folders; adds its largest such subfolders to [found] when it doesn't.
+            fun onlyFolders(d: File, rel: String): Boolean {
+                val children = d.listFiles()?.sortedBy { it.name } ?: return false
+                budget -= children.size
+                if (budget < 0) return false
+                val empty = children.filter { isPlainDir(it) && onlyFolders(it, if (rel.isEmpty()) it.name else "$rel/${it.name}") }
+                if (empty.size == children.size) return true
+                for (child in empty) found += if (rel.isEmpty()) child.name else "$rel/${child.name}"
+                return false
+            }
+            if (onlyFolders(dir, "") && budget >= 0) {
+                // Only folders in the whole of /app/var: each top one gets its scratch.
+                found.clear()
+                dir.listFiles()?.sortedBy { it.name }?.forEach { found += it.name }
+            }
+            return if (budget < 0) emptyList() else found.sorted()
+        }
+
+        /** The folders below [dir], relative to it, parents first. */
+        fun emptyFolders(dir: File): List<String> =
+            dir.walkTopDown().filter { it != dir }.map { it.relativeTo(dir).path }.sorted().toList()
+
+        /** A folder, not a link to one (the deployment's own: its parents hold no links). */
+        private fun isPlainDir(file: File): Boolean =
+            file.isDirectory && file.canonicalFile.name == file.name && file.canonicalFile.parentFile == file.parentFile?.canonicalFile
 
         /** The scratch directory under [HostDirs.runtimeCache] that shadows [guest]. */
         fun runtimeCacheScratch(base: File, guest: String): File =

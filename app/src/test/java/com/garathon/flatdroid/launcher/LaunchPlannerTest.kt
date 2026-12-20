@@ -55,6 +55,40 @@ class LaunchPlannerTest {
     private fun Ready(result: PlanResult) = (result as PlanResult.Ready).plan
 
     @Test
+    fun theAppsEmptyStateFoldersGetAScratchAndWhatItShipsThereStays() {
+        runtimeWithGl()
+        val id = "org.kde.dolphin"
+        val files = inst.app(id, metadata = appMetadata(id, "dolphin"))
+        File(files, "bin").mkdirs()
+        File(files, "bin/dolphin").writeBytes(ExecutableTest.elf(0xb7))
+        val var_ = File(files, "var")
+        for (dir in listOf("lock", "run", "cache/samba", "lib/samba/private", "lib/shipped")) File(var_, dir).mkdirs()
+        File(var_, "lib/shipped/data").writeText("x")
+        File(var_, "spool").mkdirs()
+        java.nio.file.Files.createSymbolicLink(File(var_, "spool/link").toPath(), File("/tmp").toPath())
+        val state = File(tmp.root, "app-var")
+
+        val plan = Ready(planner.plan(id, dirs.copy(appState = state)))
+        val binds = plan.binds.extra.filter { it.second.startsWith("/app/var") }
+        // lib holds a file and spool a link: only their empty folders, and the empty top ones.
+        assertEquals(
+            listOf("cache", "lib/samba", "lock", "run").map { File(state, it).path to "/app/var/$it" },
+            binds,
+        )
+        assertTrue(File(state, "lib/samba/private") in plan.appState)
+        assertFalse(plan.appState.any { it.path.contains("shipped") || it.path.contains("spool") })
+        // Only folders in the whole of /app/var: each top folder.
+        File(var_, "lib/shipped/data").delete()
+        File(var_, "spool/link").delete()
+        val bare = Ready(planner.plan(id, dirs.copy(appState = state))).binds.extra.filter { it.second.startsWith("/app/var") }
+        assertEquals(listOf("cache", "lib", "lock", "run", "spool").map { "/app/var/$it" }, bare.map { it.second })
+        // None without the folder, or for an app without /app/var.
+        assertTrue(Ready(planner.plan(id, dirs)).binds.extra.none { it.second.startsWith("/app/var") })
+        var_.deleteRecursively()
+        assertTrue(Ready(planner.plan(id, dirs.copy(appState = state))).appState.isEmpty())
+    }
+
+    @Test
     fun nativeAppWithGlAndMetadataEnvironment() {
         runtimeWithGl()
         inst.runtime("org.freedesktop.Platform.GL.default", "26.08")
