@@ -23,7 +23,19 @@ enum class Toolkit(val key: String) {
     /** Flutter's own engine, in a GTK 3 window: it draws and scrolls itself. */
     FLUTTER("flutter"),
     GTK4("gtk4"),
-    GTK3("gtk3");
+    GTK3("gtk3"),
+    /** Java's AWT and Swing, on X11 only. */
+    JAVA("java"),
+    GTK2("gtk2"),
+    /** wxWidgets on GTK: its own views step as it sets them, not as GTK's do. */
+    WX("wx"),
+    /** Enlightenment's EFL (its Elementary widgets). */
+    EFL("efl"),
+    FLTK("fltk"),
+    /** Tk (Tcl's, Python's tkinter). */
+    TK("tk"),
+    /** SDL, whose apps (games mostly) draw everything themselves. */
+    SDL("sdl");
 
     companion object {
         /**
@@ -34,24 +46,25 @@ enum class Toolkit(val key: String) {
          * the page: across a 540 pixel wide window two thirds of what it moves down a 1020 pixel
          * tall one, on Xwayland too), Qt (its own views step by a line, an item or about a column,
          * whatever the size, but an app's own view may step by a share of it: a tenth of its width
-         * sideways in a file manager's), and an app whose toolkit isn't known. Gecko and Chromium
+         * sideways in a file manager's), GTK 2 (the same rule as GTK 3's), toolkits not measured yet,
+         * and an app whose toolkit isn't known. Gecko and Chromium
          * move the same at any height, and Flutter by a fixed amount a step (its engine's 53 pixels
          * times the step, down and across alike, whatever the window's size).
          */
         fun scrollsByHeight(toolkit: Toolkit?, waylandSteps: Boolean): Boolean = when (toolkit) {
-            null, GTK3, QT -> true
+            null, GTK3, GTK2, QT, JAVA, WX, EFL, FLTK, TK, SDL -> true
             GTK4 -> !waylandSteps
             GECKO, CHROMIUM, FLUTTER -> false
         }
 
         /**
-         * How the step grows with the window's height where [scrollsByHeight]: GTK's is the
+         * How the step grows with the window's height where [scrollsByHeight]: GTK's (2 to 4) is the
          * scrolled page's size to the power of 2/3 (as measured: across a 540 pixel wide window
          * 0.62 to 0.67 of down a 1020 pixel tall one, 0.65 by the power). Null: not known (learnt
          * again from the same speed).
          */
         fun heightPower(toolkit: Toolkit?, waylandSteps: Boolean): Float? = when (toolkit) {
-            GTK3 -> GTK_POWER
+            GTK3, GTK2 -> GTK_POWER
             GTK4 -> if (waylandSteps) null else GTK_POWER
             else -> null
         }
@@ -64,6 +77,13 @@ enum class Toolkit(val key: String) {
          */
         fun scrollsByView(toolkit: Toolkit?): Boolean = toolkit == QT
 
+        /**
+         * Whether the app scrolls sideways only by Shift and its vertical wheel, on X11 ([display]
+         * one of [DISPLAYS]): Java's AWT takes X's sideways wheel buttons (6 and 7) for extra mouse
+         * buttons, and its scroll panes turn a Shift+wheel sideways.
+         */
+        fun sidewaysByShift(toolkit: Toolkit?, display: String): Boolean = toolkit == JAVA && display != "wayland"
+
         fun of(key: String?): Toolkit? = entries.firstOrNull { it.key == key }
 
         /**
@@ -71,7 +91,9 @@ enum class Toolkit(val key: String) {
          * [CHROMIUM_PROCESS] for a Chromium helper process. Gecko and Chromium (Electron too)
          * load GTK for their dialogs, and Chromium may load Qt, so they come first; Qt's web engine
          * is Chromium inside a Qt app, which is Qt. Flutter's window is GTK 3's, so it comes before
-         * GTK. Null: none of these (SDL games, say).
+         * GTK; so do Java's (its GTK look loads GTK 3), wxWidgets', EFL's, FLTK's and Tk's, which
+         * may load GTK for dialogs or their GTK port. SDL comes last: other toolkits' apps load it
+         * for game controllers. Null: none of these.
          */
         fun detect(names: Sequence<String>): Toolkit? {
             val found = mutableSetOf<String>()
@@ -82,9 +104,16 @@ enum class Toolkit(val key: String) {
                 any(*QT_WEB_ENGINE) -> QT
                 any(CHROMIUM_PROCESS, CEF_LIB) -> CHROMIUM
                 any(*QT_GUI) -> QT
+                any(JAVA_LIB) -> JAVA
                 any(FLUTTER_LIB) -> FLUTTER
+                any(WX_LIB) -> WX
+                any(EFL_LIB) -> EFL
+                any(FLTK_LIB) -> FLTK
+                any(*TK_LIBS) -> TK
                 any(GTK4_LIB) -> GTK4
                 any(GTK3_LIB) -> GTK3
+                any(GTK2_LIB) -> GTK2
+                any(SDL_LIB) -> SDL
                 else -> null
             }
         }
@@ -175,9 +204,12 @@ enum class Toolkit(val key: String) {
          * between its text views (a line a step) and its item views (more): either is within about
          * twice of them, which one drag corrects ([ScrollSpeed]). Flutter's are one app's, and its
          * across is its down: its engine turns a step into the same pixels both ways (measured
-         * down only, verify across).
+         * down only, verify across). Java, GTK 2, wxWidgets, EFL, FLTK, Tk and SDL aren't measured
+         * yet: 1 everywhere until they are.
          */
-        private val STARTS = mapOf(
+        private val STARTS = listOf(JAVA, GTK2, WX, EFL, FLTK, TK, SDL).flatMap { toolkit ->
+            DISPLAYS.flatMap { display -> listOf("${toolkit.key}.$display" to 1f, "${toolkit.key}.$display.across" to 1f) }
+        }.toMap() + mapOf(
             "gecko.wayland" to 1f, "gecko.wayland.across" to 1f,
             "gecko.xwayland" to 3.1f, "gecko.xwayland.across" to 0.45f,
             "gecko.x11" to 1.15f, "gecko.x11.across" to 0.2f,
@@ -207,7 +239,21 @@ enum class Toolkit(val key: String) {
         private const val FLUTTER_LIB = "libflutter_linux_gtk.so"
         private const val GTK4_LIB = "libgtk-4.so"
         private const val GTK3_LIB = "libgtk-3.so"
-        private val MARKERS = listOf(GECKO_LIB, *QT_WEB_ENGINE, CHROMIUM_PROCESS, CEF_LIB, *QT_GUI, FLUTTER_LIB, GTK4_LIB, GTK3_LIB)
+        private const val GTK2_LIB = "libgtk-x11-2.0.so"
+        /** AWT's X11 half, which only a Java app with windows loads. */
+        private const val JAVA_LIB = "libawt_xawt.so"
+        /** wxWidgets' GTK ports (`libwx_gtk3u_core-3.2.so`); on Qt it is a Qt app. */
+        private const val WX_LIB = "libwx_gtk"
+        private const val EFL_LIB = "libelementary.so"
+        private const val FLTK_LIB = "libfltk.so"
+        /** Tk 8 (`libtk8.6.so`), Tk 9 (`libtcl9tk9.0.so`). */
+        private val TK_LIBS = arrayOf("libtk8.", "libtcl9tk")
+        /** SDL 1.2, 2 and 3 (`libSDL-1.2.so`, `libSDL2-2.0.so`, `libSDL3.so`). */
+        private const val SDL_LIB = "libSDL"
+        private val MARKERS = listOf(
+            GECKO_LIB, *QT_WEB_ENGINE, CHROMIUM_PROCESS, CEF_LIB, *QT_GUI, JAVA_LIB, FLUTTER_LIB, WX_LIB, EFL_LIB, FLTK_LIB,
+            *TK_LIBS, GTK4_LIB, GTK3_LIB, GTK2_LIB, SDL_LIB,
+        )
     }
 }
 

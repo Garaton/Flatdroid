@@ -24,6 +24,7 @@ import com.garathon.flatdroid.viewer.input.ScrollChain
 import com.garathon.flatdroid.viewer.input.ScrollFile
 import com.garathon.flatdroid.viewer.input.ScrollLearner
 import com.garathon.flatdroid.viewer.input.ScrollMeter
+import com.garathon.flatdroid.viewer.input.ScrollShift
 import com.garathon.flatdroid.viewer.input.ScrollSpeed
 import com.garathon.flatdroid.viewer.input.TextField
 import com.garathon.flatdroid.viewer.input.Toolkit
@@ -520,6 +521,19 @@ object ViewerConnection {
         }
         if (Keysyms.outsideKeymap(keysym)) typed(down, keysym) else display?.let { c -> send { c.key(down, keysym) } }
     }
+
+    /** The app scrolls sideways only by Shift and its vertical wheel ([Toolkit.sidewaysByShift]). */
+    val sidewaysByShift: Boolean get() = Toolkit.sidewaysByShift(toolkit, speedDisplay)
+
+    private val shift = ScrollShift { down, keysym -> display?.let { c -> send { c.key(down, keysym) } } }
+
+    /** Shift as the next wheel notch, [sideways] or down, needs it, for an app that is [sidewaysByShift] ([ScrollShift]). */
+    fun scrollShift(sideways: Boolean) = shift.notch(sideways, shiftsHeld())
+
+    /** A scroll's [scrollShift] ended: Shift goes back to what the user holds. */
+    fun scrollShiftEnd() = shift.end(shiftsHeld())
+
+    private fun shiftsHeld() = modifiersHeld.filterTo(HashSet()) { it == Keysyms.SHIFT_L || it == Keysyms.SHIFT_R }
 
     /** Control and Shift keys now held, for [isPaste]. */
     private val modifiersHeld = HashSet<Int>()

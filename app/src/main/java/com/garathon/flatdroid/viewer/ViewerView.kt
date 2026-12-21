@@ -616,6 +616,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 removeCallbacks(hold)
                 stopFling()
                 gestures.cancel()
+                connection.scrollShiftEnd()
                 threeFingerTap = event.pointerCount == 3 && event.eventTime - event.downTime < THREE_FINGER_TAP_MS
                 if (threeFingerTap) {
                     threeFingerTime = event.eventTime
@@ -659,6 +660,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 stopFling()
                 stopPanFling()
                 gestures.cancel()
+                connection.scrollShiftEnd()
                 endTwoFingers()
                 threeFingerTap = false
             }
@@ -687,6 +689,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * takes the stop back. Then the pointer goes to where the finger lifted ([TouchGestures.scrollEnded]).
      */
     private fun endStepScroll() {
+        connection.scrollShiftEnd()
         if (!connection.scrollsInSteps) return gestures.scrollEnded()
         removeCallbacks(stepScrollStop)
         postDelayed(stepScrollStop, STEP_STOP_DELAY_MS)
@@ -751,6 +754,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         addedModifiers.values.flatten().forEach(keys::up)
         addedModifiers.clear()
         keys.releaseAll()
+        connection.scrollShiftEnd()
     }
 
     override fun onDetachedFromWindow() {
@@ -969,12 +973,35 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
             stepScrollX = x
             stepScrollY = y
             val (rx, ry) = remote(x, y)
-            return connection.scrollSteps(rx, ry, down, right)
+            if (!connection.sidewaysByShift) return connection.scrollSteps(rx, ry, down, right)
+            // Xwayland makes the steps wheel notches: sideways ones are Shift and steps down, after those down.
+            if (down != 0) {
+                connection.scrollShift(sideways = false)
+                connection.scrollSteps(rx, ry, down, 0)
+            }
+            if (right != 0) {
+                connection.scrollShift(sideways = true)
+                connection.scrollSteps(rx, ry, right, 0)
+            }
+            return
         }
         // A diagonal drag's notches along its way, not all down and then all across.
         for (vertical in TouchGestures.interleave(down, right)) {
-            wheel(x, y, if (vertical) (if (down > 0) WHEEL_DOWN else WHEEL_UP) else (if (right > 0) WHEEL_RIGHT else WHEEL_LEFT), 1)
+            if (vertical) notch(x, y, down > 0, sideways = false) else notch(x, y, right > 0, sideways = true)
         }
+    }
+
+    /**
+     * A wheel notch: down or right if [forward]. Sideways for an app that scrolls so only by Shift
+     * ([ViewerConnection.sidewaysByShift]), it is Shift and a vertical notch, and Shift is up for
+     * its vertical ones, until the scroll ends ([ViewerConnection.scrollShiftEnd]).
+     */
+    private fun notch(x: Float, y: Float, forward: Boolean, sideways: Boolean) {
+        if (connection.sidewaysByShift) {
+            connection.scrollShift(sideways)
+            return wheel(x, y, if (forward) WHEEL_DOWN else WHEEL_UP, 1)
+        }
+        wheel(x, y, if (sideways) (if (forward) WHEEL_RIGHT else WHEEL_LEFT) else (if (forward) WHEEL_DOWN else WHEEL_UP), 1)
     }
 
     private fun wheel(x: Float, y: Float, bit: Int, notches: Int) {
@@ -1234,7 +1261,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 wheelUp -= v
                 wheelRight -= h
                 wheel(event.x, event.y, if (v > 0) WHEEL_UP else WHEEL_DOWN, kotlin.math.abs(v))
-                wheel(event.x, event.y, if (h > 0) WHEEL_RIGHT else WHEEL_LEFT, kotlin.math.abs(h))
+                repeat(kotlin.math.abs(h)) { notch(event.x, event.y, h > 0, sideways = true) }
+                connection.scrollShiftEnd()
             }
             else -> return super.onGenericMotionEvent(event)
         }
