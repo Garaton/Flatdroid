@@ -142,6 +142,7 @@ object ViewerConnection {
         // Speeds kept in the cache before each app had its own file: dropped, learnt again.
         for (old in OLD_SCROLL_SPEEDS) File(cacheDir, old).delete()
         scrollFile = appId?.let { ScrollFile(AppData.scrollFile(context, it), scrollWorker) }
+        toolkitRead = false
         scrollRecorder = ScrollRecorder.create(
             cacheDir,
             size = { display?.framebuffer?.let { it.width to it.height } },
