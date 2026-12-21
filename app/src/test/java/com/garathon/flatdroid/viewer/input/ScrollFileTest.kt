@@ -77,10 +77,10 @@ class ScrollFileTest {
 
     @Test
     fun aSpeedReadBackFromTheFileIsTheSameSpeed() {
-        val speed = ScrollSpeed().apply { keepsLearning = true; start(2f) }
+        val speed = ScrollSpeed().apply { switchesLayouts = true; start(2f) }
         speed.setup(540, 5f, landscape = false)
-        speed.measured(2f)
-        speed.measured(0.97f, sure = true)
+        repeat(ScrollSpeed.SETTLE_COUNT) { speed.measured(2f) }
+        repeat(ScrollSpeed.SETTLE_COUNT) { speed.measured(0.97f, sure = true) }
         val file = file()
         ScrollFile(file, now).apply { put("wayland", true, speed.saved()) }.save()
         val back = ScrollSpeed(ScrollFile(file, now).speed("wayland", true))

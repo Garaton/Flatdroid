@@ -15,10 +15,11 @@ class ScrollSpeedTest {
     }
 
     @Test
-    fun threeAgreeingMeasurementsSettleIt() {
+    fun fourAgreeingMeasurementsSettleIt() {
         val speed = ScrollSpeed()
         speed.measured(1.8f)
         speed.measured(1.9f)
+        speed.measured(1.85f)
         assertTrue(speed.measuring)
         speed.measured(1.85f)
         assertFalse(speed.measuring)
@@ -37,14 +38,31 @@ class ScrollSpeedTest {
     }
 
     @Test
-    fun aSpeedThatKeepsLearningNeverSettlesAndFollowsANewLayout() {
-        val speed = ScrollSpeed("unit=5.00 good=0.800 o=p last=1\np=0.800 pr=1020 ps u=1.00")
-        speed.keepsLearning = true
+    fun aSettledLayoutsSpeedHoldsStillAndOneFurtherOffIsAnotherLayout() {
+        val speed = ScrollSpeed().apply { switchesLayouts = true }
+        speed.learn(1f)
+        assertTrue(speed.settled)
+        for (measured in listOf(1.1f, 0.88f, 1.12f, 1.14f)) {
+            assertTrue(speed.measures()) // every drag, to notice another layout
+            speed.measured(measured)
+            assertEquals(1f, speed.share, 0f)
+        }
+        // A fifth off: another layout, not this one learnt wrong.
+        speed.measured(1.2f)
+        assertEquals(1.2f, speed.share, 0.001f)
         assertFalse(speed.settled)
-        repeat(5) { speed.measured(0.8f) }
-        assertTrue(speed.measures())
-        repeat(3) { speed.measured(0.5f) } // a pane half as wide
-        assertEquals(0.5f, speed.share, 0.001f)
+        speed.measured(1.02f) // back at once, as it was
+        assertEquals(1f, speed.share, 0f)
+        assertTrue(speed.settled)
+        assertEquals(1, speed.profileCount)
+        speed.learn(1.2f)
+        assertEquals(2, speed.profileCount)
+        // Both kept settled between sessions.
+        val next = ScrollSpeed(speed.saved()).apply { switchesLayouts = true }
+        assertTrue(next.settled)
+        next.measured(0.95f)
+        assertEquals(1f, next.share, 0f)
+        assertTrue(next.settled)
     }
 
     @Test
@@ -104,7 +122,7 @@ class ScrollSpeedTest {
     @Test
     fun aWheelNotchFarBelowTheTypicalUnitIsLearnt() {
         val speed = ScrollSpeed()
-        repeat(3) { speed.measured(0.1f) }
+        repeat(4) { speed.measured(0.1f) }
         assertEquals(0.1f, speed.share, 0.001f)
         assertFalse(speed.measuring)
         speed.measured(0.05f) // below the least plausible: left alone
@@ -112,26 +130,60 @@ class ScrollSpeedTest {
     }
 
     @Test
-    fun dragsThatScrollNothingLeaveTheSpeedAndEndMeasuringForTheSession() {
+    fun dragsThatScrollNothingLeaveTheSpeedAndAreThenMeasuredSeldom() {
         val speed = ScrollSpeed("unit=0.00 good=1.400 o=p last=1\np=1.400 pr=0 u=0.00")
         repeat(ScrollSpeed.MAX_FAILURES - 1) { speed.measured(null) }
-        speed.measured(10f) // implausible: counts as one more
+        speed.measured(20f) // implausible: counts as one more
         assertEquals(1.4f, speed.share, 0f)
         assertFalse(speed.measuring)
+        val tries = (1..2 * ScrollSpeed.RETRY_EVERY).count { speed.measures() }
+        assertEquals(2, tries)
         // The next session tries again from where this one was.
         assertTrue(ScrollSpeed(speed.saved()).measuring)
     }
 
     @Test
     fun aDragWithAValueCountsFailuresAgainFromNone() {
-        val speed = ScrollSpeed().apply { keepsLearning = true }
-        repeat(3) {
+        val speed = ScrollSpeed()
+        repeat(2) {
             repeat(ScrollSpeed.MAX_FAILURES - 1) { speed.measured(null) }
             speed.measured(1f)
         }
         assertTrue(speed.measuring)
         repeat(ScrollSpeed.MAX_FAILURES) { speed.measured(null) }
         assertFalse(speed.measuring)
+    }
+
+    @Test
+    fun aSpeedThatSwitchesLayoutsDoesSoHoweverManyDragsFailed() {
+        val speed = ScrollSpeed("unit=5.00 good=3.433 o=p last=1\np=3.433 pr=648 pd=9 u=5.00\np=1.677 pr=648 pd=9 u=3.00")
+        speed.switchesLayouts = true
+        repeat(3 * ScrollSpeed.MAX_FAILURES) {
+            assertTrue(speed.measures())
+            speed.measured(null)
+        }
+        assertTrue(speed.measures())
+        speed.measured(1.7f)
+        assertEquals(1.69f, speed.share, 0.01f)
+    }
+
+    @Test
+    fun aRotationCountsFailuresAgainFromNone() {
+        val speed = ScrollSpeed()
+        speed.setup(1636, 5f, landscape = false)
+        repeat(ScrollSpeed.MAX_FAILURES) { speed.measured(null) }
+        assertFalse(speed.measuring)
+        speed.setup(734, 5f, landscape = true)
+        assertTrue(speed.measuring)
+    }
+
+    @Test
+    fun aWideViewsSidewaysStepIsLearnt() {
+        // A file manager's step is a share of its view: 47 pixels in a phone's whole width in landscape.
+        val speed = ScrollSpeed("unit=5.00 good=3.433 o=p last=1\np=3.433 pr=648 pd=9 u=5.00").apply { switchesLayouts = true }
+        speed.setup(1440, 5f, landscape = true)
+        speed.measured(9.4f)
+        assertEquals(9.4f, speed.share, 0.01f)
     }
 
     @Test
@@ -160,7 +212,7 @@ class ScrollSpeedTest {
     @Test
     fun aSettledSpeedIsKeptAndNotMeasuredAgain() {
         val speed = ScrollSpeed()
-        repeat(3) { speed.measured(0.45f) }
+        repeat(4) { speed.measured(0.45f) }
         val next = ScrollSpeed(speed.saved()).apply { setup(0, 0f) }
         assertEquals(0.45f, next.share, 0.001f)
         assertFalse(next.measuring)
@@ -170,7 +222,7 @@ class ScrollSpeedTest {
     fun aSettledSpeedIsLearntAgainForAnotherFrameOrInterfaceSize() {
         val speed = ScrollSpeed()
         speed.setup(1020, 12f)
-        repeat(3) { speed.measured(1.8f) }
+        repeat(4) { speed.measured(1.8f) }
         val same = ScrollSpeed(speed.saved()).apply { setup(1020, 12f) }
         assertFalse(same.measuring)
         val taller = ScrollSpeed(speed.saved()).apply { setup(1400, 12f) }
@@ -184,8 +236,8 @@ class ScrollSpeedTest {
     }
 
     @Test
-    fun aSpeedThatKeepsLearningSwitchesToALayoutSeenBeforeInOneDrag() {
-        val speed = ScrollSpeed().apply { keepsLearning = true; knowLayouts(listOf(1.25f, 1.49f, 2.54f)) }
+    fun aSpeedThatSwitchesLayoutsSwitchesToALayoutSeenBeforeInOneDrag() {
+        val speed = ScrollSpeed().apply { switchesLayouts = true; knowLayouts(listOf(1.25f, 1.49f, 2.54f)) }
         speed.measured(1.26f) // the toolkit's layout, instead of the start
         speed.measured(1.3f)
         assertEquals(1.26f, speed.share, 0.001f)
@@ -194,35 +246,37 @@ class ScrollSpeedTest {
         speed.measured(1.27f) // back: the speed it had
         assertEquals(1.275f, speed.share, 0.01f)
         // Kept between sessions.
-        val next = ScrollSpeed(speed.saved()).apply { keepsLearning = true }
+        val next = ScrollSpeed(speed.saved()).apply { switchesLayouts = true }
         next.measured(2.55f)
         assertEquals(2.52f, next.share, 0.04f)
     }
 
     @Test
-    fun aSpeedThatKeepsLearningStartsANewLayoutFromOneDragAndComesBackFromAFluke() {
-        val speed = ScrollSpeed().apply { keepsLearning = true }
-        speed.measured(1f)
+    fun aSpeedThatSwitchesLayoutsStartsANewLayoutFromOneDragAndComesBackFromAFluke() {
+        val speed = ScrollSpeed().apply { switchesLayouts = true }
+        speed.learn(1f)
         speed.measured(1.6f) // no layout known there: from this drag
         assertEquals(1.6f, speed.share, 0.001f)
         speed.measured(1.02f) // the one before, remembered
-        assertEquals(1.01f, speed.share, 0.001f)
-        speed.measured(1.15f) // a drag's own spread: the middle of the latest
-        assertEquals(1.02f, speed.share, 0.001f)
-        speed.measured(3f) // far off and new: held as before
-        assertEquals(1.02f, speed.share, 0.001f)
-        speed.measured(3.1f) // the two far off, not the older drags
+        assertEquals(1f, speed.share, 0f)
+        speed.measured(1.14f) // a drag's own spread
+        assertEquals(1f, speed.share, 0f)
+        speed.measured(3f) // far off and new: held
+        assertEquals(1f, speed.share, 0f)
+        speed.measured(3.1f) // the middle of the two far off, as a new layout
         assertEquals(3.05f, speed.share, 0.001f)
+        speed.measured(1f)
+        assertEquals(1f, speed.share, 0f)
     }
 
     @Test
-    fun aSpeedThatKeepsLearningTakesANewFarOffLayoutFromOneSureDrag() {
-        val speed = ScrollSpeed().apply { keepsLearning = true; start(2.45f) }
-        speed.measured(2.45f)
+    fun aSpeedThatSwitchesLayoutsTakesANewFarOffLayoutFromOneSureDrag() {
+        val speed = ScrollSpeed().apply { switchesLayouts = true; start(2.45f) }
+        speed.learn(2.45f)
         speed.measured(0.83f, sure = true) // confirmed by the drag's ends
         assertEquals(0.83f, speed.share, 0.001f)
         speed.measured(2.46f) // a fluke would cost one drag: the old one comes back at once
-        assertEquals(2.455f, speed.share, 0.001f)
+        assertEquals(2.45f, speed.share, 0f)
         // A speed that settles holds a far-off sure drag as before.
         val settling = ScrollSpeed().apply { start(2.45f); measured(2.45f) }
         settling.measured(0.83f, sure = true)
@@ -230,7 +284,7 @@ class ScrollSpeedTest {
     }
 
     @Test
-    fun onlyASpeedThatKeepsLearningSwitchesLayouts() {
+    fun onlyASpeedThatSwitchesLayoutsSwitchesLayouts() {
         val speed = ScrollSpeed().apply { knowLayouts(listOf(1.25f)) }
         speed.measured(1f)
         assertEquals(2, ScrollSpeed(speed.saved()).profileCount) // the toolkit's, saved
@@ -240,13 +294,13 @@ class ScrollSpeedTest {
     }
 
     @Test
-    fun aSpeedThatKeepsLearningKeepsAtMostItsMostUsedLayouts() {
-        val speed = ScrollSpeed().apply { keepsLearning = true }
+    fun aSpeedThatSwitchesLayoutsKeepsAtMostItsMostUsedLayouts() {
+        val speed = ScrollSpeed().apply { switchesLayouts = true }
         val random = java.util.Random(7)
         var most = 0
         repeat(400) { i ->
             if (i % 5 == 0) speed.setup(if (i % 10 == 0) 540 else 1020, 5f, landscape = i % 10 != 0)
-            speed.measured(0.07f * 50f.pow(random.nextFloat()), sure = true)
+            speed.learn(0.07f * 50f.pow(random.nextFloat()))
             most = maxOf(most, speed.profileCount)
             assertTrue(speed.profileCount <= ScrollSpeed.MAX_PROFILES)
         }
@@ -257,23 +311,23 @@ class ScrollSpeedTest {
     @Test
     fun eachOrientationKeepsItsOwnSpeedForEachLayout() {
         // Down a file manager, say: a layout at 3 in portrait and 1.5 in landscape, another at 1 and 0.5.
-        val speed = ScrollSpeed().apply { keepsLearning = true; start(2.8f) }
+        val speed = ScrollSpeed().apply { switchesLayouts = true; start(2.8f) }
         speed.setup(1020, 5f, landscape = false)
-        speed.measured(3f)
+        speed.learn(3f)
         speed.setup(480, 5f, landscape = true)
         assertEquals(3f, speed.share, 0.001f) // not learnt in landscape: from portrait's (Qt's views step alike at any size)
-        speed.measured(1.5f) // replaces the guess
+        speed.learn(1.5f) // replaces the guess
         assertEquals(1.5f, speed.share, 0.001f)
         speed.setup(1020, 5f, landscape = false)
         assertEquals(3f, speed.share, 0.001f) // as learnt
-        speed.measured(1f, sure = true) // the other layout
+        speed.learn(1f) // the other layout
         speed.setup(480, 5f, landscape = true)
         assertEquals(0.5f, speed.share, 0.02f) // guessed as the first layout changed with the size
-        speed.measured(0.5f)
+        speed.learn(0.5f)
         assertEquals(2, ScrollSpeed(speed.saved()).profileCount)
         // Portrait in the first layout; a rotation goes to its landscape speed, then to the second layout,
         // and a rotation back goes to that one's portrait speed.
-        val next = ScrollSpeed(speed.saved()).apply { keepsLearning = true }
+        val next = ScrollSpeed(speed.saved()).apply { switchesLayouts = true }
         next.setup(1020, 5f, landscape = false)
         next.measured(3f)
         assertEquals(3f, next.share, 0.001f)
@@ -287,17 +341,17 @@ class ScrollSpeedTest {
 
     @Test
     fun layoutsAlikeInOneOrientationStayApartByTheOther() {
-        val speed = ScrollSpeed().apply { keepsLearning = true; start(2f) }
+        val speed = ScrollSpeed().apply { switchesLayouts = true; start(2f) }
         speed.setup(540, 5f, landscape = false)
-        speed.measured(2f)
+        speed.learn(2f)
         speed.setup(1080, 5f, landscape = true)
-        repeat(3) { speed.measured(1f) } // the first: 2 and 1, used most
+        speed.learn(1f) // the first: 2 and 1, used most
         speed.setup(540, 5f, landscape = false)
-        speed.measured(1f, sure = true) // another layout between
+        speed.learn(1f) // another layout between
         speed.measured(2.05f) // back to 2, then 3 in landscape: a third layout, 2 and 3
         speed.setup(1080, 5f, landscape = true)
         speed.measured(1f) // the first's landscape: seen before
-        speed.measured(3f, sure = true)
+        speed.learn(3f)
         assertEquals(3, speed.profileCount) // not merged with the first
         // Back in portrait at 2: the first, used most, so its landscape follows a rotation.
         speed.setup(540, 5f, landscape = false)
@@ -307,19 +361,22 @@ class ScrollSpeedTest {
         assertEquals(1f, speed.share, 0.02f)
     }
 
+    /** As many drags as settle a layout's speed, which keeps it. */
+    private fun ScrollSpeed.learn(speed: Float) = repeat(ScrollSpeed.SETTLE_COUNT) { measured(speed, sure = true) }
+
     /** A Qt app's speed on Wayland: a file manager's whole view at 2 and its split pane at 0.97. */
     private fun waylandLayouts() = ScrollSpeed().apply {
-        keepsLearning = true
+        switchesLayouts = true
         start(2f)
         setup(540, 5f, landscape = false)
-        measured(2f)
-        measured(0.97f, sure = true)
+        learn(2f)
+        learn(0.97f)
     }
 
     @Test
     fun anotherDisplaysLayoutsAreGuessesTheFirstDragReplaces() {
         val x11 = ScrollSpeed().apply { seed(waylandLayouts(), 0.4f) } // 0.8 and 0.39
-        val next = ScrollSpeed(x11.saved()).apply { keepsLearning = true; setup(540, 100f, landscape = false) }
+        val next = ScrollSpeed(x11.saved()).apply { switchesLayouts = true; setup(540, 100f, landscape = false) }
         assertEquals(2, next.profileCount)
         assertEquals(0.8f, next.share, 0.01f)
         next.measured(0.9f) // within a quarter: replaces the guess
@@ -335,17 +392,17 @@ class ScrollSpeedTest {
         x11.knowLayouts(listOf(0.83f, 0.21f), rows = 540) // measured on X11: 0.83 near the copied 0.8
         assertEquals(3, x11.profileCount)
         x11.setup(540, 100f, landscape = false)
-        x11.keepsLearning = true
+        x11.switchesLayouts = true
         x11.measured(0.84f) // the toolkit's, not a guess: within a tenth, seen before
         assertEquals(0.835f, x11.share, 0.001f)
     }
 
     @Test
     fun copiesFollowTheOtherDisplayAndLeaveWhatThisOneLearnt() {
-        val x11 = ScrollSpeed().apply { keepsLearning = true; start(0.8f); setup(540, 100f, landscape = false); measured(0.81f) }
+        val x11 = ScrollSpeed().apply { switchesLayouts = true; start(0.8f); setup(540, 100f, landscape = false); measured(0.81f) }
         x11.seed(waylandLayouts(), 0.4f) // 0.8 is learnt here already: only 0.39 is copied
         assertEquals(2, x11.profileCount)
-        val wayland = waylandLayouts().apply { measured(3f, sure = true) } // a third layout there
+        val wayland = waylandLayouts().apply { learn(3f) } // a third layout there
         x11.seed(wayland, 0.4f) // the copies again: 0.39 and 1.2
         assertEquals(3, x11.profileCount)
         x11.seed(wayland, 0.4f)
@@ -356,10 +413,10 @@ class ScrollSpeedTest {
     fun aRotationGoesBackToTheSettledSpeedOfThatOrientation() {
         val speed = ScrollSpeed()
         speed.setup(1020, 5f, power = 2f / 3, landscape = false)
-        repeat(3) { speed.measured(2.25f) }
+        repeat(4) { speed.measured(2.25f) }
         speed.setup(480, 5f, power = 2f / 3, landscape = true)
         assertEquals(2.25f * 0.6045f, speed.share, 0.005f) // moved by GTK's power
-        repeat(3) { speed.measured(1.4f) }
+        repeat(4) { speed.measured(1.4f) }
         assertFalse(speed.measuring)
         val back = ScrollSpeed(speed.saved()).apply { setup(1020, 5f, power = 2f / 3, landscape = false) }
         assertEquals(2.25f, back.share, 0.001f)
@@ -372,13 +429,13 @@ class ScrollSpeedTest {
     @Test
     fun anOrientationNotLearntFollowsHowTheAppsOtherLayoutsChangedWithTheSize() {
         // Sideways in a file manager: a tenth of the width a step, so twice the speed in a frame twice as wide.
-        val speed = ScrollSpeed().apply { keepsLearning = true; start(2f) }
+        val speed = ScrollSpeed().apply { switchesLayouts = true; start(2f) }
         speed.setup(540, 5f, landscape = false)
-        speed.measured(2f)
+        speed.learn(2f)
         speed.setup(1080, 5f, landscape = true)
-        speed.measured(4f)
+        speed.learn(4f)
         speed.setup(540, 5f, landscape = false)
-        speed.measured(0.9f, sure = true) // a split pane
+        speed.learn(0.9f) // a split pane
         speed.setup(1080, 5f, landscape = true)
         assertEquals(1.8f, speed.share, 0.01f)
     }
@@ -403,9 +460,9 @@ class ScrollSpeedTest {
     }
 
     @Test
-    fun agreeingHalvesOfADragCountTwice() {
+    fun aDragsHalvesAreOneMeasurement() {
         val speed = ScrollSpeed()
-        speed.measured(1.0f, 0.98f to 1.02f)
+        repeat(3) { speed.measured(1.0f, 0.98f to 1.04f) }
         assertTrue(speed.measuring)
         speed.measured(1.01f)
         assertFalse(speed.measuring)
@@ -415,7 +472,7 @@ class ScrollSpeedTest {
     @Test
     fun aSettledSpeedIsCheckedOnOneDragInTen() {
         val speed = ScrollSpeed()
-        repeat(3) { speed.measured(0.8f) }
+        repeat(4) { speed.measured(0.8f) }
         val drags = (1..20).map { speed.measures() }
         assertEquals(listOf(10, 20), drags.withIndex().filter { it.value }.map { it.index + 1 })
     }
@@ -423,7 +480,7 @@ class ScrollSpeedTest {
     @Test
     fun aCheckCloseToTheSpeedKeepsItSettled() {
         val speed = ScrollSpeed()
-        repeat(3) { speed.measured(0.8f) }
+        repeat(4) { speed.measured(0.8f) }
         speed.measured(0.88f)
         assertTrue(speed.settled)
         assertEquals(0.8f, speed.share, 0.001f)
@@ -432,15 +489,92 @@ class ScrollSpeedTest {
     @Test
     fun aCheckFarOffLearnsTheSpeedAgainUntilMeasurementsOutvoteIt() {
         val speed = ScrollSpeed()
-        repeat(3) { speed.measured(0.8f) }
+        repeat(4) { speed.measured(0.8f) }
         speed.measured(1.0f)
         assertFalse(speed.settled)
         assertTrue(speed.measures())
         assertEquals(0.9f, speed.share, 0.001f) // one check moves it halfway
-        speed.measured(1.0f)
-        speed.measured(1.0f)
+        repeat(3) { speed.measured(1.0f) }
         assertEquals(1.0f, speed.share, 0.001f)
         assertTrue(speed.settled)
+    }
+
+    @Test
+    fun strayDragsDoNotKeepASpeedFromSettling() {
+        // An app that sometimes scrolls late or partly: four of the latest six agree.
+        val speed = ScrollSpeed()
+        for (measured in listOf(1.22f, 1.6f, 1.21f, 0.9f, 1.23f)) {
+            speed.measured(measured)
+            assertFalse(speed.settled)
+        }
+        speed.measured(1.24f)
+        assertTrue(speed.settled)
+        assertEquals(1.225f, speed.share, 0.001f)
+    }
+
+    @Test
+    fun threeAgreeingOfSixDoNotSettle() {
+        val speed = ScrollSpeed()
+        for (measured in listOf(1.2f, 1.6f, 1.2f, 0.9f, 1.2f, 1.9f)) speed.measured(measured)
+        assertFalse(speed.settled)
+    }
+
+    @Test
+    fun aNewLayoutIsOnTrialUntilItSettles() {
+        // A wheel notch sideways on X: 4.86, and 3 when it reached the content's end.
+        val speed = ScrollSpeed().apply { switchesLayouts = true }
+        speed.setup(1800, 100f, landscape = true)
+        speed.learn(4.86f)
+        repeat(4) {
+            speed.measured(3f, sure = true)
+            assertEquals(3f, speed.share, 0.001f) // used at once
+            speed.measured(4.86f)
+            assertEquals(4.86f, speed.share, 0.001f)
+            assertEquals(1, speed.profileCount) // and not kept
+        }
+        // A trial stays one between sessions.
+        speed.measured(3f, sure = true)
+        val next = ScrollSpeed(speed.saved()).apply { switchesLayouts = true }
+        assertEquals(2, next.profileCount)
+        next.measured(4.86f)
+        assertEquals(1, next.profileCount)
+        // Settled, it is kept.
+        repeat(3) { next.measured(2.37f, sure = true) }
+        next.measured(4.86f)
+        assertEquals(1, next.profileCount)
+        next.learn(2.37f)
+        next.measured(4.86f)
+        assertEquals(2, next.profileCount)
+        next.measured(2.37f)
+        assertEquals(2.37f, next.share, 0.001f)
+    }
+
+    @Test
+    fun aFailedTrialPutsAnotherDisplaysCopyBack() {
+        val x11 = ScrollSpeed().apply { switchesLayouts = true; setup(540, 100f, landscape = false); learn(3f) }
+        x11.seed(waylandLayouts(), 0.4f) // 0.8 and 0.39
+        assertEquals(3, x11.profileCount)
+        x11.measured(0.9f, sure = true) // near the copied 0.8, once
+        x11.measured(3f)
+        assertEquals(3, x11.profileCount)
+        x11.measured(0.7f, sure = true) // still near 0.8, too far from 0.9
+        assertEquals(3, x11.profileCount)
+    }
+
+    @Test
+    fun aTrialIsNotCopiedToAnotherDisplay() {
+        val wayland = waylandLayouts().apply { measured(3f, sure = true) }
+        assertEquals(2, ScrollSpeed().apply { seed(wayland, 0.4f) }.profileCount)
+    }
+
+    @Test
+    fun aLayoutSeenInTheOtherOrientationIsKeptForTheFrameItWasMeasuredIn() {
+        val speed = ScrollSpeed("unit=4.00 good=9.000 o=l last=1\nl=9.000 lr=1800 ld=9 u=5.00\np=2.000 pr=648 pd=9 u=3.00")
+        speed.switchesLayouts = true
+        speed.setup(1800, 4f, power = 1f, landscape = true)
+        speed.measured(5.5f, sure = true) // the split pane, known in portrait
+        speed.setup(1800, 4f, power = 1f, landscape = true) // the next touch
+        assertEquals(5.5f, speed.share, 0.01f)
     }
 
     @Test
@@ -468,20 +602,20 @@ class ScrollSpeedTest {
     @Test
     fun aSessionStartsInTheLayoutMostOftenFirstNotTheOneLastUsed() {
         // A file manager opens on its whole view (2), and the last session ended in a split pane (0.97).
-        val first = ScrollSpeed().apply { keepsLearning = true; start(2f) }
+        val first = ScrollSpeed().apply { switchesLayouts = true; start(2f) }
         first.setup(540, 5f, landscape = false)
-        first.measured(2f)
-        first.measured(0.97f, sure = true)
-        val second = ScrollSpeed(first.saved()).apply { keepsLearning = true }
+        first.learn(2f)
+        first.learn(0.97f)
+        val second = ScrollSpeed(first.saved()).apply { switchesLayouts = true }
         assertEquals("portrait: profile 1 of 2 (most often first): 2.00", second.setup(540, 5f, landscape = false))
         assertEquals(2f, second.share, 0.001f)
         // This one starts in the pane: once each, the latest counts more.
         second.measured(0.97f)
-        val third = ScrollSpeed(second.saved()).apply { keepsLearning = true }
+        val third = ScrollSpeed(second.saved()).apply { switchesLayouts = true }
         third.setup(540, 5f, landscape = false)
         assertEquals(0.97f, third.share, 0.001f)
         // Without a first drag in this orientation: the one last used.
-        val turned = ScrollSpeed(second.saved()).apply { keepsLearning = true }
+        val turned = ScrollSpeed(second.saved()).apply { switchesLayouts = true }
         assertEquals(0.97f, turned.share, 0.001f)
         turned.setup(1080, 5f, landscape = true)
         assertEquals(0.97f, turned.share, 0.001f)

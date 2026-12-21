@@ -9,38 +9,44 @@ import kotlin.math.sqrt
 /**
  * An app's touch scroll speed: how far its scroll unit (a wheel notch, or a step on Wayland)
  * moves its content, as a share of the typical unit (1 until measured). Learnt from drags
- * ([ScrollChain]) until [SETTLE_COUNT] measurements in a row agree, then settled, in later
+ * ([ScrollChain]) until [SETTLE_COUNT] of the latest [ScrollMeter.HISTORY] measurements agree
+ * (a drag the app scrolled late or partly is outvoted), then settled, in later
  * sessions too ([saved]). A settled speed is checked on one drag in [RECHECK_EVERY], and learnt
  * again when that drag is more than [RECHECK_OFF] off. It is also learnt again from where it was
  * when the typical unit (the interface size) changed since, or the frame's height for apps that
  * scroll by a share of their window ([setup]). A drag that scrolled nothing measurable (the end of a
  * page, nothing scrollable under the finger, content that changed as it scrolled) leaves the
- * speed as it is; after [MAX_FAILURES] of those in a row a session stops measuring.
+ * speed as it is; after [MAX_FAILURES] of those in a row only one drag in [RETRY_EVERY] is measured,
+ * until one gives a value or the orientation changes. A speed that [switchesLayouts] measures every
+ * drag, settled or not: which of its layouts is scrolled shows only in a measurement.
  *
  * The speed is kept as profiles, one for each layout the app scrolls by: each holds a speed for
  * portrait and one for landscape, learnt apart where the app's step follows its window
  * ([setup]'s byHeight), so a rotation goes back to the speed that orientation had. One not learnt
  * yet starts from the other orientation's, moved by the power the step follows the size with
  * (the toolkit's, else the one the app's own profiles show, else none). Apps keep one profile;
- * those that [keepsLearning] keep up to [MAX_PROFILES]. One object is one session: it starts in the
+ * those that [switchesLayouts] keep up to [MAX_PROFILES]. One object is one session: it starts in the
  * profile that most often held a session's first measured drag in its orientation ([FIRST_HALF_LIFE]),
  * else the one last used.
  *
  * The first measurement replaces a starting guess (the typical unit, the toolkit's, a step back,
- * the other orientation's), so one drag already gives a speed, which later drags improve. A speed
- * that [keepsLearning] never settles: every drag is measured, and the speed is the middle of the
- * latest. A drag more than [LAYOUT_OFF] off that matches another profile's speed for this
- * orientation within [AGREE] (another layout seen before, a split pane say, or the toolkit's
- * [knowLayouts]) switches to it at once, and one that matches none fills a profile still without
- * this orientation whose guess is within [LAYOUT_OFF], or else starts a new profile, within
- * [FAR_OFF] or when the drag was sure (a fluke costs one drag: the one before is kept). The least
- * used profile goes past [MAX_PROFILES]: uses halve every [USES_HALF_LIFE] drags.
+ * the other orientation's), so one drag already gives a speed, which later drags improve. For a
+ * speed that [switchesLayouts], a drag more than [LAYOUT_OFF] off ([RECHECK_OFF] once settled: a
+ * settled speed is right for its layout, so it is never learnt again from drags) is another layout.
+ * So is one nearer another profile's settled speed than one still learnt. One that matches another
+ * profile's speed for this orientation (a split pane say, or the toolkit's [knowLayouts]) switches
+ * to it at once, and one that matches none fills a profile still without this orientation whose
+ * guess is within [LAYOUT_OFF], or else starts a new profile, within [FAR_OFF] or when the drag was
+ * sure. A new speed is used at once, but on trial until it settles:
+ * switching to another drops it, and it isn't copied to other displays (a drag that reached the
+ * content's end measures too little, once). The least used profile goes past [MAX_PROFILES]: uses
+ * halve every [USES_HALF_LIFE] drags.
  *
  * A measurement more than [FAR_OFF] times away from a measured speed moves nothing alone: it is
  * held until the next one is far off the same way too (one drag can line up wrongly; two seldom
- * do, and the speed is the middle of them and later ones). Against a guess (the start, the
- * toolkit's, the other orientation's, a step back) any measurement counts at once: it is
- * closer, and a wrong one is stepped back from. A speed being learnt that
+ * do, and the speed, or the new layout's, is the middle of them and later ones). Against a guess
+ * (the start, the toolkit's, the other orientation's, a step back) any measurement counts at once:
+ * it is closer, and a wrong one is stepped back from. A speed being learnt that
  * gives no value [STEP_BACK_AFTER] times in a row may be far too fast or slow to measure (content
  * moving too far between frames): it moves halfway back toward [lastGood], kept between sessions too.
  * Not thread-safe: main thread.
@@ -55,15 +61,20 @@ class ScrollSpeed(saved: String? = null) {
     private class Slot(
         var share: Float, var settled: Boolean, var rows: Int, val guessed: Boolean = false,
         var drags: Int = 0, var fails: Int = 0, var first: Float = 0f,
+        /** Not settled yet since its first drag: a drag at another speed puts [before] back. */
+        var trial: Boolean = false,
+        /** The copy from another display a trial took the place of. */
+        val before: Slot? = null,
     ) {
         /** How close a drag must be to count as this speed: a guess is only near. */
-        val near: Float get() = if (guessed) LAYOUT_OFF else AGREE
+        val near: Float get() = if (guessed) LAYOUT_OFF else if (settled) RECHECK_OFF else AGREE
 
         /** [other]'s counts added to these (two profiles found to be one). */
         fun add(other: Slot) {
             drags += other.drags
             fails += other.fails
             first += other.first
+            trial = trial && other.trial
         }
     }
 
@@ -85,6 +96,8 @@ class ScrollSpeed(saved: String? = null) {
     private val shares = mutableListOf<Float>()
     /** Drags in a row without a value (or an implausible one), for [MAX_FAILURES]. */
     private var failures = 0
+    /** Drags passed over since [failures] reached [MAX_FAILURES], for [RETRY_EVERY]. */
+    private var passed = 0
     /** Drags since the speed settled, for [RECHECK_EVERY]. */
     private var settledDrags = 0
     /** The speed when a drag last gave a value (1 until one did). */
@@ -93,14 +106,10 @@ class ScrollSpeed(saved: String? = null) {
     /** [shares] holds only a starting guess, which the first measurement replaces. */
     private var guess = true
     /**
-     * Never settles, for apps whose step follows the size of the view scrolled (a pane), which
-     * Flatdroid can't see: every drag is measured, so the speed follows a changed layout.
+     * For apps whose step follows the size of the view scrolled (a pane), which Flatdroid can't
+     * see: every drag is measured, and one at another speed switches to that layout's profile.
      */
-    var keepsLearning = false
-        set(value) {
-            field = value
-            if (value) settled = false
-        }
+    var switchesLayouts = false
     /** A measurement far from the speed, waiting for another far off the same way. */
     private var held: Float? = null
     /** Drags in a row that gave no value, for [STEP_BACK_AFTER]. */
@@ -129,7 +138,7 @@ class ScrollSpeed(saved: String? = null) {
      * line for each profile, the `last`th (from 1) the one used last. A profile's line: for each
      * orientation it has a speed in, `p` (portrait) or `l` (landscape) followed by one letter
      * names a field of that speed (`p=<share>` itself, `r` its lines, `s` settled, `g` copied
-     * from another display, `d` drags, `n` drags without a value, `f` first drags); other names
+     * from another display, `d` drags, `n` drags without a value, `f` first drags, `t` on trial); other names
      * are the profile's (`u` its uses), so never begin with `p` or `l`. A name without `=` is
      * on. Unknown names are skipped and missing ones take their defaults, so fields can be added
      * without changing how older ones read.
@@ -166,6 +175,7 @@ class ScrollSpeed(saved: String? = null) {
             drags = f["${o}d"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
             fails = f["${o}n"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
             first = f["${o}f"]?.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
+            trial = "${o}t" in f,
         )
     }
 
@@ -185,7 +195,7 @@ class ScrollSpeed(saved: String? = null) {
         }
         if (slot != null) {
             share = slot.share
-            settled = slot.settled && !keepsLearning
+            settled = slot.settled
             rows = slot.rows
             guess = false
             shares += share
@@ -206,9 +216,10 @@ class ScrollSpeed(saved: String? = null) {
         if (slot != null && !slot.guessed) {
             slot.share = share
             slot.settled = settled
+            if (settled) slot.trial = false
             slot.rows = rows
         } else {
-            current.put(landscape, Slot(share, settled, rows))
+            current.put(landscape, Slot(share, settled, rows, trial = switchesLayouts && !settled, before = slot))
         }
     }
 
@@ -267,7 +278,7 @@ class ScrollSpeed(saved: String? = null) {
         val wasCurrent = current.seeded
         profiles.removeAll { it.seeded && it !== current }
         for (theirs in from.profiles.filter { !it.seeded }) {
-            fun copied(slot: Slot?) = slot?.takeIf { !it.guessed }?.let {
+            fun copied(slot: Slot?) = slot?.takeIf { !it.guessed && !it.trial }?.let {
                 Slot((it.share * factor).coerceIn(MIN_PLAUSIBLE, PLAUSIBLE), false, it.rows, guessed = true)
             }
             val copy = Profile(copied(theirs.portrait), copied(theirs.landscape))
@@ -292,10 +303,13 @@ class ScrollSpeed(saved: String? = null) {
         }
     }
 
-    /** Switches to [profile], the live speed kept in the one before (dropped if it holds none). */
+    /** Switches to [profile], the live speed kept in the one before unless it was only on trial ([Slot.trial]). */
     private fun switchTo(profile: Profile) {
         store()
-        if (current.portrait == null && current.landscape == null) profiles.remove(current)
+        for (p in profiles) if (p !== profile) for (o in listOf(false, true)) {
+            p.slot(o)?.takeIf { it.trial }?.let { p.put(o, it.before) }
+        }
+        profiles.removeAll { it !== profile && it.portrait == null && it.landscape == null }
         current = profile
         live()
     }
@@ -334,9 +348,9 @@ class ScrollSpeed(saved: String? = null) {
      * else the one last used; and whether it was the first.
      */
     private fun startProfile(landscape: Boolean): Pair<Profile, Boolean> {
-        val best = profiles.filter { it.slot(landscape)?.guessed == false }.maxByOrNull { it.slot(landscape)!!.first }
+        val best = profiles.filter { p -> p.slot(landscape)?.let { !it.guessed && !it.trial } == true }.maxByOrNull { it.slot(landscape)!!.first }
         val most = best?.slot(landscape)?.first ?: 0f
-        val mine = current.slot(landscape)?.takeIf { !it.guessed }?.first ?: 0f
+        val mine = current.slot(landscape)?.takeIf { !it.guessed && !it.trial }?.first ?: 0f
         return when {
             best == null || most <= 0f -> current to false
             mine >= most -> current to true
@@ -363,8 +377,7 @@ class ScrollSpeed(saved: String? = null) {
             started = true
             val (pick, first) = startProfile(now)
             if (pick !== current) {
-                store()
-                current = pick
+                switchTo(pick)
                 this.landscape = now
                 live()
             }
@@ -379,6 +392,7 @@ class ScrollSpeed(saved: String? = null) {
             store()
             this.landscape = now
             live()
+            failures = 0
             val name = if (now) "landscape" else "portrait"
             change = if (!guess) "%s: %.2f, as learnt".format(Locale.ROOT, name, share)
                 else if (shares.isEmpty()) "$name: not learnt yet"
@@ -421,12 +435,13 @@ class ScrollSpeed(saved: String? = null) {
         shares += share
     }
 
-    /** Drags are still worth measuring to learn the speed. */
-    val measuring: Boolean get() = !settled && failures < MAX_FAILURES
+    /** Every drag is still worth measuring to learn the speed. */
+    val measuring: Boolean get() = !settled && (switchesLayouts || failures < MAX_FAILURES)
 
-    /** A drag starts: whether to measure it (while learning, or to check a settled speed). */
+    /** A drag starts: whether to measure it (while learning, for its layout, or to check a settled speed). */
     fun measures(): Boolean {
-        if (!settled) return measuring
+        if (measuring || switchesLayouts) return true
+        if (!settled) return ++passed % RETRY_EVERY == 0
         settledDrags++
         return settledDrags % RECHECK_EVERY == 0
     }
@@ -458,13 +473,13 @@ class ScrollSpeed(saved: String? = null) {
         failedInRow = 0
         failures = 0
         lastGood = share
-        val twice = halves?.takeIf { plausible(it.first) && plausible(it.second) }
-        val value = twice?.let { (it.first + it.second) / 2 } ?: measured
-        if (keepsLearning && (guess || abs(value - share) > share * LAYOUT_OFF)) {
+        // A drag's halves are one measurement, however well they agree.
+        val value = halves?.takeIf { plausible(it.first) && plausible(it.second) }?.let { (it.first + it.second) / 2 } ?: measured
+        if (switchesLayouts && (guess || abs(value - share) > share * (if (settled) RECHECK_OFF else LAYOUT_OFF) || nearerSettled(value))) {
             // Another layout: one seen before in this orientation at once; else one only seen in the
             // other whose guess is close, or a new one, from this drag (far off, only when the drag
-            // was sure: a fluke costs one drag, as the old layout comes back as one seen before).
-            // A guess the drag replaces anyway, unless another profile knows the speed.
+            // was sure or a second one agrees: a fluke costs one drag, as the old layout comes back
+            // as one seen before). A guess the drag replaces anyway, unless another profile knows the speed.
             val others = profiles.filter { it !== current }
             // Profiles alike in this orientation may differ in the other: the most used of them.
             val known = others.mapNotNull { p -> p.slot(landscape)?.let { p to it } }
@@ -473,13 +488,19 @@ class ScrollSpeed(saved: String? = null) {
                 .mapNotNull { p -> guessed(p)?.let { p to it } }
                 .filter { (_, v) -> abs(v - value) <= v * LAYOUT_OFF }.minByOrNull { abs(it.second - value) }
             val near = value <= share * FAR_OFF && value >= share / FAR_OFF
-            if (known != null || (!guess && (unlearnt != null || sure || near))) {
+            val waited = held?.takeIf { !near && (it > share) == (value > share) }
+            if (known != null || (!guess && (unlearnt != null || sure || near || waited != null))) {
                 switchTo(known?.first ?: unlearnt?.first ?: Profile().also { profiles += it })
-                shares.clear()
-                known?.second?.takeIf { !it.guessed }?.let { shares += it.share }
-                shares += value
-                share = ScrollMeter.median(shares)
+                // A settled speed stays as it is; one still learnt takes the drag in.
+                if (!settled) {
+                    shares.clear()
+                    if (known != null) known.second.takeIf { !it.guessed }?.let { shares += it.share } else waited?.let { shares += it }
+                    shares += value
+                    share = ScrollMeter.median(shares)
+                }
                 guess = false
+                // Measured in this frame, whatever the one the other orientation's was.
+                if (frameRows > 0) rows = frameRows
                 used()
                 return when {
                     known?.second?.guessed == true -> "another layout, from another display: %.2f".format(Locale.ROOT, share)
@@ -505,39 +526,43 @@ class ScrollSpeed(saved: String? = null) {
         }
         held = null
         if (settled) {
-            if (abs(measured - share) <= share * RECHECK_OFF) return "checked: %.2f still holds".format(Locale.ROOT, share)
+            if (abs(value - share) <= share * RECHECK_OFF) {
+                if (switchesLayouts) used()
+                return "checked: %.2f still holds".format(Locale.ROOT, share)
+            }
             // Learnt again: the old speed stays until measurements outvote it.
             settled = false
             shares.clear()
             shares += share
             agreed?.let { shares += it }
-            shares += measured
+            shares += value
             share = ScrollMeter.median(shares)
             used()
             return "checked: was off, learning again from %.2f".format(Locale.ROOT, share)
         }
-        // A speed that keeps learning starts from the two far off (another layout), not among older drags.
-        if (guess || (keepsLearning && agreed != null)) shares.clear()
+        if (guess) shares.clear()
         guess = false
         agreed?.let { shares += it }
-        if (twice != null) {
-            shares += twice.first
-            shares += twice.second
-        } else {
-            shares += measured
-        }
+        shares += value
         while (shares.size > ScrollMeter.HISTORY) shares.removeAt(0)
         share = ScrollMeter.median(shares)
-        settled = !keepsLearning && shares.size >= SETTLE_COUNT && shares.takeLast(SETTLE_COUNT).all { abs(it - share) <= share * AGREE }
+        settled = shares.count { abs(it - share) <= share * AGREE } >= SETTLE_COUNT
         if (settled) settledDrags = 0
         used()
         return "using %.2f%s".format(Locale.ROOT, share, if (settled) ", settled" else "")
     }
 
+    /** Not settled itself, the speed is further from [value] than another layout's settled one that it fits. */
+    private fun nearerSettled(value: Float) = !settled && profiles.any { p ->
+        val slot = p.slot(landscape)
+        p !== current && slot != null && slot.settled && abs(slot.share - value) <= slot.share * slot.near &&
+            abs(slot.share - value) < abs(share - value)
+    }
+
     /** How much the profiles were used lately, all told. */
     val uses: Float get() = profiles.fold(0f) { sum, p -> sum + p.uses }
 
-    /** Layouts kept (one unless it [keepsLearning], or the toolkit's are known). */
+    /** Layouts kept (one unless it [switchesLayouts], or the toolkit's are known). */
     internal val profileCount: Int get() = profiles.size
 
     /** The speed as kept between sessions ([load]'s form). */
@@ -549,6 +574,7 @@ class ScrollSpeed(saved: String? = null) {
             val f = StringBuilder("%s=%.3f %sr=%d".format(Locale.ROOT, o, slot.share, o, slot.rows))
             if (slot.settled) f.append(" ${o}s")
             if (slot.guessed) f.append(" ${o}g")
+            if (slot.trial) f.append(" ${o}t")
             if (slot.drags > 0) f.append(" ${o}d=${slot.drags}")
             if (slot.fails > 0) f.append(" ${o}n=${slot.fails}")
             if (slot.first >= 0.005f) f.append(" %sf=%.2f".format(Locale.ROOT, o, slot.first))
@@ -565,17 +591,17 @@ class ScrollSpeed(saved: String? = null) {
 
     companion object {
         /**
-         * Measurements in a row that settle the speed when they agree within [AGREE] of it (a share
-         * of it), as close as another layout's speed must be to be switched to.
+         * Measurements among the latest [ScrollMeter.HISTORY] that settle the speed when they agree
+         * within [AGREE] of it (a share of it), as close as another layout's speed not settled must be to be switched to.
          */
-        const val SETTLE_COUNT = 3
+        const val SETTLE_COUNT = 4
         const val AGREE = 0.1f
         /**
-         * A drag this far off (a share of the speed) is another layout for a speed that keeps
-         * learning: one app's drags vary by up to about 16% (a text editor's lines).
+         * A drag this far off (a share of the speed) is another layout for a speed that switches
+         * layouts and isn't settled: one app's drags vary by up to about 16% (a text editor's lines).
          */
         const val LAYOUT_OFF = 0.25f
-        /** Layouts a speed that keeps learning keeps (each way, on each display). */
+        /** Layouts a speed that switches between them keeps (each way, on each display). */
         const val MAX_PROFILES = 10
         /** A profile's uses halve every this many measured drags, so one used a lot long ago gives way. */
         const val USES_HALF_LIFE = 50
@@ -585,28 +611,30 @@ class ScrollSpeed(saved: String? = null) {
         private val FIRST_DECAY = 0.5f.pow(1f / FIRST_HALF_LIFE)
         /** A settled speed is measured again on one drag in this many. */
         const val RECHECK_EVERY = 10
-        /** A check this far off (a share of the speed) learns the speed again. */
+        /** A check this far off (a share of the speed) learns the speed again, or is another layout ([switchesLayouts]). */
         const val RECHECK_OFF = 0.15f
         /** A measurement this many times above or below the speed waits for another that agrees. */
         const val FAR_OFF = 2f
         /** Drags in a row without a value after which a speed being learnt moves back halfway. */
         const val STEP_BACK_AFTER = 5
         /**
-         * Every app measured so far moved at most three times the typical unit (GTK 3 the most,
-         * growing with its window); beyond this a measurement went wrong.
+         * Beyond this many times the typical unit a measurement went wrong. Most apps move at most
+         * three times it, but one whose step is a share of its view moved over nine times it
+         * sideways, in a view 1580 pixels wide.
          */
-        const val PLAUSIBLE = 4f
+        const val PLAUSIBLE = 16f
         /**
          * The least: a wheel notch can move far less than the typical unit (a Gecko browser's
          * picture row on X11 moved 10 pixels a notch against 100), beyond this a measurement went wrong.
          */
         const val MIN_PLAUSIBLE = 1 / 16f
         /**
-         * Drags in a row without a value after which a session stops measuring (sparse or repetitive
-         * content fails often; a try costs little). One with a value counts again from 0, so an app
-         * that keeps learning keeps measuring however often a drag fails.
+         * Drags in a row without a value after which a session measures only one in [RETRY_EVERY]
+         * (sparse or repetitive content fails often; a try costs little). One with a value counts
+         * again from 0.
          */
         const val MAX_FAILURES = 20
+        const val RETRY_EVERY = 5
         private const val PORTRAIT = "p"
         private const val LANDSCAPE = "l"
     }

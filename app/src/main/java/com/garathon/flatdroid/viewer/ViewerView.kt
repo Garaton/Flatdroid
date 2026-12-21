@@ -679,6 +679,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         flingFromX = event.x
         flingFromY = event.y
         flinger.fling(0, 0, vx.roundToInt(), vy.roundToInt(), Int.MIN_VALUE, Int.MAX_VALUE, Int.MIN_VALUE, Int.MAX_VALUE)
+        connection.scrollFlung()
         postOnAnimation(flingStep)
     }
 

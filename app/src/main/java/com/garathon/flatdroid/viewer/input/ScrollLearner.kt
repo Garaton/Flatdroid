@@ -107,7 +107,11 @@ class ScrollLearner(
             wanted = decide()
         }
         if (wanted && measuring == 0) {
-            start(count)
+            // Started from a later notch, the ones before would move the content uncounted.
+            if (!start(count)) {
+                wanted = false
+                DebugLog.i { "Viewer: scroll ${if (across) "across" else "down"} not measured: no whole frame as it started" }
+            }
         } else if (measuring != 0) {
             val at = System.nanoTime()
             post(Event.Notch(generation, count, at))
@@ -120,13 +124,19 @@ class ScrollLearner(
         main.postDelayed(settle, if (measuring != 0) CHECK_MS else IDLE_MS)
     }
 
-    /** From the frame as it is now; the notch goes in before any frame can (the reading thread waits for [measuring]). */
-    private fun start(count: Int) {
+    /**
+     * From the frame as it is now; the notch goes in before any frame can (the reading thread waits
+     * for [measuring]). False when there is no whole frame now (an update is being read).
+     */
+    private fun start(count: Int): Boolean {
         val lines = lines()
-        if (lines <= 0) return
+        if (lines <= 0) return false
         val baseline = take(lines * ScrollMeter.BANDS)
         val at = System.nanoTime()
-        if (!profile(baseline, across, lines, true)) return give(baseline) // an update is being read: the next notch tries again
+        if (!profile(baseline, across, lines, true)) {
+            give(baseline)
+            return false
+        }
         val generation = ++generation
         post(Event.Start(generation, lines, baseline, at, perNotch()))
         post(Event.Notch(generation, count, at))
@@ -139,6 +149,7 @@ class ScrollLearner(
         profiling = ready(abs(count))
         passedOver = false
         measuring = lines
+        return true
     }
 
     /** Main thread: the drag ended; measured once the content is still. */
@@ -165,6 +176,23 @@ class ScrollLearner(
     /** Main thread: a new touch; the drag before it ends at the touch's first notch ([split]), a tap leaves it. */
     fun touched() {
         if (dragging) touchedAgain = true
+    }
+
+    /**
+     * Main thread: the drag ended in a fling: it isn't measured, nor what the fling scrolls (its
+     * notches are still this drag's).
+     */
+    fun flung() {
+        if (measuring != 0) {
+            measuring = 0
+            profiling = false
+            post(Event.Broken(generation, "it ended in a fling"))
+            post(Event.Finish(generation))
+        }
+        dragging = true
+        wanted = false
+        main.removeCallbacks(settle)
+        main.postDelayed(settle, IDLE_MS)
     }
 
     /**

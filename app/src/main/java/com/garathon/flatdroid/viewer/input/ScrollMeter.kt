@@ -24,7 +24,7 @@ object ScrollMeter {
     /** At most this share of the scrolling rows may move: the rest must still be on screen to line up. */
     const val MAX_MOVE = 0.75f
     /** Measurements a speed is the median of. */
-    const val HISTORY = 5
+    const val HISTORY = 6
     /** The best move's difference must be at most this share of the best other match's (or, without one, of the unmoved one's). */
     private const val MATCH = 0.75f
     /** The best move's difference must be at most this share of how much the content varies ([Area.contrast]). */

@@ -599,6 +599,12 @@ object ViewerConnection {
         learnAcross.touched()
     }
 
+    /** The drag ended in a fling: it isn't measured ([ScrollLearner.flung]). Main thread. */
+    fun scrollFlung() {
+        learnDown.flung()
+        learnAcross.flung()
+    }
+
     /** Touch scroll units sent, [down] and [right] (signed): drags are measured for the app's speed ([ScrollLearner]). Main thread. */
     fun scrollSent(down: Int, right: Int) {
         learnDown.sent(down)
@@ -643,7 +649,7 @@ object ViewerConnection {
     private fun prepareSpeed(across: Boolean) {
         val speed = if (across) speedAcross else speed
         findToolkit()
-        speed.keepsLearning = Toolkit.scrollsByView(toolkit)
+        speed.switchesLayouts = Toolkit.scrollsByView(toolkit)
         // Only once the toolkit is known: an empty list would mark the session's layouts as known.
         toolkit?.let { speed.knowLayouts(Toolkit.layouts(it, speedDisplay, across), Toolkit.startLines(speedDisplay, across)) }
         // On Wayland only once the virtual pointer is there: until then the typical unit is a notch's.

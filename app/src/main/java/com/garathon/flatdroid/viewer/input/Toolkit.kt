@@ -73,7 +73,7 @@ enum class Toolkit(val key: String) {
 
         /**
          * Whether the app's step follows the size of the view scrolled, not the window's (Qt: a pane
-         * of a split view scrolls a different distance), so its speed never settles ([ScrollSpeed.keepsLearning]).
+         * of a split view scrolls a different distance), so its speed is kept per layout ([ScrollSpeed.switchesLayouts]).
          */
         fun scrollsByView(toolkit: Toolkit?): Boolean = toolkit == QT
 
@@ -151,7 +151,7 @@ enum class Toolkit(val key: String) {
 
         /**
          * The speeds apps of [toolkit] move by in their layouts on [display], down or [across], for
-         * one that keeps learning ([ScrollSpeed.knowLayouts]): Qt's text views (a line a step), its
+         * one that switches layouts ([ScrollSpeed.knowLayouts]): Qt's text views (a line a step), its
          * item views, and a file manager's view, as measured in the same frame as [start]'s, in
          * portrait (landscape is guessed from them, then learnt).
          */
