@@ -140,7 +140,10 @@ enum class Toolkit(val key: String) {
                 val name = path.substringAfterLast('/')
                 if (name.startsWith(".l2s.") || ".so" !in name) {
                     val elf = ElfName.read(File(path)) ?: continue
-                    if (elf.soname != null) names += elf.soname else executables += path
+                    if (elf.soname != null) names += elf.soname else {
+                        executables += path
+                        names += elf.needs
+                    }
                 } else names += name
             }
             return detect(names.asSequence()) { executables.any { FltkInside.found(File(it)) } }
@@ -301,10 +304,14 @@ object FltkInside {
     const val MAX_SIZE = 32L * 1024 * 1024
 }
 
-/** A shared library's own name (its ELF `DT_SONAME`), read from a 64-bit little-endian file. */
+/** A shared library's own name (its ELF `DT_SONAME`), or what a file without one needs, read from a 64-bit little-endian file. */
 object ElfName {
-    /** A 64-bit little-endian ELF file's [soname]: null for an executable or a library without one. */
-    data class Elf(val soname: String?)
+    /**
+     * A 64-bit little-endian ELF file's [soname]: null for an executable or a library without one,
+     * which then has the libraries it [needs] (`DT_NEEDED`) read: a library without a soname (as Tk
+     * builds) is known only by the name another file needs it by.
+     */
+    data class Elf(val soname: String?, val needs: List<String> = emptyList())
 
     fun soname(file: File): String? = read(file)?.soname
 
@@ -319,10 +326,10 @@ object ElfName {
         f.readFully(header)
         val h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         if (h.getInt(0) != 0x464c457f || header[4] != CLASS_64 || header[5] != DATA_LSB) return null
-        return Elf(soname(f, h))
+        return names(f, h) ?: Elf(null)
     }
 
-    private fun soname(f: RandomAccessFile, h: ByteBuffer): String? {
+    private fun names(f: RandomAccessFile, h: ByteBuffer): Elf? {
         val phoff = h.getLong(0x20)
         val phentsize = h.getShort(0x36).toInt() and 0xffff
         val phnum = h.getShort(0x38).toInt() and 0xffff
@@ -346,6 +353,7 @@ object ElfName {
         val dynamic = ByteBuffer.wrap(read(f, dynamicOffset, dynamicSize.toInt()) ?: return null).order(ByteOrder.LITTLE_ENDIAN)
         var strtab = -1L
         var soname = -1L
+        val needed = mutableListOf<Long>()
         var at = 0
         while (at + 16 <= dynamic.capacity()) {
             val tag = dynamic.getLong(at)
@@ -353,13 +361,18 @@ object ElfName {
             if (tag == DT_NULL) break
             if (tag == DT_STRTAB) strtab = value
             if (tag == DT_SONAME) soname = value
+            if (tag == DT_NEEDED && needed.size < MAX_NEEDED) needed += value
             at += 16
         }
-        if (strtab < 0 || soname < 0) return null
+        if (strtab < 0) return null
         val load = loads.firstOrNull { strtab >= it[0] && strtab < it[0] + it[1] } ?: return null
-        val bytes = read(f, strtab - load[0] + load[2] + soname, MAX_NAME) ?: return null
-        val end = bytes.indexOf(0.toByte()).takeIf { it > 0 } ?: return null
-        return String(bytes, 0, end, Charsets.US_ASCII)
+        fun string(at: Long): String? {
+            val bytes = read(f, strtab - load[0] + load[2] + at, MAX_NAME) ?: return null
+            val end = bytes.indexOf(0.toByte()).takeIf { it > 0 } ?: return null
+            return String(bytes, 0, end, Charsets.US_ASCII)
+        }
+        if (soname >= 0) return Elf(string(soname) ?: return null)
+        return Elf(null, needed.mapNotNull(::string))
     }
 
     /** [length] bytes at [offset], fewer at the file's end; null past it. */
@@ -380,6 +393,8 @@ object ElfName {
     private const val DT_NULL = 0L
     private const val DT_STRTAB = 5L
     private const val DT_SONAME = 14L
+    private const val DT_NEEDED = 1L
+    private const val MAX_NEEDED = 64
     private const val MAX_HEADERS = 128
     private const val MAX_DYNAMIC = 64 * 1024L
     private const val MAX_NAME = 256

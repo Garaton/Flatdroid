@@ -74,12 +74,18 @@ class ToolkitTest {
         assertEquals(false, Toolkit.sidewaysByShift(null, "x11"))
     }
 
-    /** A 64-bit little-endian shared library named [soname]: one loaded segment, a dynamic section and its strings. */
-    private fun library(soname: String): ByteArray {
-        val strings = byteArrayOf(0) + soname.toByteArray() + byteArrayOf(0)
+    /**
+     * A 64-bit little-endian shared library named [soname] (none: null) that [needs] libraries: one
+     * loaded segment, a dynamic section and its strings.
+     */
+    private fun library(soname: String?, needs: List<String> = emptyList()): ByteArray {
+        val names = listOfNotNull(soname) + needs
+        val offsets = names.runningFold(1) { at, name -> at + name.length + 1 }
+        val strings = byteArrayOf(0) + names.flatMap { (it + "\u0000").toByteArray().toList() }.toByteArray()
+        val entries = 1 + names.size + 1
         val phoff = 64
         val dynamicAt = phoff + 2 * 56
-        val strtabAt = dynamicAt + 3 * 16
+        val strtabAt = dynamicAt + entries * 16
         val size = strtabAt + strings.size
         val vaddr = 0x10000L
         val b = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
@@ -87,9 +93,12 @@ class ToolkitTest {
         b.putLong(0x20, phoff.toLong()).putShort(0x36, 56).putShort(0x38, 2)
         // PT_LOAD over the whole file at vaddr; PT_DYNAMIC.
         b.putInt(phoff, 1).putLong(phoff + 8, 0).putLong(phoff + 16, vaddr).putLong(phoff + 32, size.toLong())
-        b.putInt(phoff + 56, 2).putLong(phoff + 56 + 8, dynamicAt.toLong()).putLong(phoff + 56 + 32, 48)
+        b.putInt(phoff + 56, 2).putLong(phoff + 56 + 8, dynamicAt.toLong()).putLong(phoff + 56 + 32, entries * 16L)
         b.putLong(dynamicAt, 5).putLong(dynamicAt + 8, vaddr + strtabAt) // DT_STRTAB
-        b.putLong(dynamicAt + 16, 14).putLong(dynamicAt + 24, 1) // DT_SONAME
+        names.forEachIndexed { i, _ ->
+            val tag = if (i == 0 && soname != null) 14L else 1L // DT_SONAME, DT_NEEDED
+            b.putLong(dynamicAt + 16 * (i + 1), tag).putLong(dynamicAt + 16 * (i + 1) + 8, offsets[i].toLong())
+        }
         b.position(strtabAt)
         b.put(strings)
         return b.array()
@@ -108,8 +117,16 @@ class ToolkitTest {
     @Test
     fun anExecutableIsElfWithoutAName() {
         val file = folder.newFile(".l2s.9d6b62283959771e.file0001")
-        file.writeBytes(library("libgtk-4.so.1").also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(64 + 2 * 56 + 16, 0) })
+        file.writeBytes(library(null))
         assertEquals(ElfName.Elf(null), ElfName.read(file))
+        // A Python module needs Tk by the name Tk was linked as: Tk's library has no soname.
+        val module = folder.newFile(".l2s.2a7c55c1.file0001")
+        module.writeBytes(library(null, listOf("libtk8.6.so", "libtcl8.6.so", "libc.so.6")))
+        assertEquals(ElfName.Elf(null, listOf("libtk8.6.so", "libtcl8.6.so", "libc.so.6")), ElfName.read(module))
+        // A library's own name is enough: what it needs is loaded under names of its own.
+        val named = folder.newFile(".l2s.5e1d.file0001")
+        named.writeBytes(library("libgtk-3.so.0", listOf("libglib-2.0.so.0")))
+        assertEquals(ElfName.Elf("libgtk-3.so.0"), ElfName.read(named))
         val data = folder.newFile("fonts.cache")
         data.writeBytes(ByteArray(200) { it.toByte() })
         assertNull(ElfName.read(data))
