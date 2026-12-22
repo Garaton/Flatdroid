@@ -106,6 +106,39 @@ class ToolkitTest {
     }
 
     @Test
+    fun anExecutableIsElfWithoutAName() {
+        val file = folder.newFile(".l2s.9d6b62283959771e.file0001")
+        file.writeBytes(library("libgtk-4.so.1").also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(64 + 2 * 56 + 16, 0) })
+        assertEquals(ElfName.Elf(null), ElfName.read(file))
+        val data = folder.newFile("fonts.cache")
+        data.writeBytes(ByteArray(200) { it.toByte() })
+        assertNull(ElfName.read(data))
+    }
+
+    @Test
+    fun fltkLinkedIntoTheExecutableCountsAsItsLibrary() {
+        assertEquals(Toolkit.FLTK, Toolkit.detect(sequenceOf("libgtk-3.so.0", "libX11.so.6")) { true })
+        assertEquals(Toolkit.FLTK, Toolkit.detect(sequenceOf("libX11.so.6")) { true })
+        assertEquals(Toolkit.GTK3, Toolkit.detect(sequenceOf("libgtk-3.so.0")) { false })
+        // Asked only where FLTK would win.
+        assertEquals(Toolkit.QT, Toolkit.detect(sequenceOf("libQt6Gui.so.6")) { error("not asked") })
+    }
+
+    @Test
+    fun fltkIsFoundAcrossReadChunks() {
+        val marker = "fltk.org".toByteArray()
+        for (at in listOf(0, 64 * 1024 - 3, 64 * 1024, 200_000)) {
+            val bytes = ByteArray(300_000)
+            marker.copyInto(bytes, at)
+            assertEquals(true, FltkInside.found(bytes.inputStream()))
+        }
+        assertEquals(false, FltkInside.found(ByteArray(300_000).also { "fltk.or".toByteArray().copyInto(it, 64 * 1024 - 3) }.inputStream()))
+        val file = folder.newFile("polishedmap")
+        file.writeBytes(ByteArray(1000) + marker)
+        assertEquals(true, FltkInside.found(file))
+    }
+
+    @Test
     fun everyToolkitStartsOnEveryDisplayBothWays() {
         for (toolkit in Toolkit.entries) for (display in listOf("wayland", "xwayland", "x11")) for (across in listOf(false, true)) {
             val start = Toolkit.start(toolkit, display, across) ?: error("$toolkit $display $across")

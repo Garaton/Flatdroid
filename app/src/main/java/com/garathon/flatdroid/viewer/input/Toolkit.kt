@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  * The interface toolkit an app draws with, from the libraries its processes have loaded (by
  * their own names: Flatpak's files are mapped under the names of the copies they were linked to,
  * [ElfName]) and how its processes were started (Chromium's and Electron's helpers are told their
- * `--type=`). Apps of one toolkit scroll alike, so an app without a speed of its own starts from
+ * `--type=`), and FLTK linked into an app's own executable ([FltkInside]). Apps of one toolkit scroll alike, so an app without a speed of its own starts from
  * its toolkit's ([start]).
  */
 enum class Toolkit(val key: String) {
@@ -93,9 +93,10 @@ enum class Toolkit(val key: String) {
          * is Chromium inside a Qt app, which is Qt. Flutter's window is GTK 3's, so it comes before
          * GTK; so do Java's (its GTK look loads GTK 3), wxWidgets', EFL's, FLTK's and Tk's, which
          * may load GTK for dialogs or their GTK port. SDL comes last: other toolkits' apps load it
-         * for game controllers. Null: none of these.
+         * for game controllers. [fltkInside] is asked only where FLTK would win: FLTK linked into the
+         * app's executable counts as its library. Null: none of these.
          */
-        fun detect(names: Sequence<String>): Toolkit? {
+        fun detect(names: Sequence<String>, fltkInside: () -> Boolean = { false }): Toolkit? {
             val found = mutableSetOf<String>()
             for (name in names) for (marker in MARKERS) if (marker !in found && name.startsWith(marker)) found += marker
             fun any(vararg markers: String) = markers.any { it in found }
@@ -108,7 +109,7 @@ enum class Toolkit(val key: String) {
                 any(FLUTTER_LIB) -> FLUTTER
                 any(WX_LIB) -> WX
                 any(EFL_LIB) -> EFL
-                any(FLTK_LIB) -> FLTK
+                any(FLTK_LIB) || fltkInside() -> FLTK
                 any(*TK_LIBS) -> TK
                 any(GTK4_LIB) -> GTK4
                 any(GTK3_LIB) -> GTK3
@@ -129,6 +130,7 @@ enum class Toolkit(val key: String) {
             }
             val names = mutableSetOf<String>()
             val paths = mutableSetOf<String>()
+            val executables = mutableSetOf<String>()
             for (dir in processes) {
                 val args = runCatching { File(dir, "cmdline").readText() }.getOrDefault("")
                 if (args.contains(CHROMIUM_PROCESS)) names += CHROMIUM_PROCESS
@@ -136,9 +138,12 @@ enum class Toolkit(val key: String) {
             }
             for (path in paths) {
                 val name = path.substringAfterLast('/')
-                names += if (name.startsWith(".l2s.")) ElfName.soname(File(path)) ?: continue else name
+                if (name.startsWith(".l2s.") || ".so" !in name) {
+                    val elf = ElfName.read(File(path)) ?: continue
+                    if (elf.soname != null) names += elf.soname else executables += path
+                } else names += name
             }
-            return detect(names.asSequence())
+            return detect(names.asSequence()) { executables.any { FltkInside.found(File(it)) } }
         }
 
         /**
@@ -257,16 +262,67 @@ enum class Toolkit(val key: String) {
     }
 }
 
+/**
+ * FLTK linked into an executable (`libfltk.a`, as most of its apps ship): its preferences' vendor
+ * name, which every FLTK build holds, in the file. Executables past [MAX_SIZE] aren't read.
+ */
+object FltkInside {
+    fun found(file: File): Boolean = runCatching { file.length() in 1..MAX_SIZE && file.inputStream().use(::found) }.getOrDefault(false)
+
+    fun found(input: java.io.InputStream): Boolean {
+        val buffer = ByteArray(CHUNK + MARKER.size)
+        var kept = 0
+        while (true) {
+            val read = input.read(buffer, kept, CHUNK)
+            if (read <= 0) return false
+            val end = kept + read
+            if (indexOf(buffer, end) >= 0) return true
+            kept = minOf(end, MARKER.size - 1)
+            System.arraycopy(buffer, end - kept, buffer, 0, kept)
+        }
+    }
+
+    private fun indexOf(bytes: ByteArray, end: Int): Int {
+        val first = MARKER[0]
+        var i = 0
+        while (i <= end - MARKER.size) {
+            if (bytes[i] == first) {
+                var j = 1
+                while (j < MARKER.size && bytes[i + j] == MARKER[j]) j++
+                if (j == MARKER.size) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private val MARKER = "fltk.org".toByteArray()
+    private const val CHUNK = 64 * 1024
+    const val MAX_SIZE = 32L * 1024 * 1024
+}
+
 /** A shared library's own name (its ELF `DT_SONAME`), read from a 64-bit little-endian file. */
 object ElfName {
-    fun soname(file: File): String? = runCatching { RandomAccessFile(file, "r").use(::soname) }.getOrNull()
+    /** A 64-bit little-endian ELF file's [soname]: null for an executable or a library without one. */
+    data class Elf(val soname: String?)
 
-    fun soname(f: RandomAccessFile): String? {
+    fun soname(file: File): String? = read(file)?.soname
+
+    fun soname(f: RandomAccessFile): String? = read(f)?.soname
+
+    /** Null: not a 64-bit little-endian ELF file, or unreadable. */
+    fun read(file: File): Elf? = runCatching { RandomAccessFile(file, "r").use(::read) }.getOrNull()
+
+    fun read(f: RandomAccessFile): Elf? {
         val header = ByteArray(64)
         if (f.length() < 64) return null
         f.readFully(header)
         val h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         if (h.getInt(0) != 0x464c457f || header[4] != CLASS_64 || header[5] != DATA_LSB) return null
+        return Elf(soname(f, h))
+    }
+
+    private fun soname(f: RandomAccessFile, h: ByteBuffer): String? {
         val phoff = h.getLong(0x20)
         val phentsize = h.getShort(0x36).toInt() and 0xffff
         val phnum = h.getShort(0x38).toInt() and 0xffff

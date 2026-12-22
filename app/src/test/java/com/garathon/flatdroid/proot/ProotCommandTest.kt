@@ -384,4 +384,14 @@ class ProotCommandTest {
     fun flatpakEtcNameCannotLeaveEtc() {
         flatpakBinds.copy(etc = mapOf("../usr/x" to "/files/x"))
     }
+
+    @Test
+    fun flatpakEtcFileMayBeInAFolder() {
+        val binds = flatpakBinds.copy(etc = flatpakBinds.etc + ("fltk/fltk.org/fltk.prefs" to "/files/launcher/etc/fltk.prefs"))
+        val argv = ProotCommand.flatpak(paths, binds, linkedMapOf("PATH" to "/usr/bin"), listOf("/app/bin/x"), Fdsec.Filter()).argv
+        assertTrue("--bind=/files/launcher/etc/fltk.prefs:/etc/fltk/fltk.org/fltk.prefs" in argv)
+        for (name in listOf("fltk/../../usr/x", "fltk//x", "fltk/./x", "/x")) {
+            assertThrows(IllegalArgumentException::class.java) { flatpakBinds.copy(etc = mapOf(name to "/files/x")) }
+        }
+    }
 }

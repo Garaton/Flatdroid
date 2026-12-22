@@ -142,6 +142,12 @@ object GuestFiles {
     fun shells(): String = "/bin/sh\n/bin/bash\n/usr/bin/sh\n/usr/bin/bash\n"
 
     /**
+     * A runtime's FLTK options, with no option set: what FLTK writes when it finds none. With its
+     * options group there, FLTK has nothing to write back.
+     */
+    fun fltkPrefs(): String = "; FLTK preferences file format 1.0\n; vendor: fltk.org\n; application: fltk\n\n[.]\n\n\n[./options]\n\n"
+
+    /**
      * labwc's configuration, as [openboxRc]'s: normal windows maximised, the same keys, no minimise
      * button. With [firstWindowOnly] (an X11 app on Xwayland) only a normal window that opens when no
      * other is: labwc takes an X11 window that has a parent but says it is normal (as many child

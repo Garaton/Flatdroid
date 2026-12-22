@@ -637,12 +637,17 @@ class LaunchPlanner(
         const val FOOT_TERMINFO = "share/terminfo/f/foot"
         const val RESOLV_CONF = "resolv.conf"
         /** The `/etc` files every launch binds Flatdroid's own over (the runtime's are never read). */
-        val ETC_OVERRIDES = listOf(RESOLV_CONF, "hosts", "machine-id", "passwd", "group", LOCALTIME, TIMEZONE, SHELLS)
+        val ETC_OVERRIDES = listOf(RESOLV_CONF, "hosts", "machine-id", "passwd", "group", LOCALTIME, TIMEZONE, SHELLS, FLTK_PREFS)
         /**
          * Runtimes ship none and an IDE's wrapper writes one when missing ([com.garathon.flatdroid.alpine.GuestFiles.shells]):
          * through the writable /etc it would change the runtime. Alpine programs keep Alpine's.
          */
         const val SHELLS = "shells"
+        /**
+         * FLTK's system-wide options ([com.garathon.flatdroid.alpine.GuestFiles.fltkPrefs]): runtimes ship
+         * none, and FLTK writes one at its first start, through the writable /etc into the runtime.
+         */
+        const val FLTK_PREFS = "fltk/fltk.org/fltk.prefs"
         /** The time zone's files: Android's zone (or UTC when it isn't shared), written at every launch. */
         const val LOCALTIME = "localtime"
         const val TIMEZONE = "timezone"

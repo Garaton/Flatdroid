@@ -1117,7 +1117,8 @@ class FlatpakLauncher(private val context: Context) {
                     "hosts" -> launcher.hosts
                     "passwd" -> launcher.passwd
                     "group" -> launcher.group
-                    else -> File(etcDir, name) // resolv.conf, shells and the machine-id's copy, written per launch
+                    // resolv.conf, shells, FLTK's options and the machine-id's copy, written per launch
+                    else -> File(etcDir, name.substringAfterLast('/'))
                 }
             },
             x11Sockets = helpers.x11Dir,
@@ -1288,7 +1289,7 @@ class FlatpakLauncher(private val context: Context) {
     /**
      * The app's side of the session's files, fresh for every launch: the shared /etc files (an app
      * could have changed them, since binds are writable), a copy of the machine-id, resolv.conf for
-     * the current network, the shells list, and the camera's script, pipes and device-mode entries.
+     * the current network, the shells list, FLTK's options, and the camera's script, pipes and device-mode entries.
      */
     private fun writeSessionFiles(cameraNodes: List<CameraScript.Node>, cameraDevices: List<Fdv4l2.Device>, androidClasses: List<String>) {
         val launcher = AppData.launcherFiles(context)
@@ -1296,6 +1297,7 @@ class FlatpakLauncher(private val context: Context) {
         File(etcDir, "machine-id").writeTextAtomically(launcher.machineId.readText(), durable = false)
         File(etcDir, "resolv.conf").writeTextAtomically(env.resolvConf(), durable = false)
         File(etcDir, LaunchPlanner.SHELLS).writeTextAtomically(GuestFiles.shells(), durable = false)
+        File(etcDir, LaunchPlanner.FLTK_PREFS.substringAfterLast('/')).writeTextAtomically(GuestFiles.fltkPrefs(), durable = false)
         for (dir in listOf(cameraPipeDir, cameraConfigDir, videoDir, cameraSysDir, emptyDir)) {
             AndroidTarFs.deleteTree(dir)
             dir.mkdirs()

@@ -95,7 +95,7 @@ data class FlatpakBinds(
     val appFiles: String,
     /** The folder bound to /etc instead of the runtime's `etc` (an Alpine program's: Alpine's own); null for the runtime's. */
     val etcFiles: String? = null,
-    /** Generated files over the runtime's: name in /etc to host file. */
+    /** Generated files over the runtime's: path in /etc (`fltk/fltk.org/fltk.prefs`) to host file. */
     val etc: Map<String, String>,
     /** Installed extensions: host directory to guest path (under /usr or /app). */
     val extensions: List<Pair<String, String>> = emptyList(),
@@ -142,7 +142,7 @@ data class FlatpakBinds(
         for (path in hosts) require(path.startsWith("/") && ':' !in path) { "Unusable host path: $path" }
         val guests = extensions.map { it.second } + appDirs.map { it.second } + privateFiles.map { it.second } + extra.map { it.second }
         for (path in guests) require(path.startsWith("/") && ':' !in path) { "Unusable guest path: $path" }
-        for (name in etc.keys) require(name.isNotEmpty() && '/' !in name && ':' !in name && name != "..") { "Unusable /etc name: $name" }
+        for (name in etc.keys) require(':' !in name && name.split('/').all { it.isNotEmpty() && it != "." && it != ".." }) { "Unusable /etc name: $name" }
         require(dev.all(DevNodes::isAllowed)) { "Unusable /dev path: $dev" }
         require(sys.orEmpty().all { it.startsWith("/sys/") && ':' !in it && ".." !in it.split('/') }) { "Unusable /sys path: $sys" }
         require(hiddenProc.all { HIDDEN_PROC.matches(it) }) { "Unusable /proc path: $hiddenProc" }
