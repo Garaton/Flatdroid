@@ -436,6 +436,11 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     override fun scrollSpeedChanged() = setScrollSteps()
 
+    override fun scrollCorrected(across: Boolean) {
+        setScrollSteps()
+        gestures.correct(connection.scrollUnit(across) * scale(), across)
+    }
+
     override fun zoomTo(zoom: Float) {
         if (frameWidth == 0) return
         this.zoom = zoom.coerceIn(1f, MAX_ZOOM)

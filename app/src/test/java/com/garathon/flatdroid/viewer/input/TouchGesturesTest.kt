@@ -199,6 +199,27 @@ class TouchGesturesTest {
     }
 
     @Test
+    fun aStepCorrectedDuringADragCountsFromThereOnAndNothingJumps() {
+        fun sent() = out.events.sumOf { Regex("down (-?\\d+)").find(it)!!.groupValues[1].toInt() }
+        touch.down(100f, 500f)
+        touch.move(100f, 480f) // scrolling starts here
+        touch.move(100f, 380f)
+        assertEquals(2, sent())
+        touch.correct(25f, across = false)
+        touch.move(100f, 380f) // still: what was sent stays
+        assertEquals(2, sent())
+        touch.move(100f, 330f)
+        assertEquals(4, sent())
+        touch.correct(50f, across = true) // the other way's step leaves this one alone
+        touch.move(100f, 280f)
+        assertEquals(6, sent())
+        touch.up(100f, 280f)
+        touch.correct(5f, across = false) // the drag is over
+        touch.flingTo(100f, 230f)
+        assertEquals(8, sent())
+    }
+
+    @Test
     fun sidewaysHasAStepOfItsOwn() {
         touch.scrollStepAcross = 25f
         touch.down(500f, 500f)

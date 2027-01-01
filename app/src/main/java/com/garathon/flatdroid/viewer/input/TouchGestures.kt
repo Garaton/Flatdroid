@@ -97,6 +97,21 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
     /** The finger is down and scrolling (a lift now may fling). */
     val scrolling: Boolean get() = state == State.SCROLLING
 
+    /**
+     * The app's speed is known better while a drag goes on: from here on the finger's travel is worth
+     * as many notches as that says. What was sent stays, so nothing jumps.
+     */
+    fun correct(step: Float, across: Boolean) {
+        if (state != State.SCROLLING || step <= 0) return
+        if (across) {
+            scrollX = lastX + (scrollX - lastX) / stepAcross * step
+            stepAcross = step
+        } else {
+            scrollY = lastY + (scrollY - lastY) / stepDown * step
+            stepDown = step
+        }
+    }
+
     /** After a drag, its fling moved the virtual finger to ([x], [y]): the content keeps following. */
     fun flingTo(x: Float, y: Float) {
         if (state != State.SCROLLED) return

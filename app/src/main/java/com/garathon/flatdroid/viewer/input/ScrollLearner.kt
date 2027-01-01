@@ -35,6 +35,8 @@ class ScrollLearner(
     private val measured: (ScrollChain.Result, Long) -> Unit,
     /** Debug builds: what a measured drag saw, to look at later ([com.garathon.flatdroid.util.debug.ScrollRecorder]). */
     private val recorders: () -> Recorder? = { null },
+    /** While a drag goes on: the lines a notch moves, each time that is known better (main thread). */
+    private val soFar: (Float) -> Unit = {},
 ) {
     /** Told a measured drag's frames and notches as they come, each on the thread [ScrollLearner] handles it on. */
     interface Recorder {
@@ -99,6 +101,12 @@ class ScrollLearner(
     private var chainGeneration = -1
     /** The measured drag's time spent profiling its frames. */
     private var profileNanos = 0L
+    /** What [soFar] was told last in this drag. */
+    private var told = 0f
+    /** How many values in a row agreed with it. */
+    private var steady = 0
+    /** Main thread: the drag is only followed until its speed is steady ([enough]): it needs no measuring. */
+    @Volatile private var following = false
 
     /** Main thread: [count] notches sent this way (signed). */
     fun sent(count: Int) {
@@ -108,6 +116,8 @@ class ScrollLearner(
         if (!dragging) {
             dragging = true
             wanted = decide()
+            following = !wanted
+            wanted = true
         }
         if (wanted && measuring == 0) {
             // Started from a later notch, the ones before would move the content uncounted.
@@ -230,6 +240,15 @@ class ScrollLearner(
     /** How long without a changed frame counts as still: twice the drag's longest gap between changes, within bounds. */
     private fun quiet() = (2 * longestGap).coerceIn(MIN_QUIET_MS * MS, MAX_QUIET_MS * MS)
 
+    /** Main thread: a drag that is only followed showed its speed; the rest of it costs nothing. */
+    private fun enough() {
+        measuring = 0
+        profiling = false
+        wanted = false
+        post(Event.Broken(generation, "its speed was steady"))
+        post(Event.Finish(generation, epoch))
+    }
+
     /** Main thread: the connection closed; a drag being measured is dropped. */
     fun cancel() {
         main.removeCallbacks(settle)
@@ -310,7 +329,7 @@ class ScrollLearner(
         if (event is Event.Start) {
             chain = ScrollChain(event.lines, event.baseline, event.at, event.perNotch)
             chainGeneration = event.generation
-            profileNanos = 0L
+            profileNanos = 0L; told = 0f; steady = 0
             changedAt = event.at
             longestGap = 0L
             return
@@ -322,6 +341,17 @@ class ScrollLearner(
                 chain.frame(event.profile, event.at, event.late)?.let(::give)
                 longestGap = chain.longestGap
                 changedAt = chain.changedAt
+                chain.soFar()?.let { now ->
+                    val off = abs(now - told) / now
+                    steady = if (off > STEADY_OFF) 0 else steady + 1
+                    if (off > TOLD) {
+                        told = now
+                        main.post { if (event.generation == generation && measuring != 0) soFar(now) }
+                    }
+                    if (steady == STEADY && following) {
+                        main.post { if (event.generation == generation && measuring != 0) enough() }
+                    }
+                }
             }
             is Event.Notch -> chain?.notch(event.count, event.at)
             is Event.Broken -> chain?.broken(event.reason)
@@ -364,5 +394,10 @@ class ScrollLearner(
         /** Frames waiting for the worker at most. */
         private const val MAX_WAITING = 4
         private const val MAX_SPARE = MAX_WAITING + 2
+        /** How much a drag's speed must differ from the last one told, to be told ([soFar]). */
+        private const val TOLD = 0.02f
+        /** So many frames in a row that agree are enough for a drag that is only followed. */
+        private const val STEADY = 8
+        private const val STEADY_OFF = 0.05f
     }
 }

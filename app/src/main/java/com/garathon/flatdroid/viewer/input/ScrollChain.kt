@@ -185,6 +185,68 @@ class ScrollChain(
         return old?.takeIf { it !== baseline }
     }
 
+    private var lastSoFar = 0f
+
+    /**
+     * While the drag goes on: the lines a notch moves, from the notches the content has answered so
+     * far; null while that isn't sure. Two in a row have to agree: an app that animates its scroll
+     * answers a notch little by little.
+     */
+    fun soFar(): Float? {
+        if (broken != null || reversed || missed > 0 || startUnknown || moveTimes.size < 3 || moved < MIN_HALF_LINES) return null
+        // Wheel notches far apart: the content jumps by one at a time, so its usual jump counts them.
+        // All but a few sent must be answered that way: an app answering several at once jumps far too.
+        val jump = ScrollMeter.median(moveCounts.takeLast(FITTED).zipWithNext { a, b -> (b - a).toFloat() })
+        val jumps = (moved / jump).roundToInt()
+        val now = if (jump >= COARSE_LINES && jumps in maxOf(2, abs(notches) - UNANSWERED)..abs(notches)) moved.toFloat() / jumps else fitted() ?: return null
+        val last = lastSoFar
+        lastSoFar = now
+        return now.takeIf { last > 0 && abs(now - last) <= 0.1f * now }
+    }
+
+    /** The slope of what the content moved by each of the last frames against the notches sent by then, less the lag that fits best. */
+    private fun fitted(): Float? {
+        val from = maxOf(1, moveTimes.size - FITTED)
+        val n = moveTimes.size - from
+        if (n < 4) return null
+        var meanY = 0.0
+        for (i in 0 until n) meanY += moveCounts[from + i]
+        meanY /= n
+        var best = Double.MAX_VALUE
+        var slope = 0.0
+        for (step in 0..LAGS) {
+            val lag = step * LAG_NANOS
+            var at = 0
+            var sent = 0
+            for (i in 0 until n) {
+                val by = moveTimes[from + i] - lag
+                while (at < notchTimes.size && notchTimes[at] <= by) sent = notchCounts[at++]
+                sentBy[i] = sent.toDouble()
+            }
+            if (sentBy[n - 1] - sentBy[0] < PARTIAL_MIN_NOTCHES) continue
+            var meanX = 0.0
+            for (i in 0 until n) meanX += sentBy[i]
+            meanX /= n
+            var xx = 0.0
+            var xy = 0.0
+            for (i in 0 until n) {
+                xx += (sentBy[i] - meanX) * (sentBy[i] - meanX)
+                xy += (sentBy[i] - meanX) * (moveCounts[from + i] - meanY)
+            }
+            val k = xy / xx
+            var rest = 0.0
+            for (i in 0 until n) (moveCounts[from + i] - meanY - k * (sentBy[i] - meanX)).let { rest += it * it }
+            if (k > 0 && rest < best) {
+                best = rest
+                slope = k
+            }
+        }
+        val slack = moved * 0.05
+        return if (slope > 0 && best / n < 36 + slack * slack) slope.toFloat() else null
+    }
+
+    private val sentBy = DoubleArray(FITTED)
+
     /** From [from] to [to], [move] lines on, much of [all] stayed: [to] is drawn only in part yet. */
     private fun torn(from: IntArray, to: IntArray, move: Int, all: ScrollMeter.Part): Boolean =
         ScrollMeter.stayed(from, to, lines, if (notches > 0) -move else move, all) > TORN
@@ -413,6 +475,14 @@ class ScrollChain(
         const val PARTIAL_MIN_NOTCHES = 8
         /** An app moving once per this many notches or more moves in steps ([steps]). */
         private const val STEP_NOTCHES = 6f
+        /** [fitted]: how many moves it looks at, and the app's lags it tries. */
+        private const val FITTED = 12
+        private const val LAGS = 20
+        private const val LAG_NANOS = 8_000_000L
+        /** A jump this large (lines) is a whole wheel notch's. */
+        private const val COARSE_LINES = 12
+        /** So many notches may still wait for their jump ([soFar]). */
+        private const val UNANSWERED = 2
         /** A line through fewer moves than this tells too little ([steps]): 4, as a landscape phone's drag in a GTK2 text view gives 4 steps of 10 notches. */
         private const val STEPS_MIN_MOVES = 4
         /**

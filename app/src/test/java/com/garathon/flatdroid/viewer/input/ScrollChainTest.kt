@@ -63,6 +63,50 @@ class ScrollChainTest {
     private fun other(): IntArray = screen(500_000.0)
 
     @Test
+    fun aDragGoingOnTellsItsSpeedOnceTwoReadingsAgree() {
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        val told = (1..20).map { frame ->
+            chain.notch(2, frame * 16 * ms)
+            chain.frame(screen(frame * 10.0), frame * 16 * ms + 5 * ms)
+            chain.soFar()
+        }
+        assertNull(told[0])
+        assertNull(told[1])
+        assertTrue("$told", told.indexOfFirst { it != null } in 2..9)
+        for (speed in told.filterNotNull()) assertEquals(5f, speed, 0.25f)
+        // Another page: nothing is sure any more.
+        chain.notch(2, 21 * 16 * ms)
+        chain.frame(other(), 21 * 16 * ms + 5 * ms)
+        assertNull(chain.soFar())
+    }
+
+    @Test
+    fun severalNotchesAnsweredInOneJumpAreNotTakenForOne() {
+        // 20 rows a frame for 2 notches, in a tall jump as a wheel notch's.
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        val told = (1..20).mapNotNull { frame ->
+            chain.notch(2, frame * 16 * ms)
+            chain.frame(screen(frame * 20.0), frame * 16 * ms + 5 * ms)
+            chain.soFar()
+        }
+        assertTrue(told.isNotEmpty())
+        for (speed in told) assertEquals(10f, speed, 0.5f)
+    }
+
+    @Test
+    fun wheelNotchesFarApartTellTheirJump() {
+        // 40 rows a notch, answered a notch late.
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        val told = (1..8).mapNotNull { i ->
+            chain.notch(1, i * 100 * ms)
+            chain.frame(screen((i - 1) * 40.0), i * 100 * ms + 5 * ms)
+            chain.soFar()
+        }
+        assertTrue(told.isNotEmpty())
+        for (speed in told) assertEquals(40f, speed, 1f)
+    }
+
+    @Test
     fun aDragFarLongerThanTheFrameIsMeasuredFrameToFrame() {
         val chain = ScrollChain(rows, screen(0.0), 0)
         var at = 0.0

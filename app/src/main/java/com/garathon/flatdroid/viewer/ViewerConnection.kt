@@ -47,6 +47,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Where the connection's news goes: the viewer on screen. Called on the main thread. */
@@ -82,6 +83,8 @@ interface ViewerSink {
     fun textField(field: TextField?) {}
     /** A drag's measurement changed the app's scroll speed ([ViewerConnection.scrollUnit]). */
     fun scrollSpeedChanged() {}
+    /** A drag going on showed how far the app scrolls down or [across] ([ViewerConnection.scrollUnit]). */
+    fun scrollCorrected(across: Boolean) {}
     /** The connection ended; [error] says why when it wasn't closed on purpose. */
     fun closed(error: String?)
 }
@@ -146,6 +149,8 @@ object ViewerConnection {
         toolkitRead = false
         toolkitLooks = 0
         main.removeCallbacks(toolkitLook)
+        corrected.clear()
+        guessed.clear()
         scrollRecorder = ScrollRecorder.create(
             cacheDir,
             size = { display?.framebuffer?.let { it.width to it.height } },
@@ -598,8 +603,30 @@ object ViewerConnection {
      * far either way, while some scroll by a share of what they show, so less across a narrow window.
      */
     fun scrollUnit(across: Boolean): Float {
-        val share = if (across && speedAcross.known) speedAcross.share else speed.share
+        val share = corrected[across to landscape()] ?: if (across && speedAcross.known) speedAcross.share else speed.share
         return typicalUnit * share
+    }
+
+    /**
+     * The app's speed as last seen this session, a share of [typicalUnit] as [ScrollSpeed]'s, across
+     * or down and in landscape or portrait. Emptied as a session opens: the next app has its own.
+     */
+    private val corrected = HashMap<Pair<Boolean, Boolean>, Float>()
+    /** Those of [corrected] only seen on a drag's way, not measured by a whole one since. */
+    private val guessed = HashSet<Pair<Boolean, Boolean>>()
+    private fun landscape() = display?.framebuffer?.let { it.width > it.height } == true
+
+    private fun scrollCorrected(across: Boolean, pixels: Float) {
+        // Less than a drag going on can tell: the speed in use may well be the better one, and one
+        // that a whole drag measured is, unless the app shows another view by now.
+        val inUse = scrollUnit(across)
+        val key = across to landscape()
+        val measured = key !in guessed && (key in corrected || (if (across && speedAcross.known) speedAcross else speed).learnt)
+        if (abs(pixels - inUse) < (if (measured) CORRECT_MEASURED_FROM else CORRECT_FROM) * inUse) return
+        DebugLog.i { "Viewer: scroll ${if (across) "across" else "down"} corrected to %.1f px a unit".format(Locale.ROOT, pixels) }
+        corrected[key] = pixels / typicalUnit
+        guessed += key
+        sink?.scrollCorrected(across)
     }
 
     /** A new touch: a drag being measured ends ([ScrollLearner.touched]). Main thread. */
@@ -639,6 +666,7 @@ object ViewerConnection {
         perNotch = { typicalUnit * ScrollSpeed.PLAUSIBLE },
         measured = { result, profileNanos -> scrollMeasured(across, result, profileNanos) },
         recorders = { scrollRecorder?.axis(across) },
+        soFar = { scrollCorrected(across, it) },
     )
 
     /** Debug builds: measured drags without a value kept to look at ([ScrollRecorder]), from the session's start. */
@@ -775,8 +803,11 @@ object ViewerConnection {
         val speed = if (across) speedAcross else speed
         val typical = typicalUnit
         val pixels = result.moved?.let { it.toFloat() / result.units }
-        val halves = result.halves?.let { (a, b) -> a / typical to b / typical }
-        speed.measured(pixels?.div(typical), sure = halves != null || (result.whole && !result.settled && !result.partial))
+        val sure = result.halves != null || (result.whole && !result.settled && !result.partial)
+        // What the drag saw on its way counts more than an end that isn't sure.
+        if (pixels != null && (sure || corrected[across to landscape()] == null)) corrected[across to landscape()] = pixels / typical
+        if (pixels != null && sure) guessed -= across to landscape()
+        speed.measured(pixels?.div(typical), sure)
         scrollFile?.let { file ->
             // Nothing measured is nothing to keep, unless a speed kept before was given up.
             if (speed.learnt || file.speed(speedDisplay, across) != null) file.put(speedDisplay, across, speed.saved())
@@ -806,6 +837,10 @@ object ViewerConnection {
     /** The toolkit is read at the first touch this long after the viewer opens. */
     private const val TOOLKIT_FIRST_MS = 5_000L
     private const val TOOLKIT_LOOKS = 3
+    /** A drag going on corrects its speed when it is off by this share or more ([scrollCorrected]). */
+    private const val CORRECT_FROM = 0.1f
+    /** The same for a speed that a whole drag measured: early in a drag, readings are up to 30% off. */
+    private const val CORRECT_MEASURED_FROM = 0.34f
 
     /**
      * What a wheel notch typically scrolls, in the app's pixels. Measured: a terminal about 45
