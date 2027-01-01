@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.widget.Toast
 import com.garathon.flatdroid.MainActivity
 import com.garathon.flatdroid.R
+import com.garathon.flatdroid.alpine.AlpineCommands
 import com.garathon.flatdroid.flatpak.InstalledApps
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.session.SessionController
@@ -32,7 +33,7 @@ class ShortcutActivity : Activity() {
         SetupController.refresh(this)
         // Setup (or a reset) isn't finished: the window shows where it is, and nothing starts.
         if (!SetupController.state.value.isComplete) return startActivity(MainActivity.windowIntent(this))
-        val decision = ShortcutLaunch.decide(appId, SessionController.ui.value.state, busy = FlatpakTasks.ui.value.running != null)
+        val decision = ShortcutLaunch.decide(appId, SessionController.ui.value.state, busy = !AlpineCommands.sessionMayStart())
         val refusal = refusal(this, decision)
         val running = SessionController.ui.value.state as? SessionState.Running
         when {

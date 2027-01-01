@@ -87,7 +87,7 @@ class FlatdroidApplication : Application() {
         }
         val trash = setAsideLeftoverWork()
         appScope.launch(Dispatchers.IO) {
-            AndroidTarFs.deleteTree(trash)
+            runCatching { AndroidTarFs.deleteTree(trash) }.onFailure { DebugLog.w { "Leftovers not deleted: $it" } }
             CatalogImages.clearAtStart(this@FlatdroidApplication)
             cleanLeftoverFiles()
             SavedSizes.measureMissing(this@FlatdroidApplication)

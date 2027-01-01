@@ -8,10 +8,11 @@ const val MAX_FLATPAK_TEXT_BYTES = 1L shl 20
 
 /**
  * The file's text, or null when it is larger than [maxBytes]: the file may come from a Flatpak,
- * and reading a huge one whole could exhaust Flatdroid's memory.
+ * and reading a huge one whole could exhaust Flatdroid's memory. Null too for anything but a file:
+ * opening a pipe without a writer would wait for good.
  */
 fun File.readTextUpTo(maxBytes: Long = MAX_FLATPAK_TEXT_BYTES): String? {
-    if (length() > maxBytes) return null
+    if (exists() && !isFile || length() > maxBytes) return null
     // length() can change before the read: readBytesUpTo notices.
     val bytes = inputStream().use { it.readBytesUpTo(maxBytes) } ?: return null
     return String(bytes, Charsets.UTF_8)

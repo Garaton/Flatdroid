@@ -3,6 +3,7 @@ package com.garathon.flatdroid.setup.rootfs
 import com.garathon.flatdroid.util.io.Confined
 import java.io.File
 import java.io.IOException
+import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
@@ -41,8 +42,22 @@ class RootfsInstaller(alpineDir: File, private val cacheDir: File, private val f
         rescueCarried()
         fs.deleteTree(partial)
         fs.deleteTree(rootfs) // incomplete: no marker
+        // Hashed again as it is extracted: the file may have been cleared from the cache and downloaded anew since the check above.
+        val extracted = MessageDigest.getInstance("SHA-256")
         source.open().use { raw ->
-            GZIPInputStream(raw.buffered(), 64 * 1024).use { TarExtractor(fs).extract(it, partial) }
+            DigestInputStream(raw, extracted).use { hashed ->
+                GZIPInputStream(hashed.buffered(), 64 * 1024).use { gz ->
+                    TarExtractor(fs).extract(gz, partial)
+                    val rest = ByteArray(8192)
+                    while (gz.read(rest) >= 0) Unit
+                    while (hashed.read(rest) >= 0) Unit
+                }
+            }
+        }
+        if (extracted.digest().joinToString("") { "%02x".format(it) } != source.sha256) {
+            fs.deleteTree(partial)
+            source.cleanup()
+            throw IOException("Alpine rootfs changed after its checksum was checked")
         }
         // Extracted in the cache, so it has the cache group, and its setgid directories would give
         // that group to everything made in them later (.l2s holds every Flatpak's files).

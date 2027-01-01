@@ -517,7 +517,10 @@ class FlatpakLauncher(private val context: Context) {
             // The helpers run under proot, which keeps them dumpable: hide what runs now from the app.
             val hidden = if (security.hideHelperProcesses) HelperProcesses.procPaths(ProotRunner.runningPids()) else emptyList()
             // /proc entries Android doesn't let apps read, where Flatdroid knows the real value (the kernel's version, say).
-            val procStandIns = env.realProcStandIns()
+            // Copies of this session's own: binds are writable, and Flatdroid's are read by every later proot.
+            val procStandIns = env.realProcStandIns().mapValues { (_, host) ->
+                File(etcDir, "proc/${File(host).name}").apply { writeTextAtomically(File(host).readText(), durable = false) }.path
+            }
             // Preloaded first into every app and Alpine program: the library that answers on device
             // mode's cameras, or without them its device event socket alone. Android refuses that
             // socket, and without it libudev gives no monitor and libusb doesn't start (programs
@@ -1127,19 +1130,12 @@ class FlatpakLauncher(private val context: Context) {
             privateFiles = dotFiles?.let { dir -> AppFiles.PRIVATE_DOT_FILES.map { File(dir, it) to "$home/$it" } }.orEmpty(),
             // These /etc files are overridden at launch, so the integrity check leaves the
             // deployment's copies out (IntegrityGuard.OVERRIDDEN_ETC must list the same names).
-            etc = LaunchPlanner.ETC_OVERRIDES.associateWithTo(linkedMapOf()) { name ->
-                when (name) {
-                    "hosts" -> launcher.hosts
-                    "passwd" -> launcher.passwd
-                    "group" -> launcher.group
-                    // resolv.conf, shells, FLTK's options and the machine-id's copy, written per launch
-                    else -> File(etcDir, name.substringAfterLast('/'))
-                }
-            },
+            // Each is this session's own copy (writeSessionFiles): binds are writable.
+            etc = LaunchPlanner.ETC_OVERRIDES.associateWithTo(linkedMapOf()) { name -> File(etcDir, name.substringAfterLast('/')) },
             x11Sockets = helpers.x11Dir,
             waylandSockets = helpers.waylandDir,
             pulseSockets = helpers.pulseDir,
-            fontDirs = launcher.fontDirs,
+            fontDirs = File(etcDir, launcher.fontDirs.name),
             hostFonts = SessionHelpers.ANDROID_FONTS.takeIf { androidFonts && it.isDirectory },
             desktopConfig = desktopDir,
             gsettingsDefaults = File(etcDir, GSETTINGS_DEFAULTS),
@@ -1310,7 +1306,10 @@ class FlatpakLauncher(private val context: Context) {
     private fun writeSessionFiles(cameraNodes: List<CameraScript.Node>, cameraDevices: List<Fdv4l2.Device>, androidClasses: List<String>) {
         val launcher = AppData.launcherFiles(context)
         launcher.write()
-        File(etcDir, "machine-id").writeTextAtomically(launcher.machineId.readText(), durable = false)
+        // Copies: what the app does to them ends with the session.
+        for (file in listOf(launcher.machineId, launcher.hosts, launcher.passwd, launcher.group, launcher.fontDirs)) {
+            File(etcDir, file.name).writeTextAtomically(file.readText(), durable = false)
+        }
         File(etcDir, "resolv.conf").writeTextAtomically(env.resolvConf(), durable = false)
         File(etcDir, LaunchPlanner.SHELLS).writeTextAtomically(GuestFiles.shells(), durable = false)
         File(etcDir, LaunchPlanner.FLTK_PREFS.substringAfterLast('/')).writeTextAtomically(GuestFiles.fltkPrefs(), durable = false)

@@ -70,12 +70,14 @@ class FileIntegrityCheck(
         val leaves = leaves(files, ignore, cancelled)
         val entries = withPool { pool ->
             parallel(pool, leaves, onProgress, cancelled) { rel -> rel to FileIntegrity.entry(File(files, rel), withHash) }
-        }.toMap()
+        }.toMap().filterNot { (rel, entry) -> entry.link == null && entry.sha256 == null && leftByProot(File(files, rel)) }
         // A skipped baseline writes nothing, so the next launch records it afresh (and trusts it).
         if (cancelled()) return
         write(commit, entries)
     }
 
+    private fun leftByProot(file: File): Boolean =
+        runCatching { Os.lstat(file.path) }.getOrNull()?.let { FileIntegrity.leftByProot(it.st_mode, it.st_size) } == true
     /** The leaves [verify] looks at in [files]: [FileIntegrity.walk]'s, without the [ignore]d paths. */
     fun leaves(files: File, ignore: Set<String> = emptySet(), cancelled: () -> Boolean = { false }): List<String> =
         FileIntegrity.walk(files, statOnly, cancelled).filterNot { it in ignore }
@@ -121,7 +123,8 @@ class FileIntegrityCheck(
         val unhashed = toHash.mapNotNullTo(HashSet()) { rel -> found.baseline[rel]?.takeIf { it.sha256 == null }?.link?.let(store::storedName) }
         val recorded by lazy { recordedHashes(unhashed) }
         val diff = FileIntegrity.diff(found.baseline, found.current, { link -> store.storedName(link)?.let { recorded[it] }.orEmpty() }) { hashed[it] }
-        val checked = FileIntegrity.Diff(diff.tampered, found.removed.sorted(), diff.refreshed)
+        val tampered = diff.tampered.filterNot { it !in found.baseline && leftByProot(File(files, it)) }
+        val checked = FileIntegrity.Diff(tampered, found.removed.sorted(), diff.refreshed)
         if (checked.clean && checked.refreshed.isNotEmpty()) {
             val baseline = runCatching { FileIntegrity.read(manifest.readText()) }.getOrNull()?.filterKeys { it !in ignore }
             if (baseline != null) {

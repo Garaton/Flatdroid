@@ -98,6 +98,14 @@ public class FdsnapTest {
         take(rootfs, s, dirs);
         check(stamps.containsKey("usr/bin/new") && stamps.get("usr/bin")[0] != before[0], "a new file, and its folder's ctime moved");
 
+        // Deeper than a thread's stack would take one call for each folder.
+        java.nio.file.Files.createDirectories(rootfs.resolve("usr/deep/" + "d/".repeat(1500)));
+        boolean[] walked = {false};
+        Thread small = new Thread(null, () -> { try { walked[0] = take(rootfs, s, dirs); } catch (Exception e) { throw new RuntimeException(e); } }, "small", 1 << 20);
+        small.start();
+        small.join();
+        check(walked[0] && stamps.containsKey("usr/deep/" + "d/".repeat(1499) + "d"), "1,500 folders deep, on a 1 MB stack");
+
         check(take(rootfs.resolve("missing"), s, dirs) && stamps.isEmpty() && binds.isEmpty(), "a missing root: nothing");
         check(NativeSnapshot.take(utf8(rootfs + "\0x"), utf8(s), utf8("usr\0"), 1) == null, "a path with a NUL is refused");
 

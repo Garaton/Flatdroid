@@ -193,4 +193,14 @@ class FileIntegrityTest {
         val paths = IntegrityGuard.overriddenPaths(files)
         assertTrue("etc/ld.so.cache" in paths && IntegrityGuard.OVERRIDDEN_PATHS.all { it in paths })
     }
+
+    @Test
+    fun onlyWhatProotLeavesBehindIsNoChange() {
+        assertTrue(FileIntegrity.leftByProot(0x8000, 0)) // an empty file nobody can read
+        assertTrue(FileIntegrity.leftByProot(0x4000, 4096)) // a folder nobody can open
+        assertFalse(FileIntegrity.leftByProot(0x8000, 5))
+        assertFalse(FileIntegrity.leftByProot(0x8000 or 0x1A4, 0))
+        assertFalse(FileIntegrity.leftByProot(0x4000 or 0x1ED, 4096))
+        assertFalse(FileIntegrity.leftByProot(0xA000, 0))
+    }
 }

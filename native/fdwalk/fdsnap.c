@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -25,6 +26,8 @@
 #include <unistd.h>
 
 enum { MAX_STORE_HOPS = 4 };
+/* What a folder that can't be opened is recorded to hold. */
+#define CLOSED "/(can't be opened)"
 
 typedef struct { char *data; size_t len, cap; int failed; } bytes_t;
 
@@ -128,12 +131,43 @@ static void store_file(snap_t *s, const char *entry) {
 
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-/* Every entry of the folder rel (relative to the root), its folders after each in turn. */
-static void visit(snap_t *s, const char *rel) {
+/*
+ * Every entry below the folder top (relative to the root): a folder's entries in name order, then
+ * its folders. A list of folders to visit, not recursion: an app chooses how deep its folders go,
+ * and a thread's stack is small.
+ */
+static void visit_folder(snap_t *s, const char *rel, char ***todo, size_t *left, size_t *room);
+
+static void visit(snap_t *s, const char *top) {
+    char **todo = malloc(64 * sizeof(char *));
+    size_t left = 0, room = 64;
+    if (!todo || !(todo[left] = strdup(top))) { free(todo); s->paths.failed = 1; return; }
+    left++;
+    while (left) {
+        char *rel = todo[--left];
+        if (!s->paths.failed) visit_folder(s, rel, &todo, &left, &room);
+        free(rel);
+    }
+    free(todo);
+}
+
+static void visit_folder(snap_t *s, const char *rel, char ***todo, size_t *left, size_t *room) {
     int fd = openat(s->root, rel, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) return;
+    if (fd < 0) {
+        if (errno == ENOENT) return;
+        /* Closed to its owner: what is in it can't be seen, but can still be run by name. Told as an entry in it, which a new folder without entries isn't. */
+        size_t n = strlen(rel);
+        char *closed = malloc(n + sizeof CLOSED);
+        if (!closed) { s->paths.failed = 1; return; }
+        memcpy(closed, rel, n);
+        memcpy(closed + n, CLOSED, sizeof CLOSED);
+        struct stat none = {0};
+        stamp(s, closed, &none);
+        free(closed);
+        return;
+    }
     DIR *d = fdopendir(fd);
-    if (!d) { close(fd); return; }
+    if (!d) { close(fd); s->paths.failed = 1; return; }
     char **names = NULL;
     size_t count = 0, cap = 0;
     struct dirent *e;
@@ -162,7 +196,14 @@ static void visit(snap_t *s, const char *rel) {
         memcpy(path + rel_len + 1, names[i], name_len + 1);
         stamp(s, path, &st);
         if (S_ISDIR(st.st_mode)) {
-            visit(s, path);
+            if (*left == *room) {
+                char **grown = realloc(*todo, *room * 2 * sizeof(char *));
+                if (!grown) { s->paths.failed = 1; free(path); break; }
+                *todo = grown;
+                *room *= 2;
+            }
+            (*todo)[(*left)++] = path;
+            continue;
         } else if (S_ISLNK(st.st_mode)) {
             char target[PATH_MAX];
             ssize_t n = readlinkat(dirfd(d), names[i], target, sizeof target);

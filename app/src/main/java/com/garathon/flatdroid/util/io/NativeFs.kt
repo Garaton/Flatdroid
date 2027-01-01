@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.util.io
 
+import android.system.Os
 import java.io.File
 
 /**
@@ -83,6 +84,13 @@ object NativeFs : DirReader {
         return out
     }
 
+    /**
+     * Deletes [file] and everything below it, by descriptors: at any depth (a path longer than
+     * PATH_MAX can't be named), and without following a folder swapped for a link meanwhile.
+     * Folders their owner may not read are opened first. Null, or why something is left.
+     */
+    fun deleteTree(file: File): String? = deleteTree(bytes(file.path)).takeIf { it != 0 }?.let { Os.strerror(it) }
+
     private fun bytes(path: String) = path.toByteArray(Charsets.UTF_8)
 
     /** [names] as UTF-8, each followed by a NUL, and where each starts. */
@@ -104,4 +112,5 @@ object NativeFs : DirReader {
     @JvmStatic private external fun list(dir: ByteArray): ByteArray?
     @JvmStatic private external fun readlinks(dir: ByteArray, names: ByteArray, starts: IntArray, count: Int): ByteArray?
     @JvmStatic private external fun stats(dir: ByteArray, names: ByteArray, starts: IntArray, count: Int, follow: Boolean, out: LongArray): Boolean
+    @JvmStatic private external fun deleteTree(path: ByteArray): Int
 }

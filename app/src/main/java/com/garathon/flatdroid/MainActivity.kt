@@ -729,7 +729,7 @@ class MainActivity : ComponentActivity() {
                         ),
                         onReset = { mode -> go(Screen.Home); resetAlpine(mode) },
                         onResetSettings = { viewModel.applySettings(UserSettings.defaults(languages), MainViewModel.AfterApply.HOME) },
-                        canStartSession = !sessionBusy && !taskRunning,
+                        canStartSession = !sessionBusy && !taskRunning && !applying,
                         onAlpineShell = { user -> go(Screen.Home); openAlpineShell(user) },
                         apps = apps.orEmpty(),
                         taskText = task.running?.let { task.phase ?: FlatpakTaskService.describe(this@MainActivity, it) },
@@ -925,7 +925,7 @@ class MainActivity : ComponentActivity() {
                     listState = homeListState,
                     developerOptions = developerOptions,
                     showTimeUsed = showTimeUsed,
-                    canLaunch = !sessionBusy && !taskRunning,
+                    canLaunch = !sessionBusy && !taskRunning && !applying,
                     // Browsing needs nothing idle; an install then waits in the queue.
                     canInstall = true,
                     // Waits in the queue behind what runs; off while an update runs or waits.

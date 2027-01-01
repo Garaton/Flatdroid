@@ -331,6 +331,7 @@ class FlatpakTaskService : Service() {
     private fun applyExtraDataAndBaseline(env: AlpineEnvironment, appIds: List<String>, verify: Boolean = true) {
         val extraData = extraData(env)
         val pending = extraData.pending()
+        extraData.settleOthers()
         baseline(env, appIds, skip = pending.map { it.name }.toSet())
         if (pending.isEmpty()) return
         FlatpakTasks.newCommand(getString(R.string.task_extra_data))
@@ -339,7 +340,7 @@ class FlatpakTaskService : Service() {
             SavedSizes.forgetDeployment(applicationContext, it)
             guard?.recordAfterExtraData(it)
         }
-        val failedApp = results.firstOrNull { it.isApp && it.exitCode != 0 }
+        val failedApp = results.firstOrNull { it.isApp && it.exitCode != 0 && packageOf(it.deployment) in appIds }
         if (failedApp != null) {
             throw IOException(getString(R.string.task_extra_data_failed, packageOf(failedApp.deployment), failedApp.exitCode))
         }
@@ -1205,6 +1206,7 @@ class FlatpakTaskService : Service() {
          * uninstall changes files the app may be using.
          */
         fun start(context: Context, task: FlatpakTask): Boolean {
+            if (AlpineCommands.held) return false
             if (SessionController.isBusy) return false
             // Claimed here, before the service runs it: a second start meanwhile (a double tap, the
             // queue and a repair on return) sees it running and waits or is refused.
