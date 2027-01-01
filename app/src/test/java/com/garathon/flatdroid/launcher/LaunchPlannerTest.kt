@@ -779,6 +779,14 @@ class LaunchPlannerTest {
         val withPasswd = Ready(planner.plan(program.id, shells, LaunchOptions(alpine = root)))
         // Alpine keeps its own list of shells (with what apk added).
         assertEquals(setOf("passwd"), withPasswd.binds.etc.keys)
+        // GSettings' defaults go over the empty file Flatdroid made in Alpine, not over the user's.
+        val withDefaults = dirs.copy(gsettingsDefaults = File(tmp.root, "gsettings-defaults"))
+        fun boundDefaults() = Ready(planner.plan(program.id, withDefaults, LaunchOptions(alpine = root))).binds.extra.any { it.second == AlpineRoot.GSETTINGS_DEFAULTS }
+        assertFalse(boundDefaults())
+        val defaults = File(rootfs, AlpineRoot.GSETTINGS_DEFAULTS).apply { parentFile!!.mkdirs(); writeText("") }
+        assertTrue(boundDefaults())
+        defaults.writeText("[org/gnome/desktop/interface]\n")
+        assertFalse(boundDefaults())
         // The refusing bwrap goes over Alpine's own, only where Alpine has one.
         val standIn = File(tmp.root, "bwrap").apply { writeText("") }
         val withBwrap = root.copy(bwrap = standIn.path)

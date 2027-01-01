@@ -33,10 +33,20 @@ class AppearanceTest {
     @Test
     fun onlyChangedKeysAreSent() {
         val before = Appearance(dark = false, accent = 0x112233)
-        assertEquals(emptyList<Pair<String, Variant>>(), before.changes(before.copy()))
-        assertEquals(listOf(Portal.COLOR_SCHEME to Variant("u", Portal.PREFER_DARK)), before.changes(before.copy(dark = true)))
-        val many = before.changes(before.copy(accent = 0x445566, reducedMotion = true)).map { it.first }
+        assertEquals(emptyList<Appearance.Change>(), before.changes(before.copy()))
+        assertEquals(listOf(Appearance.Change(Portal.APPEARANCE, Portal.COLOR_SCHEME, Variant("u", Portal.PREFER_DARK))), before.changes(before.copy(dark = true)))
+        val many = before.changes(before.copy(accent = 0x445566, reducedMotion = true)).map { it.key }
         assertEquals(listOf(Portal.ACCENT_COLOR, Portal.REDUCED_MOTION), many)
+    }
+
+    @Test
+    fun gtksThemeIsServedAndFollowsTheAccent() {
+        val before = Appearance(dark = false, accent = 0x112233, gtkTheme = "Flatdroid-112233")
+        assertEquals(mapOf(Portal.GTK_THEME to Variant("s", "Flatdroid-112233")), before.settings()[Portal.GNOME_INTERFACE])
+        assertFalse(Portal.GNOME_INTERFACE in Appearance(dark = false).settings())
+        val changes = before.changes(before.copy(accent = 0x445566, gtkTheme = "Flatdroid-445566"))
+        assertEquals(listOf(Portal.ACCENT_COLOR, Portal.GTK_THEME), changes.map { it.key })
+        assertEquals(Appearance.Change(Portal.GNOME_INTERFACE, Portal.GTK_THEME, Variant("s", "Flatdroid-445566")), changes.last())
     }
 
     @Test

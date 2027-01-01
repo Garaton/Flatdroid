@@ -44,6 +44,12 @@ data class AlpineRoot(
         /** Where Alpine has bwrap (Flatpak depends on it). */
         const val BWRAP = "/usr/bin/bwrap"
 
+        /**
+         * GLib's system-wide defaults for its settings in a file (an Alpine program's GSettings
+         * backend): empty in Alpine unless the user put some there.
+         */
+        const val GSETTINGS_DEFAULTS = "/etc/glib-2.0/settings/defaults"
+
         /** [program]'s root from the Alpine at [rootfs]; [emptyApp] is an empty folder for `/app`. */
         fun of(
             program: AlpineProgram, rootfs: File, emptyApp: File, arch: String, branch: String,

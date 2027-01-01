@@ -10,6 +10,7 @@ import com.garathon.flatdroid.alpine.dns.NetworkDns
 import com.garathon.flatdroid.alpine.dns.ResolvConfRefresher
 import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.alpine.programs.AlpinePrograms
+import com.garathon.flatdroid.alpine.programs.AlpineRoot
 import com.garathon.flatdroid.proot.AlpineBinds
 import com.garathon.flatdroid.proot.DevNodes
 import com.garathon.flatdroid.proot.Fdsec
@@ -187,9 +188,14 @@ class AlpineEnvironment private constructor(private val context: Context) {
      * has no resolv.conf. Called before Alpine safe launch records the files, too.
      */
     fun ensureBindTargets() {
+        val etc = File(installer.rootfs, "etc")
+        if (!etc.isDirectory) return
         for (name in BIND_TARGETS) {
-            val file = File(installer.rootfs, "etc/$name")
-            if (!file.exists() && !AndroidTarFs.isSymlink(file)) runCatching { file.createNewFile() }
+            val file = File(etc, name)
+            if (!file.exists() && !AndroidTarFs.isSymlink(file)) runCatching {
+                file.parentFile!!.mkdirs()
+                file.createNewFile()
+            }
         }
     }
 
@@ -301,8 +307,11 @@ class AlpineEnvironment private constructor(private val context: Context) {
     }
 
     companion object {
-        /** The `/etc` files every Alpine proot binds Flatdroid's over ([ensureBindTargets]); passwd and group come with Alpine. */
-        private val BIND_TARGETS = listOf("resolv.conf", "hosts")
+        /**
+         * The `/etc` files every Alpine proot binds Flatdroid's over ([ensureBindTargets]), and an
+         * Alpine program's defaults for GSettings; passwd and group come with Alpine.
+         */
+        private val BIND_TARGETS = listOf("resolv.conf", "hosts", AlpineRoot.GSETTINGS_DEFAULTS.removePrefix("/etc/"))
 
         /** prctl's option to read the capability bounding set (linux/prctl.h). */
         private const val PR_CAPBSET_READ = 23

@@ -31,7 +31,7 @@ object GuestPaths {
      */
     const val HOST_FONTS = "/run/host/fonts"
 
-    /** Flatdroid's desktop settings, last in a Flatpak's `XDG_CONFIG_DIRS` (see DesktopConfig). */
+    /** Flatdroid's desktop settings, last in a Flatpak's `XDG_CONFIG_DIRS` (see DesktopConfig) and, for the GTK 3 theme, `XDG_DATA_DIRS`. */
     const val XDG_CONFIG_DIR = "/run/flatdroid/xdg"
 
     /** An Alpine program's time zone file, named by TZ: Alpine's /etc may have no localtime, and a bind there would put one in Alpine itself. */

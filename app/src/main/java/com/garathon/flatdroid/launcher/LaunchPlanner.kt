@@ -40,6 +40,8 @@ data class HostDirs(
     val hostFonts: File? = null,
     /** Generated desktop settings (GTK, KDE), bound at [GuestPaths.XDG_CONFIG_DIR]. */
     val desktopConfig: File,
+    /** An Alpine program's default GSettings ([DesktopConfig.gsettingsDefaults]), bound at [AlpineRoot.GSETTINGS_DEFAULTS]. */
+    val gsettingsDefaults: File? = null,
     /** Generated `user-dirs.dirs`, bound into the app's config directories. */
     val userDirs: File,
     /** Shared storage, bound at [GuestPaths.SDCARD]; null for none. */
@@ -401,6 +403,9 @@ class LaunchPlanner(
                 extraBinds += file.path to GuestPaths.ALPINE_LOCALTIME
                 environment["TZ"] = GuestPaths.ALPINE_LOCALTIME
             }
+            // Only over the empty file Flatdroid made there: the user's own defaults stay.
+            dirs.gsettingsDefaults?.takeIf { File(alpine.rootfs, AlpineRoot.GSETTINGS_DEFAULTS).length() == 0L }
+                ?.let { extraBinds += it.path to AlpineRoot.GSETTINGS_DEFAULTS }
             extraBinds.removeAll { (_, guest) -> alpine.bindWouldChangeAlpine(guest) }
         }
         val devices = app.metadata.context.devices

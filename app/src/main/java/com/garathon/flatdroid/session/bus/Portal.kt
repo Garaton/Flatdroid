@@ -582,6 +582,9 @@ class Portal(
 
         const val APPEARANCE = "org.freedesktop.appearance"
         const val COLOR_SCHEME = "color-scheme"
+        /** GNOME's settings; only the theme GTK 3 takes from here is served. */
+        const val GNOME_INTERFACE = "org.gnome.desktop.interface"
+        const val GTK_THEME = "gtk-theme"
         /** `color-scheme`'s values. */
         const val PREFER_DARK = 1u
         const val PREFER_LIGHT = 2u

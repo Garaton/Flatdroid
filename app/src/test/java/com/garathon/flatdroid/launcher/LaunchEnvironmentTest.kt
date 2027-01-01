@@ -12,7 +12,7 @@ class LaunchEnvironmentTest {
         assertEquals("/bin/sh", env["SHELL"])
         assertEquals("/home/user/.var/app/org.xfce.mousepad/config", env["XDG_CONFIG_HOME"])
         assertEquals("/home/user/.var/app/org.xfce.mousepad/.local/state", env["XDG_STATE_HOME"])
-        assertEquals("/app/share:/usr/share:/usr/share/runtime/share", env["XDG_DATA_DIRS"])
+        assertEquals("/app/share:/usr/share:/usr/share/runtime/share:/run/flatdroid/xdg", env["XDG_DATA_DIRS"])
         assertEquals("/app/etc/xdg:/etc/xdg:/run/flatdroid/xdg", env["XDG_CONFIG_DIRS"])
         assertFalse("QT_QPA_PLATFORMTHEME" in env)
         assertEquals("unix:/run/pulse/native", env["PULSE_SERVER"])
@@ -31,6 +31,16 @@ class LaunchEnvironmentTest {
         // No system bus: libdbus warns instead of aborting a program that sends on it anyway.
         assertEquals("0", env["DBUS_FATAL_WARNINGS"])
         assertEquals(35, env.size)
+    }
+
+    @Test
+    fun theThemesFolderStaysWhenTheRuntimeOrTheUserSetsTheDataFolders() {
+        fun dataDirs(metadata: Map<String, String>, overrides: Map<String, String> = emptyMap()) =
+            LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", metadata, glDefault = null, overrides = overrides)["XDG_DATA_DIRS"]
+        val runtime = mapOf("XDG_DATA_DIRS" to "/app/share:/usr/share:/run/host/share")
+        assertEquals("/app/share:/usr/share:/run/host/share:/run/flatdroid/xdg", dataDirs(runtime))
+        assertEquals("/app/extra:/run/flatdroid/xdg", dataDirs(runtime, mapOf("XDG_DATA_DIRS" to "/app/extra:")))
+        assertEquals("/run/flatdroid/xdg", dataDirs(mapOf("XDG_DATA_DIRS" to "")))
     }
 
     @Test

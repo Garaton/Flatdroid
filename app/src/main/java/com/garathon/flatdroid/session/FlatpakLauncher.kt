@@ -496,6 +496,7 @@ class FlatpakLauncher(private val context: Context) {
                     cameraAsked = if (!watchCameraPortal) null else AtomicBoolean().let { seen -> { if (seen.compareAndSet(false, true)) cameraPortalSeen(store) } },
                     appId = appId, notify = settings.sendsNotifications,
                     hostCommands = hostRuns?.let { HostCommandBus(it, ::descriptorPath) },
+                    gtkTheme = gtkThemeFiles(plan)::write,
                 )
                 camera?.takeIf { portalNodes.isNotEmpty() }?.let {
                     cameraHelpers = startCamera(it, Fdsec.Filter(extraSyscalls = security.extraSyscallFilter, noInternet = true))
@@ -962,14 +963,22 @@ class FlatpakLauncher(private val context: Context) {
     private fun writeDesktopFiles(home: File, plan: LaunchPlan, user: UserSettings?) {
         File(etcDir, USER_DIRS).writeTextAtomically(HomeFolders.userDirs { File(home, it).isDirectory }, durable = false)
         val dark = isDarkTheme(user)
+        val accent = AndroidAppearance.accent(context)
         AndroidTarFs.deleteTree(desktopDir)
-        for (gtk in listOf("gtk-3.0", "gtk-4.0")) {
-            File(desktopDir, "$gtk/settings.ini").apply { parentFile!!.mkdirs() }.writeTextAtomically(DesktopConfig.gtkSettings(dark, user?.reduceMotion == true), durable = false)
+        desktopDir.mkdirs()
+        val theme = gtkThemeFiles(plan).write(accent)
+        for ((gtk, name) in listOf("gtk-3.0" to theme, "gtk-4.0" to null)) {
+            File(desktopDir, "$gtk/settings.ini").apply { parentFile!!.mkdirs() }
+                .writeTextAtomically(DesktopConfig.gtkSettings(dark, user?.reduceMotion == true, name), durable = false)
         }
+        File(etcDir, GSETTINGS_DEFAULTS).writeTextAtomically(DesktopConfig.gsettingsDefaults(theme), durable = false)
         // Only KDE runtimes have it.
-        val darkScheme = File(plan.runtime.files, DesktopConfig.BREEZE_DARK).takeIf { dark && it.isFile }?.let { runCatching { it.readTextUpTo() }.getOrNull() }
-        DesktopConfig.kdeglobals(dark, darkScheme)?.let { File(desktopDir, "kdeglobals").writeTextAtomically(it, durable = false) }
+        val scheme = File(plan.runtime.files, DesktopConfig.breeze(dark)).takeIf { it.isFile }?.let { runCatching { it.readTextUpTo() }.getOrNull() }
+        DesktopConfig.kdeglobals(dark, scheme, accent)?.let { File(desktopDir, "kdeglobals").writeTextAtomically(it, durable = false) }
     }
+
+    private fun gtkThemeFiles(plan: LaunchPlan) =
+        GtkThemeFiles(desktopDir, listOf(plan.app.files, plan.runtime.files), LaunchEnvironment.triplet(arch), rootfs)
 
     /** What [fd] (a descriptor an app passed on the bus) is open on, such as `/dev/pts/3`; null when unreadable. */
     private fun descriptorPath(fd: java.io.FileDescriptor): String? =
@@ -1133,6 +1142,7 @@ class FlatpakLauncher(private val context: Context) {
             fontDirs = launcher.fontDirs,
             hostFonts = SessionHelpers.ANDROID_FONTS.takeIf { androidFonts && it.isDirectory },
             desktopConfig = desktopDir,
+            gsettingsDefaults = File(etcDir, GSETTINGS_DEFAULTS),
             userDirs = File(etcDir, USER_DIRS),
             hostCommands = hostCommandsDir,
             zypakStandIn = File(hostCommandsDir, ZYPAK),
@@ -1403,6 +1413,7 @@ class FlatpakLauncher(private val context: Context) {
         const val FLATPAK_PACKAGE = "flatpak"
         /** An Alpine program's bwrap stand-in, beside the host-command stand-ins. */
         const val ALPINE_BWRAP = "alpine-bwrap"
+        private const val GSETTINGS_DEFAULTS = "gsettings-defaults"
         const val AUDIO_TIMEOUT_MS = 10_000L
         const val BUS_TIMEOUT_MS = 10_000L
         /** Flatdroid's zypak, beside the "run on the host" stand-ins. */

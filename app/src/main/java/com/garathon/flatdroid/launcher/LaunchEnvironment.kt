@@ -159,6 +159,9 @@ object LaunchEnvironment {
         }
         if (alpine) alpineAdjusted(env)
         for ((key, value) in overrides) if (isName(key)) env[key] = value
+        // Flatdroid's GTK 3 theme, after whatever the runtime and the app have set: a theme that GTK
+        // is told to use and can't find leaves the app light in dark mode.
+        env["XDG_DATA_DIRS"] = listOf(env["XDG_DATA_DIRS"].orEmpty().trimEnd(':'), GuestPaths.XDG_CONFIG_DIR).filter { it.isNotEmpty() }.joinToString(":")
         return env
     }
 
