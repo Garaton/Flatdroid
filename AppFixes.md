@@ -23,7 +23,7 @@ Settings:
 # Gear Lever (it.mijorus.gearlever)
 Settings:
 - App home
-- Offer X11 (on by default except for Hardened where its a developer setting), or Force X11 to support X11 apps
+- Offer X11 (on by default except for Hardened, or Force X11 to support X11 apps
 
 Environment variables:
 ```

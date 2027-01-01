@@ -88,7 +88,7 @@ Security presets:
         - Limit shared files as much as possible
         - Reject convenience
 
-Performance presets (affects resolution, FPS, audio quality, and camera quality):
+Performance presets (affects app resolution, FPS, audio/camera quality, etc.):
 
 - Battery
     - Most CPU saving measures are turned on.
@@ -157,7 +157,7 @@ Top bar Buttons:
 
 User Controls:
 
-- Taps correlate to clicks, with double taps correlating to double clicks.
+- Taps correlate to clicks, with double taps correlating to double clicks, and a double tap drag correlating to a left click and drag.
 - Dragging correlates to scrolling, with there being support for fling scrolling.
 - Tapping, holding, and releasing without a drag correlates to a right click.
 - Tapping, holding, and dragging correlates to a left click and drag.
@@ -165,6 +165,16 @@ User Controls:
 - You can zoom in and out with pinch.
 - Two finger dragging allows you to pan a zoomed in screen, with there also being support for fling panning.
 - Three finger tap opens up the keyboard.
+
+### Android Integration
+
+Flatdroid does its best to also integrate with Android's own features, this includes:
+
+- Clipboard for text and images.
+- Keyboard suggestions.
+- Android's theme and accent color (Android 12+) being passed on to Flatpaks.
+- App notifications being forwarded to Android.
+- Opening web links into your Android browser.
 
 ### Home Screen Shortcuts
 
@@ -178,7 +188,7 @@ Flatdroid supports other forms of applications, more specifically it supports Al
 
 This is the more integrated alternative app format, once in the browser if you select the terminal icon from the top bar you can enter any Alpine package you wish to download, and as long as it comes with a .desktop file it can run.
 
-Alpine packages install and uninstall faster, and generally have the same security hardening as Flatdroid does for Flatpaks so you aren't putting yourself in any more danger if you choose to use these (as long as you keep Alpine safe launch on).
+Alpine packages install and uninstall faster, and generally have the same security hardening as Flatdroid does for Flatpaks. The one issue is that Alpine packages can modify Alpine as it is running, which Alpine safe launch mitigates through checking what was modified, but the modifications still go through.
 
 Notable app:
 - OBS (obs-studio), the Flatpak for OBS is x86_64 only, so if you're using an ARM device and wish to run OBS through Flatdroid this is how you would do it.
@@ -187,7 +197,7 @@ Notable app:
 
 Flatdroid supports AppImages purely through the Gear Lever Flatpak (it.mijorus.gearlever), and has no native support.
 
-To get Gear Lever working you need to set `APPIMAGE_EXTRACT_AND_RUN=1` in **Environment variables**, the home mode to **App home**, and either turn on **Force X11** or **Offer X11** (recommended as it supports both Wayland and X11, it's enabled for Default and Performant, but on Hardened it's a developer setting). Once that is done you can import the AppImages you want to use into Gear Lever's App home, open it with Gear Lever, then use that AppImage.
+To get Gear Lever working you need to set `APPIMAGE_EXTRACT_AND_RUN=1` in **Environment variables**, the home mode to **App home**, and either turn on **Force X11** or **Offer X11** (recommended as it supports both Wayland and X11, it's enabled for Default and Performant). Once that is done you can import the AppImages you want to use into Gear Lever's App home, open it with Gear Lever, then use that AppImage.
 
 Due to this being a very roundabout way to use AppImages expect a lot of instability.
 
@@ -254,7 +264,7 @@ Notable apps which have been tested by the Flatdroid team (me), and their status
 | App | Status | Note |
 |---|---|---|
 | Obsidian (`md.obsidian.Obsidian`) | Works | |
-| Gecko based browsers<br>Firefox (`org.mozilla.firefox`), Floorp (`one.ablaze.floorp`), LibreWolf (`io.gitlab.librewolf-community`), Zen (`app.zen_browser.zen`), etc. | Works | Flatdroid disables Firefox's sandboxes (allow web pages the same access as the app), after that they work. Some phones also need `MOZ_SHM_NO_SEALS=1`. |
+| Gecko based browsers<br>Firefox (`org.mozilla.firefox`), Floorp (`one.ablaze.floorp`), LibreWolf (`io.gitlab.librewolf-community`), Zen (`app.zen_browser.zen`), etc. | Works | Flatdroid disables Firefox's sandboxes (allow web pages the same access as the app), after that they work. |
 | Chromium based browsers<br>Google Chrome (`com.google.Chrome`), Brave (`com.brave.Browser`), Ungoogled Chromium (`io.github.ungoogled_software.ungoogled_chromium`), etc. | Works | As with Firefox the sandbox is automatically disabled. |
 | Gear Lever (`it.mijorus.gearlever`) | Works w/ Fixes | Don't expect all AppImages to work well |
 | LibreOffice (`org.libreoffice.LibreOffice`) | Works | |
@@ -323,10 +333,10 @@ How it Works:
 
 Issues:
 
-- Sandboxes are disabled in order for Flatpak to run.
+- Sandboxes are disabled in order for Flatpak apps to run.
     - This does not bypass Android's own sandbox.
     - Flatpaks are not isolated from each other.
-    - Electron and WebKit run without their own sandboxes as well.
+    - Electron, WebKit, Chromium, Gecko, and QtWebEngine apps all run without their own sandboxes.
 - If a Flatpak escapes PRoot, it will have access to everything Flatdroid has access to.
 
 Hardening:
