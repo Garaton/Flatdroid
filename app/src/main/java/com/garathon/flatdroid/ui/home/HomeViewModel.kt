@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.garathon.flatdroid.alpine.AlpineEnvironment
 import com.garathon.flatdroid.alpine.programs.AlpineProgramIds
 import com.garathon.flatdroid.flatpak.catalog.Catalog
+import com.garathon.flatdroid.flatpak.integrity.PendingReinstall
 import com.garathon.flatdroid.shortcuts.Shortcuts
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
@@ -291,7 +292,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (StorageTasks.busyWith(appId)) return
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
-            if (appId in installedIds()) return@launch
+            if (appId in installedIds() || appId in returning(context)) return@launch
             SavedSizes.forget(context, appId)
             try {
                 if (privateHome) {
@@ -350,7 +351,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (SessionController.isBusy || FlatpakTasks.ui.value.running != null || StorageTasks.busy) return
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
-            val installed = installedIds()
+            // One a reinstall took away counts as installed: it comes back to its files.
+            val installed = installedIds() + returning(context)
             for (appId in if (onlyUninstalled) SavedSizes.appIds(context) - installed else SavedSizes.appIds(context)) {
                 SavedSizes.forget(context, appId)
                 try {
@@ -369,6 +371,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             measureFlatdroid()
         }
     }
+
+    /** Apps an unfinished reinstall uninstalled and is to install again; every app with files here while a task's marker is left. */
+    private fun returning(context: Application): Set<String> =
+        if (AppData.taskMarker(context).exists()) SavedSizes.appIds(context) else PendingReinstall.read(context).filter { it.isApp }.mapTo(HashSet()) { it.name }
 
     /**
      * The runtimes among [runtimes] that no installed app uses: not its runtime, and not an

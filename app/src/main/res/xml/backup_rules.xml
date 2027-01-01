@@ -7,7 +7,8 @@
      the launcher's files (machine-id, passwd with this install's UID). Flatpak caches live in the
      cache directory, which is never backed up. -->
 <full-backup-content>
-    <include domain="file" path="appdata" requireFlags="clientSideEncryption" />
+    <!-- Apps' homes and data are often over the cloud's 25 MB, above which Android backs up nothing: only to a new phone directly. -->
+    <include domain="file" path="appdata" requireFlags="deviceToDeviceTransfer" />
     <include domain="file" path="settings.properties" requireFlags="clientSideEncryption" />
     <include domain="file" path="appsettings" requireFlags="clientSideEncryption" />
 </full-backup-content>

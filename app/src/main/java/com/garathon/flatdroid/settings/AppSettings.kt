@@ -508,9 +508,12 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
                 key in WIDENING_KEYS || key in USAGE_KEYS || key.startsWith(KEY_ENV_PREFIX)
             val props = Properties().apply { load(imported.inputStream()) }
             props.stringPropertyNames().filter(::widensReach).forEach { props.remove(it) }
+            // Nothing asks when an app uses these, and Hardened has them off: an import may turn them off, not on.
+            for (key in UNASKED_KEYS) if (props.getProperty(key) == "true") props.remove(key)
             if (local != null) {
                 val current = Properties().apply { load(local.inputStream()) }
                 current.stringPropertyNames().filter(::widensReach).forEach { props.setProperty(it, current.getProperty(it)) }
+                for (key in UNASKED_KEYS) if (current.getProperty(key) == "true" && props.getProperty(key) == null) props.setProperty(key, "true")
             }
             return ByteArrayOutputStream().also { props.store(it, null) }.toByteArray()
         }
@@ -559,6 +562,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
             KEY_WHOLE_DEV, KEY_SDCARD, KEY_MICROPHONE_ALWAYS, KEY_CAMERA_ALWAYS, KEY_NETWORK, KEY_EXTRA_SYSCALLS, KEY_HOME_MODE,
             KEY_SHARE_HIDDEN_FILES, KEY_CLIPBOARD, KEY_LAUNCH_ARGS, KEY_WITHOUT_BROWSER_SANDBOX,
         )
+        private val UNASKED_KEYS = setOf(KEY_NOTIFICATIONS, KEY_XWAYLAND, KEY_AUDIO)
     }
 }
 

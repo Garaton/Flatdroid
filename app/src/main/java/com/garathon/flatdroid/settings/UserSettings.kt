@@ -310,7 +310,8 @@ class UserSettingsStore(private val file: File) {
             androidFonts = flag(KEY_ANDROID_FONTS, default.androidFonts),
             shareClipboard = flag(KEY_SHARE_CLIPBOARD, default.shareClipboard),
             appNotifications = flag(KEY_APP_NOTIFICATIONS, default.appNotifications),
-            offerX11 = flag(KEY_OFFER_X11, default.offerX11),
+            // v1.0.0's Custom had no such setting, and offered no app X11 by itself.
+            offerX11 = flag(KEY_OFFER_X11, false),
             shareLocale = flag(KEY_SHARE_LOCALE, default.shareLocale),
         )
     }

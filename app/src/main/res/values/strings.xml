@@ -856,6 +856,9 @@
     <string name="storage_no_app_settings">No app has settings or app data.</string>
     <string name="storage_no_apps_in_zip">The zip has no app folders (named by app ID).</string>
     <string name="storage_no_settings_in_zip">The zip has none of an app\'s settings folders (.config, .local, .pki, .var/app/%1$s).</string>
+    <string name="storage_zip_incomplete">This isn\'t a zip file, or it is cut off. Nothing was replaced.</string>
+    <string name="storage_zip_cut_off">The zip is cut off, so files at its end are missing.</string>
+    <string name="storage_zip_no_files">The zip has no files of an app home. Nothing was replaced.</string>
     <string name="alpine_changes_unknown">(what changed isn\'t known)</string>
     <string name="alpine_changes_program_unknown">an Alpine app</string>
     <plurals name="storage_imported_all_homes">

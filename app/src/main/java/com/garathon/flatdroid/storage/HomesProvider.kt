@@ -17,6 +17,7 @@ import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.flatpak.InstalledApps
+import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import com.garathon.flatdroid.setup.rootfs.deleteTree
 import com.garathon.flatdroid.storage.sizes.SavedSizes
@@ -157,6 +158,7 @@ class HomesProvider : DocumentsProvider() {
     override fun deleteDocument(documentId: String) {
         val (_, path) = HomeDocuments.parse(documentId) ?: throw FileNotFoundException(documentId)
         if (path.isEmpty()) throw UnsupportedOperationException("A home itself isn't deleted here")
+        refuseWhileRunning(documentId)
         forgetSize(documentId)
         try {
             AndroidTarFs.deleteTree(fileOf(documentId))
@@ -169,6 +171,7 @@ class HomesProvider : DocumentsProvider() {
     override fun renameDocument(documentId: String, displayName: String): String {
         val (_, path) = HomeDocuments.parse(documentId) ?: throw FileNotFoundException(documentId)
         if (path.isEmpty()) throw UnsupportedOperationException("A home itself isn't renamed here")
+        refuseWhileRunning(documentId)
         val file = fileOf(documentId)
         val name = Names.safe(displayName, file.name)
         val parentId = documentId.substringBeforeLast('/')
@@ -180,9 +183,17 @@ class HomesProvider : DocumentsProvider() {
         return HomeDocuments.child(parentId, target.name)
     }
 
-    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
-        parentDocumentId == HomeDocuments.ROOT && HomeDocuments.parse(documentId) != null ||
-            documentId.startsWith("$parentDocumentId/") && HomeDocuments.parse(documentId) != null
+    /** Compared with links resolved too: a link in the granted folder may lead elsewhere in the home. */
+    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+        if (HomeDocuments.parse(documentId) == null) return false
+        if (parentDocumentId == HomeDocuments.ROOT) return true
+        if (!documentId.startsWith("$parentDocumentId/")) return false
+        return try {
+            Confined.within(fileOf(documentId), fileOf(parentDocumentId).canonicalPath)
+        } catch (_: FileNotFoundException) {
+            false
+        }
+    }
 
     @RequiresApi(Build.VERSION_CODES.O)
     override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
@@ -221,6 +232,15 @@ class HomesProvider : DocumentsProvider() {
     private fun mimeOf(file: File): String = when {
         file.isDirectory -> Document.MIME_TYPE_DIR
         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+    }
+
+    /**
+     * A running app can swap a folder for a link while it is being deleted or renamed, which would
+     * then happen where the link leads: not while the home's app runs.
+     */
+    private fun refuseWhileRunning(documentId: String) {
+        val appId = HomeDocuments.parse(documentId)?.first
+        if (SessionController.ui.value.state.appIdOrNull == appId) throw UnsupportedOperationException("$appId is running")
     }
 
     private fun home(appId: String): File = AppData.privateHome(context!!, appId)

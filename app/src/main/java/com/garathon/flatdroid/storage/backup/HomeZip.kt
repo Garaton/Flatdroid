@@ -6,6 +6,7 @@ import com.garathon.flatdroid.util.io.copySparse
 import com.garathon.flatdroid.util.io.copyWithProgress
 import com.garathon.flatdroid.util.io.writeAtomically
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -34,13 +35,20 @@ object HomeZip {
     fun write(parts: List<Part>, out: OutputStream, isLink: (File) -> Boolean, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
         val entries = mutableListOf<Pair<String, File>>()
         fun collect(file: File, relative: String, part: Part) {
-            for (child in file.listFiles().orEmpty().sortedBy { it.name }) {
+            // A folder the app closed (mode 000) is opened first, as when deleting; one that still can't be listed must not pass for empty.
+            if (!file.canRead() || !file.canExecute()) {
+                file.setReadable(true, true)
+                file.setExecutable(true, true)
+            }
+            val children = file.listFiles() ?: throw IOException("Could not read the folder $relative")
+            for (child in children.sortedBy { it.name }) {
                 val path = relative + child.name
                 if (path in part.exclude || isLink(child)) continue
                 if (child.isDirectory) {
                     entries += "${part.prefix}$path/" to child
                     collect(child, "$path/", part)
                 } else if (child.isFile) {
+                    if (!child.canRead()) child.setReadable(true, true)
                     entries += part.prefix + path to child
                 }
             }
@@ -79,8 +87,12 @@ object HomeZip {
         SKIP,
     }
 
-    /** [skipped]: entries that would have left the destination; [kept]: files already there that [Clash.SKIP] kept. */
-    data class Extracted(val files: Int, val skipped: Int, val kept: Int = 0)
+    /**
+     * [skipped]: entries that would have left the destination; [kept]: files already there that
+     * [Clash.SKIP] kept; [complete]: the zip ends as a zip does. One that was cut off, or a file that
+     * never was a zip, reads as a shorter or empty one without an error.
+     */
+    data class Extracted(val files: Int, val skipped: Int, val kept: Int = 0, val complete: Boolean = true)
 
     /**
      * A zip entry's name as a safe relative path ("a/b.txt"), or null for one that could leave
@@ -121,7 +133,9 @@ object HomeZip {
         var kept = 0
         var written = 0L
         var index = 0
-        ZipInputStream(input).use { zip ->
+        var complete = false
+        val tail = ZipTail(input)
+        ZipInputStream(tail).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (Thread.interrupted()) throw InterruptedException()
@@ -158,8 +172,52 @@ object HomeZip {
                 }
                 onEntry(index)
             }
+            complete = tail.endsAsZip()
         }
-        return Extracted(files, skipped, kept)
+        return Extracted(files, skipped, kept, complete)
+    }
+
+    /**
+     * Keeps the last bytes read of a zip, for the record every zip ends with (the "end of central
+     * directory"), which ZipInputStream never looks at.
+     */
+    private class ZipTail(input: InputStream) : FilterInputStream(input) {
+        private val ring = ByteArray(END_RECORD + MAX_COMMENT)
+        private var total = 0L
+
+        override fun read(): Int = super.read().also { if (it >= 0) keep(byteArrayOf(it.toByte()), 0, 1) }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) keep(b, off, it) }
+
+        private fun keep(from: ByteArray, off: Int, len: Int) {
+            var at = off + maxOf(0, len - ring.size)
+            total += at - off
+            while (at < off + len) {
+                val to = (total % ring.size).toInt()
+                val n = minOf(off + len - at, ring.size - to)
+                System.arraycopy(from, at, ring, to, n)
+                at += n
+                total += n
+            }
+        }
+
+        /** Reads what is left and says whether a whole end record is in it. */
+        fun endsAsZip(): Boolean {
+            val rest = ByteArray(8192)
+            while (read(rest, 0, rest.size) >= 0) if (Thread.interrupted()) throw InterruptedException()
+            val held = minOf(total, ring.size.toLong()).toInt()
+            fun at(i: Int): Int = ring[((total - held + i) % ring.size).toInt()].toInt() and 0xff
+            for (i in held - END_RECORD downTo 0) {
+                if (at(i) != 'P'.code || at(i + 1) != 'K'.code || at(i + 2) != 5 || at(i + 3) != 6) continue
+                if (i + END_RECORD + (at(i + 20) or (at(i + 21) shl 8)) <= held) return true
+            }
+            return false
+        }
+
+        private companion object {
+            const val END_RECORD = 22
+            const val MAX_COMMENT = 65535
+        }
     }
 
     private fun inside(file: File, basePath: String): Boolean = Confined.within(file, basePath)

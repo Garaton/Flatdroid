@@ -305,6 +305,9 @@ class StorageFlows(
      * after a stop; where Android won't keep it, the task still runs but can't continue.
      */
     private fun start(task: StorageTask, uris: List<Uri>) {
+        // Looked at before the picker too, but the app can have started since (a shortcut).
+        if (task.appId?.let(::runningApp) == true) return
+        if (task.allApps && SessionController.isBusy) return Toast.makeText(activity, R.string.storage_app_running, Toast.LENGTH_LONG).show()
         val kept = uris.all { uri ->
             val resolver = activity.contentResolver
             val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
