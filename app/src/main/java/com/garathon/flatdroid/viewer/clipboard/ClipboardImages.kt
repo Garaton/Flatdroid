@@ -78,7 +78,8 @@ class ClipboardImages(
         if (type !in ImageTypes.ALL) return
         val uri = current() ?: return
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return
-        val authority = uri.authority ?: return
+        // Android drops a user's number before it (`0@…`), so it is dropped here too.
+        val authority = uri.authority?.substringAfterLast('@') ?: return
         if (authority.startsWith("${context.packageName}.") && authority != ClipboardImageProvider.AUTHORITY) return
         try {
             val found = open(uri)?.use { asset ->

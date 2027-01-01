@@ -7,7 +7,6 @@ import com.garathon.flatdroid.flatpak.Keyfile
 import com.garathon.flatdroid.session.helpers.SessionBus
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.setup.AlpineSetup
-import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import com.garathon.flatdroid.util.io.Confined
 import com.garathon.flatdroid.util.io.readTextUpTo
@@ -118,14 +117,16 @@ class AlpinePrograms(
     private fun scan(db: File, world: File, apps: File): List<AlpineProgram> {
         val packages = runCatching { db.readTextUpTo(MAX_DB_BYTES)?.let(AlpinePackages::parseInstalled) }.getOrNull() ?: return emptyList()
         val allWorld = runCatching { world.readTextUpTo()?.let(AlpinePackages::parseWorld) }.getOrNull().orEmpty()
-        val wanted = allWorld - FLATDROID_PACKAGES
+        // Never listed: their desktop files are the helpers'.
+        val own = AlpineSetup.ownPackages(allWorld)
+        val wanted = allWorld - own
         if (wanted.isEmpty()) return emptyList()
         val owners = AlpinePackages.owners(packages)
         val byName = packages.associateBy { it.name }
         // A package the user added, else the one they added that was built from the same source.
         val bySource = wanted.mapNotNull { w -> byName[w]?.let { it.origin to w } }.toMap()
         fun added(owner: String): String? = owner.takeIf { it in wanted }
-            ?: owner.takeIf { it !in FLATDROID_PACKAGES }?.let { byName[it]?.origin }?.let(bySource::get)
+            ?: owner.takeIf { it !in own }?.let { byName[it]?.origin }?.let(bySource::get)
         val names = apps.list { _, name -> name.endsWith(DESKTOP) }.orEmpty().sorted()
         val programs = names.mapNotNull { name ->
             val owner = owners["$APPLICATIONS/$name"] ?: return@mapNotNull null
@@ -260,24 +261,19 @@ class AlpinePrograms(
         /** Links followed for one path, as the kernel's limit (ELOOP after 40). */
         private const val MAX_LINKS = 40
 
-        /**
-         * Flatdroid's own packages as Alpine's world names them, never listed (their desktop files are
-         * the helpers'): setup's (and those earlier setups added by name), and each group's virtual
-         * package. A group's package the user also added by name is in the world under its own name,
-         * so it is the user's.
-         */
-        val FLATDROID_PACKAGES: Set<String> =
-            (AlpineSetup.PACKAGES + AlpineSetup.FORMER_PACKAGES + PackageGroup.entries.map { it.virtualName } + AlpineSetup.CURSORS_VIRTUAL).toSet()
-
         /** The packages the user added to the Alpine at [rootfs]: its world without Flatdroid's own (Alpine's own base packages are among them, which a fresh Alpine has anyway); empty when it can't be read. */
         fun userPackages(rootfs: File): List<String> = userPackages(worldOf(rootfs))
 
         /** Of [world]'s names, the packages the user added ([userPackages]). */
-        fun userPackages(world: Set<String>): List<String> = world.filter { it !in FLATDROID_PACKAGES && AlpinePackages.isPackageName(it) }
+        fun userPackages(world: Set<String>): List<String> = (world - AlpineSetup.ownPackages(world)).filter(AlpinePackages::isPackageName)
 
         /** The names in the world file of the Alpine at [rootfs], without versions; empty when it can't be read. */
         fun worldOf(rootfs: File): Set<String> =
             runCatching { File(rootfs, AlpinePackages.WORLD).readTextUpTo()?.let(AlpinePackages::parseWorld) }.getOrNull().orEmpty()
+
+        /** What each package of [names] in the Alpine at [rootfs] depends on ([AlpinePackages.depends]); empty when it can't be read. */
+        fun dependsOf(rootfs: File, names: Set<String>): Map<String, Set<String>> =
+            runCatching { File(rootfs, AlpinePackages.INSTALLED_DB).useLines { AlpinePackages.depends(names, it) } }.getOrNull().orEmpty()
 
         /** The programs in [rootfs] as the app reads it: Alpine's links are guest paths, so a link counts as there. */
         fun of(rootfs: File) = AlpinePrograms(

@@ -164,13 +164,13 @@ data class UserSettings(
     /** A Wayland session needs wayvnc: only for the external viewer ([com.garathon.flatdroid.setup.PackageGroup.VNC]). */
     val wayvnc: Boolean get() = externalViewer
 
+    /** The profiler's button is in the viewer's bar. */
+    val showsProfiler: Boolean get() = profiler
+
     /**
      * The frame rate a session gets on a display refreshing at most [fastestRefresh] times a second:
      * no faster than it shows (settings can come from another device). The developer setting isn't limited.
      */
-    /** The profiler's button is in the viewer's bar. */
-    val showsProfiler: Boolean get() = profiler
-
     fun frameRateFor(fastestRefresh: Int): Int =
         customFrameRate ?: minOf(chosenFrameRate, fastestRefresh).coerceAtLeast(1)
 

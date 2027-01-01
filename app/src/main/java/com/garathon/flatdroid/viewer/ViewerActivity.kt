@@ -626,8 +626,13 @@ class ViewerActivity : ComponentActivity() {
     }
 
     /** The app pastes: Android's clipboard is read now, and only now. */
-    private fun androidClipboardText(): String? =
+    private fun androidClipboardText(): String? = try {
         clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+    } catch (e: RuntimeException) {
+        // A clip can be an address, read from the app that copied it: what that app throws arrives here.
+        DebugLog.w { "Viewer: Android's clipboard: $e" }
+        null
+    }
 
     /** The app pastes an image: the address of Android's, read now, and only now; null if the clip is no image. */
     private fun androidClipboardImage(): Uri? {

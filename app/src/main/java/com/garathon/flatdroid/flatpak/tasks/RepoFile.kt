@@ -55,8 +55,11 @@ internal data class RepoFile(val url: String, val checksum: String) {
                 try {
                     // Raw deflate needs a byte after its end.
                     InflaterInputStream(SequenceInputStream(input, ByteArrayInputStream(ByteArray(1))), inflater, BUFFER_BYTES).use { from ->
-                        DigestOutputStream(FileOutputStream(unpacking), digest).use { to ->
+                        val file = FileOutputStream(unpacking)
+                        DigestOutputStream(file, digest).use { to ->
                             from.copyWithProgress(to) { if (it > size) throw IOException("$checksum is larger than it says") }
+                            // On the disk before it has its name: after a power cut OSTree would take a cut-off file for the whole one.
+                            file.fd.sync()
                         }
                     }
                 } finally {

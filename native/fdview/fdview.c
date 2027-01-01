@@ -23,9 +23,11 @@
 
 #define FN(name) Java_com_garathon_flatdroid_viewer_frames_NativeFrames_##name
 #define BYTES_PER_PIXEL 4
-/* Android's HAL_PIXEL_FORMAT_BGRA_8888: a compositor's XRGB8888 frame as it is in memory. The
- * layer is opaque, so the unused byte is never read as alpha. */
-#define FORMAT_BGRA_8888 5
+/* The window's buffers, whatever the frame's own order: every device has this format. BGRA, which
+ * would take a compositor's XRGB8888 frame as it is, isn't among those an app is promised, and a
+ * device can show it with blue and red swapped. Swapping costs hardly more than copying (2.3 to
+ * 2.4 against 2.2 ms for a full 720x1440 frame on a Cortex-A53). */
+#define WINDOW_FORMAT AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM
 
 #define INPUT_SIZE (256 * 1024)
 
@@ -42,8 +44,7 @@ struct frame {
     uint8_t *pixels; /* width x height, no padding */
     size_t mapped; /* the pixels' size when they are a shared mapping ([share]); 0 when allocated */
     int width, height;
-    int format; /* the window's buffers' format: RGBX, or BGRA for a shared XRGB8888 frame */
-    int window_format; /* the format its buffers were set to */
+    int bgra; /* the pixels are a shared XRGB8888 frame's: blue first */
     ANativeWindow *window;
     int window_width, window_height; /* the size its buffers were set to */
     /* The connection's reading (one reading thread): few system calls for many small rows. Each connection has its own frame, so a reader still unwinding from the last one can't share it. */
@@ -128,10 +129,10 @@ static void release_pixels(struct frame *f) {
 
 /*
  * The frame's pixels become [pixels] ([mapped] bytes of shared memory, or 0 when allocated) of a
- * new size and format. Under [posting]: a post on the main thread (a new surface shows the whole
+ * new size and order of colors. Under [posting]: a post on the main thread (a new surface shows the whole
  * frame) may be copying from the old pixels, whose size its copy follows.
  */
-static void swap_pixels(struct frame *f, uint8_t *pixels, size_t mapped, int width, int height, int format) {
+static void swap_pixels(struct frame *f, uint8_t *pixels, size_t mapped, int width, int height, int bgra) {
     pthread_mutex_lock(&f->posting);
     pthread_mutex_lock(&f->lock);
     release_pixels(f);
@@ -139,7 +140,7 @@ static void swap_pixels(struct frame *f, uint8_t *pixels, size_t mapped, int wid
     f->mapped = mapped;
     f->width = width;
     f->height = height;
-    f->format = format;
+    f->bgra = bgra;
     pthread_mutex_unlock(&f->lock);
     pthread_mutex_unlock(&f->posting);
 }
@@ -161,7 +162,7 @@ JNIEXPORT jboolean JNICALL FN(resize)(JNIEnv *env, jclass cls, jlong handle, jin
     struct frame *f = FRAME(handle);
     uint8_t *pixels = calloc((size_t)width * (size_t)height, BYTES_PER_PIXEL);
     if (pixels == NULL) return JNI_FALSE;
-    swap_pixels(f, pixels, 0, width, height, AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
+    swap_pixels(f, pixels, 0, width, height, 0);
     return JNI_TRUE;
 }
 
@@ -192,7 +193,7 @@ JNIEXPORT jint JNICALL FN(share)(JNIEnv *env, jclass cls, jlong handle, jint wid
         close(fd);
         return -1;
     }
-    swap_pixels(f, pixels, size, width, height, bgra ? FORMAT_BGRA_8888 : AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
+    swap_pixels(f, pixels, size, width, height, bgra);
     return fd;
 }
 
@@ -279,10 +280,20 @@ JNIEXPORT jboolean JNICALL FN(attach)(JNIEnv *env, jclass cls, jlong handle, job
     pthread_mutex_lock(&f->lock);
     ANativeWindow *old = f->window;
     f->window = window;
-    f->window_width = f->window_height = f->window_format = 0;
+    f->window_width = f->window_height = 0;
     pthread_mutex_unlock(&f->lock);
     if (old != NULL) ANativeWindow_release(old); /* a post still holding it keeps its own reference */
     return surface == NULL || window != NULL;
+}
+
+/* A row of XRGB8888 pixels ([bytes] long, blue first) as RGBX: a loop the compiler makes vector code of. */
+static void copy_swapped(uint8_t *to, const uint8_t *from, size_t bytes) {
+    const uint32_t *s = (const uint32_t *)from;
+    uint32_t *d = (uint32_t *)to;
+    for (size_t i = 0; i < bytes / BYTES_PER_PIXEL; i++) {
+        uint32_t p = s[i]; /* little-endian: 0xXXRRGGBB */
+        d[i] = 0xff000000u | (p & 0x0000ff00u) | ((p >> 16) & 0xffu) | ((p & 0xffu) << 16);
+    }
 }
 
 /*
@@ -300,10 +311,9 @@ JNIEXPORT void JNICALL FN(post)(JNIEnv *env, jclass cls, jlong handle, jint left
     int resized = 0;
     if (window != NULL) {
         ANativeWindow_acquire(window);
-        resized = f->width != f->window_width || f->height != f->window_height || f->format != f->window_format;
+        resized = f->width != f->window_width || f->height != f->window_height;
         f->window_width = f->width;
         f->window_height = f->height;
-        f->window_format = f->format;
     }
     pthread_mutex_unlock(&f->lock);
     if (window == NULL || f->pixels == NULL) {
@@ -311,7 +321,7 @@ JNIEXPORT void JNICALL FN(post)(JNIEnv *env, jclass cls, jlong handle, jint left
         pthread_mutex_unlock(&f->posting);
         return;
     }
-    if (resized) ANativeWindow_setBuffersGeometry(window, f->width, f->height, f->format);
+    if (resized) ANativeWindow_setBuffersGeometry(window, f->width, f->height, WINDOW_FORMAT);
     if (left < 0) left = 0;
     if (top < 0) top = 0;
     if (right > f->width) right = f->width;
@@ -325,7 +335,10 @@ JNIEXPORT void JNICALL FN(post)(JNIEnv *env, jclass cls, jlong handle, jint left
             size_t row = (size_t)(dirty.right - dirty.left) * BYTES_PER_PIXEL;
             const uint8_t *s = f->pixels + (size_t)dirty.top * pitch + (size_t)dirty.left * BYTES_PER_PIXEL;
             uint8_t *d = (uint8_t *)out.bits + (size_t)dirty.top * out_pitch + (size_t)dirty.left * BYTES_PER_PIXEL;
-            for (int y = dirty.top; y < dirty.bottom; y++, s += pitch, d += out_pitch) memcpy(d, s, row);
+            for (int y = dirty.top; y < dirty.bottom; y++, s += pitch, d += out_pitch) {
+                if (f->bgra) copy_swapped(d, s, row);
+                else memcpy(d, s, row);
+            }
         }
         ANativeWindow_unlockAndPost(window);
     }

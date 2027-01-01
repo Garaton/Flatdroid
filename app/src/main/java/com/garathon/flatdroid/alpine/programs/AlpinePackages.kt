@@ -98,6 +98,23 @@ object AlpinePackages {
         return null
     }
 
+    /** What each package of [names] depends on, versions dropped, in apk's database ([INSTALLED_DB] as [lines]); without those not installed. */
+    fun depends(names: Set<String>, lines: Sequence<String>): Map<String, Set<String>> {
+        val found = HashMap<String, Set<String>>()
+        var current: String? = null
+        for (line in lines) {
+            when {
+                line.isEmpty() -> {
+                    current = null
+                    if (found.size == names.size) break
+                }
+                line.startsWith("P:") -> current = line.substring(2).takeIf { it in names }?.also { found[it] = emptySet() }
+                line.startsWith("D:") -> current?.let { name -> found[name] = line.substring(2).split(' ').filter { it.isNotEmpty() }.map(::withoutVersion).toSet() }
+            }
+        }
+        return found
+    }
+
     private val RELEASE = Regex("-r\\d+$")
 
     /** The names in the world file: each line's package, without its version or repository tag. */

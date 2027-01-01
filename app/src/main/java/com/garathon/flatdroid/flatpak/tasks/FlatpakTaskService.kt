@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.StatFs
+import android.system.ErrnoException
 import android.system.Os
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -74,7 +75,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.io.IOException
-import kotlin.concurrent.thread
 
 /** A file check's reinstall left packages over; they are in [PendingReinstall]. */
 private class ReinstallFailed(message: String) : IOException(message)
@@ -356,26 +356,14 @@ class FlatpakTaskService : Service() {
     private fun packageOf(deployment: File): String = deployment.parentFile!!.parentFile!!.parentFile!!.name
 
     /**
-     * Alpine's packages: upgraded, then setup's list and the groups added since ([PackageGroup])
-     * installed when one of them is missing (setup gained a package since this Alpine was set up). Whether one is missing is asked while the
-     * upgrade runs: `apk info` only reads the package database, which the upgrade replaces whole,
-     * and an upgrade removes none of them. A failure is only logged: Flatpak's update doesn't
-     * depend on it.
+     * Alpine's packages: upgraded, then brought to what this version of Flatdroid wants of them
+     * ([AlpineSetup.updateCommands], most often nothing). A failure is only logged: Flatpak's
+     * update doesn't depend on it, and the next one tries again.
      */
     private fun updateAlpine(env: AlpineEnvironment) {
         val cache = env.apkCacheDir.apply { mkdirs() }
-        val monospace = PackageGroup.ANDROID_MONOSPACE.isFile
-        val packages = AlpineSetup.updateList(env.installer.rootfs, monospace)
-        var allInstalled = false
-        val check = thread(name = "apk-info") {
-            allInstalled = runCatching { env.run(listOf("/sbin/apk", "info", "-e") + packages).exitCode == 0 }.getOrDefault(false)
-        }
         try {
-            for (args in listOf(listOf("upgrade")) + AlpineSetup.updateAdds(env.installer.rootfs, monospace)) {
-                if (args.first() == "add") {
-                    check.join()
-                    if (allInstalled) return
-                }
+            for (args in listOf(listOf("upgrade")) + AlpineSetup.updateCommands(env.installer.rootfs, PackageGroup.ANDROID_MONOSPACE.isFile)) {
                 val command = AlpineSetup.apkCommand(args)
                 FlatpakTasks.newCommand(getString(R.string.task_updating_alpine))
                 FlatpakTasks.log("$ ${command.joinToString(" ")}", status = false)
@@ -391,9 +379,6 @@ class FlatpakTaskService : Service() {
                 }
             }
         } finally {
-            // Stopped with the task (an interrupt stops its proot); already over otherwise.
-            check.interrupt()
-            check.join()
             AndroidTarFs.deleteTree(cache)
         }
     }
@@ -538,12 +523,13 @@ class FlatpakTaskService : Service() {
                 apk(env, listOf("add") + task.packages)
                 // The first Alpine program brings the cursor theme programs draw their pointer from.
                 if (!File(env.installer.rootfs, AlpineSetup.CURSORS_THEME_DIR).isDirectory) {
-                    apk(env, listOf("add", "--virtual", AlpineSetup.CURSORS_VIRTUAL, AlpineSetup.CURSORS))
+                    apk(env, AlpineSetup.addArgs(AlpineSetup.CURSORS_VIRTUAL, listOf(AlpineSetup.CURSORS)))
                 }
             }
             is FlatpakTask.AlpineRemove -> {
                 // Flatdroid's own aren't listed as programs; refused here too.
-                task.packages.firstOrNull { !AlpinePackages.isPackageName(it) || it in AlpinePrograms.FLATDROID_PACKAGES }?.let {
+                val own = AlpineSetup.ownPackages(AlpinePrograms.worldOf(env.installer.rootfs))
+                task.packages.firstOrNull { !AlpinePackages.isPackageName(it) || it in own }?.let {
                     throw IOException(getString(R.string.task_alpine_own_package, it))
                 }
                 apk(env, listOf("del") + task.packages)
@@ -1053,7 +1039,13 @@ class FlatpakTaskService : Service() {
             }
         }
         return try {
-            file.unpack(packed, File(env.flatpakDir, "repo")) { unpacked, mode -> Os.chmod(unpacked.path, mode) }
+            file.unpack(packed, File(env.flatpakDir, "repo")) { unpacked, mode ->
+                try {
+                    Os.chmod(unpacked.path, mode)
+                } catch (e: ErrnoException) {
+                    throw IOException(e)
+                }
+            }
         } catch (e: IOException) {
             // Flatpak downloads it as before.
             DebugLog.i { "Large file: $e" }

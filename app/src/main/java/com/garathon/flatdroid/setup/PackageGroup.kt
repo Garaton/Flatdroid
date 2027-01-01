@@ -7,7 +7,7 @@ import java.io.File
 /**
  * Alpine packages that setup leaves out, added the first time an app needs them (the user is asked
  * at that launch). A group counts as added when its [files] are in the rootfs, so an Alpine that
- * already has them needs nothing; from then on Alpine's updates keep it ([AlpineSetup.updateList]).
+ * already has them needs nothing; from then on Alpine's updates keep it ([AlpineSetup.updateCommands]).
  */
 enum class PackageGroup(
     private val packages: List<String>,
@@ -64,7 +64,7 @@ enum class PackageGroup(
     val virtualName: String get() = ".flatdroid-${name.lowercase()}"
 
     /** apk's arguments that add the group under [virtualName]. */
-    fun addArgs(androidMonospace: Boolean): List<String> = listOf("add", "--virtual", virtualName) + packages(androidMonospace)
+    fun addArgs(androidMonospace: Boolean): List<String> = AlpineSetup.addArgs(virtualName, packages(androidMonospace))
 
     /** Whether the group is in the Alpine at [rootfs]. */
     fun addedIn(rootfs: File): Boolean = files.all { File(rootfs, it).isFile }

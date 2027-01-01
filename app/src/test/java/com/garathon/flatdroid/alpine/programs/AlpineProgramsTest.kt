@@ -130,7 +130,7 @@ class AlpineProgramsTest {
         File(root, "etc/apk/world").appendText("foot\n")
         val ids = AlpinePrograms(root).list().map { it.id }
         assertTrue("alpine+foot" in ids)
-        assertFalse("foot" in AlpinePrograms.FLATDROID_PACKAGES)
+        assertFalse("foot" in com.garathon.flatdroid.setup.AlpineSetup.ownPackages(AlpinePrograms.worldOf(root)))
         // Its server mode is the same command with an argument added: not listed.
         assertFalse("alpine+foot-server" in ids)
         assertEquals(listOf("mousepad", "xeyes", "foot"), AlpinePrograms.userPackages(root).filter { it != "hidden-app" })
