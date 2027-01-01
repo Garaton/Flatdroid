@@ -1060,7 +1060,8 @@ class FlatpakLauncher(private val context: Context) {
             languageTags = if (security.shareLocale) context.resources.configuration.locales.toLanguageTags().split(',').filter { it.isNotBlank() } else emptyList(),
             audio = settings.audioAllowed(app?.metadata?.context?.sockets.orEmpty()),
             network = settings.networkAllowed(app?.metadata?.context?.shared.orEmpty()),
-            extraSyscalls = if (developerOptions) settings.blocksExtraSyscalls else security.extraSyscallFilter,
+            // Without developer options only what lowers protection goes back: the app's own filter stays on.
+            extraSyscalls = if (developerOptions) settings.blocksExtraSyscalls else security.extraSyscallFilter || settings.blockExtraSyscalls == true,
             limitDevices = security.limitDevices,
             reduceMotion = user?.reduceMotion == true,
             withoutBrowserSandbox = settings.withoutBrowserSandbox,

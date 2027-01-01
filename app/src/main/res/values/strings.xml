@@ -58,7 +58,7 @@
     <string name="security_share_locale">Share time zone and language</string>
     <string name="security_share_locale_hint">Apps may use Android\'s time zone, language and region formats. Off, they get UTC and English with generic formats, so they can\'t tell where you are or which language you use.</string>
     <string name="app_settings_home_android">Android home</string>
-    <string name="app_settings_home_android_hint">All of Android\'s shared storage is the home. Needs All files access. Hidden config and key files (.ssh, .config and the like) stay private to the app.</string>
+    <string name="app_settings_home_android_hint">All of Android\'s shared storage is the home. The app can read, change or delete all of it. Needs All files access. Hidden config and key files (.ssh, .config and the like) stay private to the app.</string>
     <string name="app_settings_sdcard_needs_access">Needs All files access, which is in Flatdroid\'s settings under Storage.</string>
     <string name="app_settings_force_x11_unavailable">Only for apps that ask for both Wayland and X11.</string>
     <string name="settings_interface_theme">Flatdroid theme</string>
@@ -474,7 +474,7 @@
     <string name="settings_audio_latency">Audio latency (ms)</string>
     <string name="settings_audio_latency_hint">%1$d to %2$d; clear the field for the default %3$d ms. Lower is more responsive but can crackle.</string>
     <string name="settings_developer_options">Developer options</string>
-    <string name="settings_developer_options_hint">Shows extra settings that Flatdroid manages itself or that are risky for most users. Off, the ones that lower protection go back to their defaults.</string>
+    <string name="settings_developer_options_hint">Shows settings that most people don\'t need. Off, they are hidden but keep your choices. Only the system call filters, Alpine safe launch and each app\'s device list go back to normal.</string>
 
     <string name="session_channel">Running app</string>
     <string name="session_checking_files">Checking: %1$s</string>
@@ -895,6 +895,7 @@
     <string name="security_change_later">You may change each setting yourself later.</string>
     <string name="security_hide_helpers">Hide helper processes</string>
     <string name="security_hide_helpers_hint">Blocks apps from opening the memory of Flatdroid\'s helpers through /proc. Helper processes started after the app aren\'t covered.</string>
+    <string name="security_extra_syscalls_hint">Refuses more of the kernel\'s calls that apps rarely need and attacks use.</string>
     <string name="security_permissions_from_metadata">Grant asked permissions</string>
     <string name="security_applies_to_default">Affects settings still at their default.</string>
     <string name="security_permissions_from_metadata_hint">If an app asks for permissions, they are granted by default. Otherwise you grant them yourself.</string>
@@ -938,7 +939,7 @@
     <string name="app_settings_browser_sandbox_hint">Pages crash in the browser\'s own sandbox here. Without it, a page can reach everything the app can.</string>
     <string name="app_settings_audio_requested_off">The app asks for sound; your security level keeps it off until you turn it on.</string>
     <string name="app_settings_clipboard">Clipboard</string>
-    <string name="app_settings_clipboard_hint">Copy and paste between the app and Android.</string>
+    <string name="app_settings_clipboard_hint">Copy and paste between the app and Android. The app can read what you copy in Android.</string>
     <string name="app_settings_notifications">Notifications</string>
     <string name="app_notifications_channel">App notifications</string>
     <string name="app_notifications_quiet_channel">App notifications, low urgency</string>

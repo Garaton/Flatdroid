@@ -70,8 +70,9 @@ data class UserSettings(
     val flatpakLanguages: String,
     /**
      * Shows settings Flatdroid normally manages itself (such as an Electron app's flags). Off, a
-     * developer setting keeps working, unless it lowers protection: those go back to their default
-     * (their value is kept for when developer options are on again).
+     * developer setting keeps working (the external viewer and shared key files too: whoever turned
+     * them on knows what they do), except a switched-off filter or Alpine safe launch and an app's
+     * whole /dev, which don't count then (their value is kept for when developer options are on again).
      */
     val developerOptions: Boolean = false,
     /**

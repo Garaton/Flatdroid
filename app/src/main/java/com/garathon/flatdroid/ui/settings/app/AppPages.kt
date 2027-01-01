@@ -61,6 +61,7 @@ import com.garathon.flatdroid.ui.settings.ScreenScaleRow
 import com.garathon.flatdroid.ui.settings.SettingsPageColumn
 import com.garathon.flatdroid.ui.settings.global.Stat
 import com.garathon.flatdroid.ui.settings.global.durationText
+import com.garathon.flatdroid.ui.settings.homeModeHint
 import com.garathon.flatdroid.ui.settings.homeModeNames
 import com.garathon.flatdroid.ui.storage.ConfirmDialog
 import com.garathon.flatdroid.ui.common.DropdownRow
@@ -325,12 +326,7 @@ fun AppHomePage(s: AppPageState) = SettingsPageColumn(R.string.app_page_home) {
             onSelect = { v -> s.editSettings { copy(homeModeChoice = v.takeIf { it != defaults.homeMode }) } },
             label = names::getValue,
             title = stringResource(R.string.app_page_home),
-            hint = when (mode) {
-                HomeMode.SHARED -> stringResource(R.string.app_settings_home_shared_hint, s.env.sharedHome)
-                HomeMode.PRIVATE -> stringResource(R.string.app_settings_home_private_hint)
-                HomeMode.TEMPORARY -> stringResource(R.string.app_settings_home_temporary_hint)
-                HomeMode.ANDROID -> stringResource(R.string.app_settings_home_android_hint)
-            },
+            hint = homeModeHint(mode, s.env.sharedHome),
             onReset = if (s.settings.homeModeChoice != null) ({ s.editSettings { copy(homeModeChoice = null) } }) else null,
             resettable = true,
         )
