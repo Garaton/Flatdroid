@@ -90,7 +90,8 @@ class FieldSync {
         private set
     val asked: Boolean get() = asks > 0
     /** The app told its state as it took the tap or key: it has taken it. */
-    private var took = false
+    var took = false
+        private set
     /** The keyboard edited meanwhile (on an empty copy): the app's answer tells its state. */
     private var edited = false
     /** Keys went meanwhile (the keyboard deleting): the app takes them before it can be asked. */
@@ -187,7 +188,12 @@ class FieldSync {
             // its answer tells. Another app telling where a tap went is taken.
             if (before?.sameAs(state) == false && press != Press.SELECT && !keyed) return Verdict.ADOPT
             if (!asked) took = true
-            return if ((press == Press.MOVE || keyed) && !asked) Verdict.ASK else Verdict.LATE
+            return when {
+                // Told as the question was on its way: GTK leaves one unanswered that is older than what it last told.
+                asked && asks < MAX_CROSSED -> Verdict.ASK
+                (press == Press.MOVE || keyed) && !asked -> Verdict.ASK
+                else -> Verdict.LATE
+            }
         }
         // In a field that was empty before the tap, a report equal to the copy can only be its state.
         if (edited) return if (late && !(inSync && before?.text?.isEmpty() == true)) Verdict.LATE else Verdict.ADOPT
@@ -236,6 +242,8 @@ class FieldSync {
         const val STAYED_MS = 400L
         /** How long after an answer that may be early the app is asked again ([Verdict.ASK_AGAIN]). */
         const val ASK_AGAIN_MS = 300L
+        /** How often it is asked when its own reports cross the question. */
+        const val MAX_CROSSED = 3
         /** How long after typing on a new line the app is asked whether it has got there. */
         const val ASK_TYPED_MS = 150L
         /** An app that told its text this long after the last key has taken it, whatever it made of it. */

@@ -10,8 +10,12 @@ import com.garathon.flatdroid.util.ENV_NAME
  */
 object LaunchEnvironment {
     const val DISPLAY = ":1"
-    /** Xwayland's display in a Wayland session ([build]'s xwayland): the first, the helpers' X socket folder starts empty. */
+    /** Xwayland's display in a Wayland session ([build]'s xwayland): the first, unless another app has it ([onDisplay]). */
     const val XWAYLAND_DISPLAY = ":0"
+
+    /** [environment] with the X display the session got, [number], in place of the one [build] expected. */
+    fun onDisplay(environment: Map<String, String>, number: Int?): Map<String, String> =
+        if (number == null || environment["DISPLAY"].let { it != DISPLAY && it != XWAYLAND_DISPLAY }) environment else environment + ("DISPLAY" to ":$number")
 
     /**
      * [triplet] is e.g. `aarch64-linux-gnu`. [glDefault] is where GL.default is bound, under /usr

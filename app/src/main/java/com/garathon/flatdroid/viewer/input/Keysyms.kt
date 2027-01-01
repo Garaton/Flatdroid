@@ -41,6 +41,16 @@ object Keysyms {
 
     fun isModifier(keysym: Int) = keysym in MODIFIERS
 
+    /** Modifiers that only choose the character a key types. */
+    val FOR_CHARACTERS = setOf(SHIFT_L, SHIFT_R, CAPS_LOCK, NUM_LOCK)
+
+    fun isCharacter(keysym: Int) = keysym in 0x20..0xff || keysym >= UNICODE
+
+    private val ENDS_SELECTION = setOf(BACKSPACE, DELETE, RETURN, LEFT, UP, RIGHT, DOWN, HOME, END, PAGE_UP, PAGE_DOWN)
+
+    /** A key that isn't a character, after which nothing is selected: it replaces the selection or moves the cursor. */
+    fun endsSelection(keysym: Int) = keysym in ENDS_SELECTION
+
     /** A character beyond ASCII, outside a plain keymap: Xvnc adds such keys itself, and Flatdroid's Wayland keyboard grows its keymap for them. */
     fun outsideKeymap(keysym: Int) = keysym in 0xa0..0xff || keysym >= UNICODE
 
@@ -113,6 +123,32 @@ object Keysyms {
         in 0x20..0x7e, in 0xa0..0xff -> codePoint
         in 0..0x1f, in 0x7f..0x9f -> null
         else -> UNICODE or codePoint
+    }
+}
+
+/**
+ * What a key going down in the app may do to its selection ([FieldSync.Press]), from the modifiers
+ * down there, whoever pressed them: the extra keys row, a hardware keyboard, or a keyboard's editing
+ * command. UI thread.
+ */
+class KeyPresses {
+    private val modifiers = HashSet<Int>()
+    /** A modifier is down in the app: a click may select too. */
+    val modifierDown: Boolean get() = modifiers.isNotEmpty()
+
+    /**
+     * [keysym] goes [down] or up in the app. For one going down, what it may do: only a key that ends a
+     * selection, pressed without a modifier, surely leaves none. Others (Escape, F5) leave one that is
+     * there, which an app may not tell. Shift with a character types a capital.
+     */
+    fun key(down: Boolean, keysym: Int): FieldSync.Press {
+        if (Keysyms.isModifier(keysym)) {
+            if (down) modifiers += keysym else modifiers -= keysym
+            return FieldSync.Press.SELECT
+        }
+        val character = Keysyms.isCharacter(keysym)
+        val modified = modifiers.any { !character || it !in Keysyms.FOR_CHARACTERS }
+        return if (!modified && (character || Keysyms.endsSelection(keysym))) FieldSync.Press.MOVE else FieldSync.Press.SELECT
     }
 }
 

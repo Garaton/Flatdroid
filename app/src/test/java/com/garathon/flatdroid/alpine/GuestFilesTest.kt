@@ -115,12 +115,10 @@ class GuestFilesTest {
         assertTrue("<maximizedDecoration>none</maximizedDecoration>" in rc)
         assertFalse("serverDecoration" in rc)
         assertFalse("maximizedDecoration" in GuestFiles.labwcRc(titleBars = true))
-        // Every normal window is maximised; for an X11 app on Xwayland only the first.
-        assertTrue("<windowRule identifier=\"*\" type=\"normal\"><action name=\"Maximize\"/></windowRule>" in rc)
-        assertTrue(
-            "<windowRule identifier=\"*\" type=\"normal\" matchOnce=\"true\"><action name=\"Maximize\"/></windowRule>" in
-                GuestFiles.labwcRc(titleBars = false, firstWindowOnly = true),
-        )
+        // Every window but the ones named is maximised, also one without a type.
+        val rule = rc.lines().single { "<windowRule " in it }
+        assertTrue(rule.startsWith("<windowRule identifier=\"*\"><action name=\"If\"><query type=\"dialog\"/>"))
+        assertTrue(rule.endsWith("<else><action name=\"Maximize\"/></else></action></windowRule>"))
         // A window let go near the top is maximized from a finger's reach, never snapped to a corner.
         assertTrue("<snapping><range inner=\"${GuestFiles.SNAP_RANGE}\" outer=\"${GuestFiles.SNAP_RANGE}\"/><cornerRange>0</cornerRange></snapping>" in rc)
         // The empty desktop only brings minimised windows back: no window list with its desktops, no default menu.

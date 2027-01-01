@@ -238,14 +238,25 @@ class WaylandFrames(
         }
     }
 
+    /** The next capture, in one write with the end of the frame before it. */
     private fun startFrame() {
         wanted = false
+        val done = ended
+        ended = 0
         frame = id()
-        send(WaylandWire.message(session, SESSION_CREATE_FRAME, frame))
-        send(WaylandWire.message(frame, FRAME_ATTACH_BUFFER, buffer))
-        if (fresh) send(WaylandWire.message(frame, FRAME_DAMAGE_BUFFER, 0, 0, bufferWidth, bufferHeight))
-        send(WaylandWire.message(frame, FRAME_CAPTURE))
+        send(
+            listOfNotNull(
+                if (done != 0) WaylandWire.message(done, FRAME_DESTROY) else null,
+                WaylandWire.message(session, SESSION_CREATE_FRAME, frame),
+                WaylandWire.message(frame, FRAME_ATTACH_BUFFER, buffer),
+                if (fresh) WaylandWire.message(frame, FRAME_DAMAGE_BUFFER, 0, 0, bufferWidth, bufferHeight) else null,
+                WaylandWire.message(frame, FRAME_CAPTURE),
+            ).reduce(ByteArray::plus),
+        )
     }
+
+    /** The frame that is ready, until [startFrame] ends it. */
+    private var ended = 0
 
     private fun frameEvent(event: WaylandWire.Event) {
         when (event.opcode) {
@@ -280,7 +291,7 @@ class WaylandFrames(
     }
 
     private fun ready() {
-        send(WaylandWire.message(frame, FRAME_DESTROY))
+        ended = frame
         frame = 0
         if (fresh) {
             fresh = false

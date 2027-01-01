@@ -172,8 +172,8 @@ data class LaunchPlan(
     val xwayland: Boolean = false,
     /**
      * An X11 app (only X11, or Force X11) on the Wayland session's Xwayland: the compositor maximises
-     * only its first window, and the viewer its later main windows, since the compositor takes an X11
-     * child window that says it is normal for a main one. Wayland apps have every normal window maximised.
+     * every normal window, and the viewer makes those with a parent small again, since the compositor
+     * takes an X11 child window that says it is normal for a main one. Wayland apps need only the first.
      */
     val xwaylandApp: Boolean = false,
     /** The session takes the Interface size: false for an app whose only window system is Xwayland. */

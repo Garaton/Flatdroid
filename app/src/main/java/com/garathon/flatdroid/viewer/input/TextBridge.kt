@@ -220,7 +220,7 @@ class TextBridge(
                 countsComposing = true
                 if (unsure) adopt(withoutComposing(field))
             }
-            FieldSync.Verdict.ASK -> askCursor()
+            FieldSync.Verdict.ASK -> askCursor(again = sync.asked)
             FieldSync.Verdict.ASK_AGAIN -> {
                 view.removeCallbacks(stayed)
                 view.postDelayed(askAgain, FieldSync.ASK_AGAIN_MS)
@@ -591,10 +591,13 @@ class TextBridge(
         report()
     }
 
+    /** The app told its text as it took the last tap, so that went into the text, not to a button or menu beside it. */
+    val tookPress: Boolean get() = !sync.unsure || sync.took
+
     /**
      * The app hasn't told where its cursor went (GTK 3 tells only when an edit comes): an empty
-     * edit asks it. It would replace a selection: only once none can be there (a lone tap, after
-     * the app took it, [ViewerView]).
+     * edit asks it. Only once nothing can be selected (a lone tap, after the app took it,
+     * [ViewerView]), as GTK 3's answer doesn't tell.
      */
     fun askCursor(again: Boolean = false) {
         if (!textKnown || !sync.unsure || sync.asked != again || composingStart() >= 0) return

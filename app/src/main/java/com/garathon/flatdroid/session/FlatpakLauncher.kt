@@ -36,6 +36,7 @@ import com.garathon.flatdroid.camera.CameraStreamer
 import com.garathon.flatdroid.camera.FrameStreamer
 import com.garathon.flatdroid.camera.ScreenStreamer
 import com.garathon.flatdroid.flatpak.integrity.AndroidLinkFs
+import com.garathon.flatdroid.launcher.LaunchEnvironment
 import com.garathon.flatdroid.session.helpers.PulseScript
 import com.garathon.flatdroid.session.bus.AndroidAppearance
 import com.garathon.flatdroid.session.bus.HostCommandBus
@@ -44,6 +45,7 @@ import com.garathon.flatdroid.session.bus.SessionPortal
 import com.garathon.flatdroid.session.helpers.SessionBus
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.session.helpers.WaylandVnc
+import com.garathon.flatdroid.session.helpers.XDisplays
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.storage.LowStorage
 import com.garathon.flatdroid.flatpak.integrity.FileIntegrity
@@ -396,7 +398,6 @@ class FlatpakLauncher(private val context: Context) {
         helpers.writeFiles(
             SessionHelpers.Files(
                 password, wayvncLogin = plan.wayland && externalViewer, titleBars = userSettings?.windowTitleBars ?: true,
-                firstWindowOnly = plan.xwaylandApp,
                 darkDecorations = isDarkTheme(userSettings),
                 pulseScript = if (audio) PulseScript.text(outputRate, microphone, micRate) else null,
                 busArgs = SessionBus.proxyArgs(
@@ -442,7 +443,7 @@ class FlatpakLauncher(private val context: Context) {
                     camera = portalNodes.isNotEmpty(), clipboard = settings.sharesClipboard, wayland = plan.wayland,
                     externalViewer = externalViewer, interfaceSize = if (plan.scales) settings.interfaceSize else 100,
                     memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = plan.terminal, glx = plan.glx,
-                    xwayland = plan.xwayland,
+                    xwayland = plan.xwayland, xDisplay = helpers.serverDisplay,
                 ),
                 audio,
                 Fdsec.Filter(extraSyscalls = security.extraSyscallFilter),
@@ -539,7 +540,7 @@ class FlatpakLauncher(private val context: Context) {
                 ).let { binds ->
                     if (hidden.isEmpty()) binds else binds.copy(hiddenProc = hidden, emptyDir = emptyDir.path)
                 }.let { binds -> AppPreload.withLibraries(binds, appPreloads, preloadList.path) },
-                environment = plan.environment + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) +
+                environment = LaunchEnvironment.onDisplay(plan.environment, XDisplays.offered(helpers.x11Dir)) + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) +
                     (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD], cameras = cameraBinds.isNotEmpty())),
             )
             plan = forSession(plan)

@@ -149,9 +149,7 @@ object GuestFiles {
 
     /**
      * labwc's configuration, as [openboxRc]'s: normal windows maximised, the same keys, no minimise
-     * button. With [firstWindowOnly] (an X11 app on Xwayland) only a normal window that opens when no
-     * other is: labwc takes an X11 window that has a parent but says it is normal (as many child
-     * windows do) for a main window, where Openbox takes it for a dialog. Without [titleBars] a maximised window has none, and one that isn't keeps them so it can be
+     * button. Without [titleBars] a maximised window has none, and one that isn't keeps them so it can be
      * moved and maximised again; apps are asked not to draw their own either way. Only
      * these key bindings. A tap on the empty desktop brings back minimised windows (apps can still
      * minimise themselves) and does nothing else: labwc's defaults open a menu
@@ -159,7 +157,10 @@ object GuestFiles {
      * "Go there...", which a tap before the app's window is up would open. Primary selection off:
      * only copies are a clipboard here, as with X11.
      */
-    fun labwcRc(titleBars: Boolean = true, firstWindowOnly: Boolean = false): String {
+    fun labwcRc(titleBars: Boolean = true): String {
+        // An X11 window may name several types, the one it means first (Qt: a dialog, or else normal), or none (old games):
+        // "normal" would match the first kind and miss the second, so what isn't maximised is named.
+        val small = SMALL_WINDOWS.joinToString("") { "<query type=\"$it\"/>" }
         fun none(button: String) = "<mousebind button=\"$button\" action=\"Press\"><action name=\"None\"/></mousebind>"
         // Focus brings a minimised window back.
         val restore = "<mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/>" +
@@ -177,11 +178,14 @@ object GuestFiles {
             |</keyboard>
             |<mouse><default/><context name="Root">$restore${none("Right")}${none("Middle")}</context></mouse>
             |<windowRules>
-            |<windowRule identifier="*" type="normal"${if (firstWindowOnly) " matchOnce=\"true\"" else ""}><action name="Maximize"/></windowRule>
+            |<windowRule identifier="*"><action name="If">$small<else><action name="Maximize"/></else></action></windowRule>
             |</windowRules>
             |</labwc_config>
             |""".trimMargin()
     }
+
+    /** The window types that Openbox, too, leaves at their size. A Wayland window is a dialog to labwc when it has a parent or a fixed size. */
+    private val SMALL_WINDOWS = listOf("dialog", "splash", "utility", "toolbar", "menu", "dock", "desktop", "notification")
 
     /**
      * How near an output's edge (pixels) a dragged window is let go to snap, the top one

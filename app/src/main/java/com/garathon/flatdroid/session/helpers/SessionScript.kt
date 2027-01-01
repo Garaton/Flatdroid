@@ -17,7 +17,6 @@ object SessionScript {
     const val VNC_PORT = 14400
     /** Flatdroid's own viewer connects to Xvnc here, in [GUEST_VNC_DIR] (private storage, mode 0600): no port, no password. */
     const val VNC_SOCKET = "vnc.sock"
-    const val X_SOCKET = "X1"
     /** Printed once every helper of the script has started. */
     const val DISPLAY_READY = "flatdroid: display ready"
 
@@ -51,18 +50,19 @@ object SessionScript {
      * nor sends its own. With [glx] (X11 only), Xvnc offers GLX. With [xwayland] (Wayland only),
      * labwc offers X11 through Xwayland ([XWAYLAND_WRAPPER]); without it the helpers' X socket
      * folder is a file ([com.garathon.flatdroid.session.SessionHelpers.start]) and there is none.
+     * [xDisplay] is Xvnc's display number ([XDisplays]).
      */
     fun command(
         geometry: String, frameRate: Int, sound: Boolean, resampler: Resampler, sessionBus: Boolean,
         camera: Boolean = false, clipboard: Boolean = true, wayland: Boolean = false, externalViewer: Boolean = false,
         interfaceSize: Int = 100, memfd: Boolean = true, terminal: Boolean = false, glx: Boolean = false,
-        xwayland: Boolean = false,
+        xwayland: Boolean = false, xDisplay: Int = 1,
     ): List<String> =
         listOf(
             "/bin/sh", GUEST_SCRIPT, geometry, VNC_PORT.toString(), frameRate.toString(),
             onOff(sound), resampler.pulseName, onOff(sessionBus), onOff(sessionBus && camera),
             onOff(clipboard), onOff(wayland), onOff(externalViewer), scale(interfaceSize),
-            onOff(memfd), onOff(wayland && terminal), onOff(!wayland && glx), onOff(wayland && xwayland),
+            onOff(memfd), onOff(wayland && terminal), onOff(!wayland && glx), onOff(wayland && xwayland), xDisplay.toString(),
         )
 
     /**
@@ -153,12 +153,13 @@ object SessionScript {
         |[ "${'$'}{14}" = on ] && glx_args=
         |# wlroots starts Xwayland when the first X client connects, through the wrapper ($GUEST_XWAYLAND).
         |if [ "${'$'}{15}" = on ]; then
-        |  rm -f /tmp/.X0-lock
+        |  rm -f /tmp/.X*-lock
         |  export WLR_XWAYLAND=$GUEST_XWAYLAND
         |fi
         |clipboard_args=
         |[ "${'$'}clipboard" = on ] || clipboard_args="-AcceptCutText=0 -SendCutText=0"
-        |rm -f /tmp/.X1-lock ${GuestPaths.X11_DIR}/$X_SOCKET ${GuestPaths.PULSE_DIR}/* $GUEST_VNC_DIR/$VNC_SOCKET 2>/dev/null
+        |x=${'$'}{16}
+        |rm -f "/tmp/.X${'$'}x-lock" "${GuestPaths.X11_DIR}/X${'$'}x" ${GuestPaths.PULSE_DIR}/* $GUEST_VNC_DIR/$VNC_SOCKET 2>/dev/null
         |
         |# Waits for the socket $1 of $2, which the display's process stands or falls with.
         |wait_socket() {
@@ -248,12 +249,12 @@ object SessionScript {
         |  fi
         |  # No parameters changeable through the VNC extension: any X client could otherwise turn the clipboard back on.
         |  # Only copies reach the viewer, not every selection (PRIMARY).
-        |  ${'$'}guard /usr/bin/Xvnc :1 -geometry "${'$'}geometry" -depth 24 ${'$'}listen -NeverShared -DisconnectClients=1 -FrameRate "${'$'}frame_rate" \
+        |  ${'$'}guard /usr/bin/Xvnc :${'$'}x -geometry "${'$'}geometry" -depth 24 ${'$'}listen -NeverShared -DisconnectClients=1 -FrameRate "${'$'}frame_rate" \
         |    -AllowOverride= -nolisten local -extension MIT-SHM ${'$'}glx_args -SendPrimary=0 ${'$'}clipboard_args &
         |  display=${'$'}!
-        |  wait_socket ${GuestPaths.X11_DIR}/$X_SOCKET Xvnc
+        |  wait_socket "${GuestPaths.X11_DIR}/X${'$'}x" Xvnc
         |
-        |  DISPLAY=:1 $NO_INTERNET /usr/bin/openbox &
+        |  DISPLAY=:${'$'}x $NO_INTERNET /usr/bin/openbox &
         |fi
         |if [ "${'$'}session_bus" = on ]; then
         |  i=0

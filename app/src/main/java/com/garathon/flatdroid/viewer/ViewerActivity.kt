@@ -6,6 +6,7 @@ import android.net.Uri
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -575,8 +576,6 @@ class ViewerActivity : ComponentActivity() {
     /** The session shares the clipboard ([SessionState.Running.shareClipboard]). */
     private var shareClipboard = false
     private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener { offerClipboard() }
-    /** When the clip the app copied was put on Android's clipboard: not offered back to it. */
-    private var ownClip = NO_CLIP
     /** When the clip last offered to the app was made, so it is offered once. */
     private var offeredClip = NO_CLIP
     /** The text the app copied last, while its copy is what it pastes: null once Android's text was offered since. */
@@ -599,8 +598,10 @@ class ViewerActivity : ComponentActivity() {
         val description = clipboard.primaryClipDescription ?: return
         val imageTypes = if (description.hasMimeType("text/*")) null
         else ImageTypes.offered((0 until description.mimeTypeCount).map(description::getMimeType)) ?: return
+        // The app's own copy, which it needn't be offered (another app's before it is).
+        if (description.extras?.getString(OWN_CLIP) == ViewerConnection.clipMark) return
         val made = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) description.timestamp else NO_CLIP
-        if (made != NO_CLIP && (made == ownClip || made == offeredClip)) return
+        if (made != NO_CLIP && made == offeredClip) return
         offeredClip = made
         appCopy = null
         ViewerConnection.announceClipboard(imageTypes)
@@ -645,25 +646,26 @@ class ViewerActivity : ComponentActivity() {
             return
         }
         try {
-            clipboard.setPrimaryClip(ClipData.newUri(contentResolver, appLabel, uri))
+            clipboard.setPrimaryClip(own(ClipData.newUri(contentResolver, appLabel, uri)))
         } catch (_: RuntimeException) {
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ownClip = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
     }
+
+    /** [clip], marked as this session's own copy. */
+    private fun own(clip: ClipData) = clip.apply { description.extras = PersistableBundle().apply { putString(OWN_CLIP, ViewerConnection.clipMark) } }
 
     private fun copiedInApp(text: String) {
         appCopy = text
         clipBeforeLostCopy = NO_CLIP
         try {
-            clipboard.setPrimaryClip(ClipData.newPlainText(appLabel, text))
+            clipboard.setPrimaryClip(own(ClipData.newPlainText(appLabel, text)))
         } catch (_: RuntimeException) {
             // Android takes about 1 MB at most through its clipboard.
             Toast.makeText(this, R.string.viewer_copy_too_large, Toast.LENGTH_LONG).show()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipBeforeLostCopy = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ownClip = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
     }
 
     override fun onDestroy() {
@@ -673,6 +675,8 @@ class ViewerActivity : ComponentActivity() {
 
     private companion object {
         const val NO_CLIP = -1L
+        /** Holds [ViewerConnection.clipMark] in the description of a clip the app copied. */
+        const val OWN_CLIP = "com.garathon.flatdroid.own"
 
         /** The profiler's view is saved through this, one write at a time. */
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

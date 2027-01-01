@@ -304,4 +304,20 @@ class FieldSyncTest {
         sync.letGo(State("wrod", 4), Press.MOVE)
         assertTrue(sync.known(State("wrod", 4), now = FieldSync.ANSWER_MS * 10))
     }
+
+    @Test
+    fun anAppsOwnReportThatCrossedTheQuestionAsksAgain() {
+        val sync = FieldSync()
+        sync.letGo(picked, Press.MOVE)
+        assertEquals(Verdict.ASK, sync.reportOf(picked, byOther = true))
+        sync.ask()
+        // GTK 4 tells its old place once more, and leaves the question unanswered.
+        assertEquals(Verdict.ASK, sync.reportOf(picked, byOther = true))
+        sync.ask()
+        assertEquals(Verdict.ADOPT, sync.reportOf(tapped))
+        // Not without end.
+        sync.letGo(picked, Press.MOVE)
+        repeat(FieldSync.MAX_CROSSED) { sync.ask() }
+        assertEquals(Verdict.LATE, sync.reportOf(picked, byOther = true))
+    }
 }

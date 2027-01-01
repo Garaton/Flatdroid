@@ -27,7 +27,7 @@ class SessionAudioTest {
     @Test
     fun helpersGetSoundAndResampler() {
         assertEquals(
-            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off"),
+            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off", "1"),
             SessionScript.command("1000x1400", 30, sound = true, Resampler.FAST, sessionBus = true, camera = true),
         )
         assertEquals(
@@ -83,7 +83,7 @@ class SessionAudioTest {
     fun aWaylandSessionStartsLabwcInsteadOfXvnc() {
         assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true)[10])
         // Xwayland is the last argument: frames straight from labwc need none of their own.
-        assertEquals(17, SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true).size)
+        assertEquals(18, SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true).size)
         val text = SessionScript.TEXT
         val lines = text.lines().map { it.trim() }
         assertTrue("wayland=${'$'}9" in lines)
@@ -167,7 +167,7 @@ class SessionAudioTest {
         val bus = lines.indexOfFirst { "/usr/bin/dbus-daemon" in it }
         val pulse = lines.indexOfFirst { "/usr/bin/pulseaudio " in it }
         val labwc = lines.indexOfFirst { "/usr/bin/labwc" in it }
-        val xvnc = lines.indexOfFirst { "Xvnc :1" in it }
+        val xvnc = lines.indexOfFirst { "/usr/bin/Xvnc " in it }
         val proxy = lines.indexOfFirst { "/usr/bin/xdg-dbus-proxy" in it }
         val ready = lines.indexOfFirst { it.startsWith("echo \"flatdroid: display ready") }
         assertTrue(bus in 0 until labwc && bus < xvnc && pulse in 0 until labwc && pulse < xvnc)
@@ -185,7 +185,7 @@ class SessionAudioTest {
             assertTrue(line, "/run/flatdroid/fdsec --no-inet -- /usr/bin/$helper" in line)
         }
         // Xvnc too, behind the filter chosen for the viewer (no internet sockets, or no connecting for an external viewer).
-        assertTrue(lines.single { "Xvnc :1" in it }.startsWith("${'$'}guard /usr/bin/Xvnc "))
+        assertTrue(lines.single { "/usr/bin/Xvnc " in it }.startsWith("${'$'}guard /usr/bin/Xvnc "))
     }
 
     @Test

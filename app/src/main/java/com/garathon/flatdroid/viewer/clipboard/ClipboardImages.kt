@@ -82,7 +82,8 @@ class ClipboardImages(
         if (authority.startsWith("${context.packageName}.") && authority != ClipboardImageProvider.AUTHORITY) return
         try {
             val found = open(uri)?.use { asset ->
-                if (asset.declaredLength > ImageTypes.MAX_BYTES) return
+                // The file's own size where the image's app doesn't say it (a pipe has none).
+                if (asset.length > ImageTypes.MAX_BYTES) return
                 asset.createInputStream().use { input ->
                     val head = ByteArray(ImageTypes.HEAD_BYTES)
                     val got = readFully(input, head)

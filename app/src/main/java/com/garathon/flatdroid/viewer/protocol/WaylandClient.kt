@@ -248,14 +248,12 @@ interface ImageClipboard {
  * - **How many windows are open:** the compositor's list of toplevels (`ext_foreign_toplevel_list_v1`)
  *   is followed, and [onWindows] gets the count once the windows already there were listed, then at
  *   each change. Windows are counted, not seen: one minimised or off screen counts.
- * - **An X11 app's main windows maximised and in front** ([maximizeNewWindows]: the app runs on
- *   Xwayland): a window that opens later with no parent (not one already open when this client
- *   connects) is maximised and activated through the compositor's window management
- *   (`zwlr_foreign_toplevel_manager_v1`). The compositor's rule maximises only the first window there,
- *   as it takes an X11 child window that says it is normal for a main one. A window with no parent
- *   that is a dialog or a splash screen is maximised too. Wayland apps keep the compositor's rule
- *   that maximises every normal window. When a window closes and leaves none active, the last
- *   active one is activated ([refocus]).
+ * - **An X11 app's windows as Openbox places them** ([maximizeNewWindows]: the app runs on
+ *   Xwayland): the compositor's rule maximises every normal window, and leaves dialogs and splash
+ *   screens alone. It takes a child window that says it is normal for a main one, so one with a
+ *   parent that opens later (not one already open when this client connects) is made small again
+ *   through the compositor's window management (`zwlr_foreign_toplevel_manager_v1`). When a window
+ *   closes and leaves none active, the last active one is activated ([refocus]).
  * - **Windows minimised while nobody looks** ([hidden]): through the same window management, every
  *   window not minimised already is, also one that opens meanwhile, and only those are restored when
  *   the viewer is back, the one that was active activated again. Apps that hear of it stop drawing
@@ -271,7 +269,7 @@ class WaylandClient(
     private val onWindows: ((Int) -> Unit)? = null,
     /** The text an app copied, read from the clipboard's offer (on a thread of its own). Null to leave copies alone. */
     private val onCopied: ((String) -> Unit)? = null,
-    /** An X11 app on Xwayland: its later main windows are maximised here, not by the compositor's rule. */
+    /** An X11 app on Xwayland: its child windows that say they are normal aren't left maximised. */
     private val maximizeNewWindows: Boolean = false,
     /** Images on the clipboard, both ways (with [text] only). Null for text only. */
     private val images: ImageClipboard? = null,
@@ -360,8 +358,8 @@ class WaylandClient(
     private var managerSync = 0
     /** The windows open when the manager was bound have been listed: later ones are new. */
     private var managerListed = false
-    /** The compositor's handles of the windows now open, and what it said of each. */
-    private val handles = HashMap<Int, Handle>()
+    /** The compositor's handles of the windows now open, in the order they opened, and what it said of each. */
+    private val handles = LinkedHashMap<Int, Handle>()
 
     private var inputMethodName = 0
     private var inputMethod = 0
@@ -562,8 +560,8 @@ class WaylandClient(
      * Scrolls [down] and [right] steps (positive: the content moves up and left), at ([x], [y]) of a
      * [width]×[height] framebuffer.
      */
-    fun scroll(x: Int, y: Int, width: Int, height: Int, down: Int, right: Int) = input {
-        if (pointers == 0) return@input
+    fun scroll(x: Int, y: Int, width: Int, height: Int, down: Int, right: Int) = pointerInput {
+        if (pointers == 0) return@pointerInput
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         // Every time: the pointer may have moved since (a tap elsewhere), and the scroll goes where it is.
@@ -578,8 +576,8 @@ class WaylandClient(
      * The pointer at ([x], [y]) of a [width]×[height] output with RFB's [buttons] mask held (bits 0
      * to 2 the left, middle and right buttons, 3 to 6 a wheel notch up, down, left, right).
      */
-    fun pointer(buttons: Int, x: Int, y: Int, width: Int, height: Int) = input {
-        if (pointers == 0 || width <= 0 || height <= 0) return@input
+    fun pointer(buttons: Int, x: Int, y: Int, width: Int, height: Int) = pointerInput {
+        if (pointers == 0 || width <= 0 || height <= 0) return@pointerInput
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         send(WaylandWire.message(pointer, POINTER_MOTION_ABSOLUTE, time, x.coerceIn(0, width - 1), y.coerceIn(0, height - 1), width, height))
@@ -591,8 +589,8 @@ class WaylandClient(
      * view, X11 games through Xwayland) gets only relative motion; the compositor drops an absolute
      * move then, and sends no relative motion for one.
      */
-    fun pointerBy(buttons: Int, dx: Int, dy: Int) = input {
-        if (pointers == 0) return@input
+    fun pointerBy(buttons: Int, dx: Int, dy: Int) = pointerInput {
+        if (pointers == 0) return@pointerInput
         ensurePointer()
         val time = SystemClock.uptimeMillis().toInt()
         if (dx != 0 || dy != 0) send(WaylandWire.message(pointer, POINTER_MOTION, time, fixed(dx.toFloat()), fixed(dy.toFloat())))
@@ -620,6 +618,18 @@ class WaylandClient(
         pointerButtons = buttons
     }
 
+    /** [input] whose messages, up to the pointer's frame, go in one write: the compositor wakes once for them. */
+    private fun pointerInput(action: () -> Unit) = input {
+        val out = ByteArrayOutputStream()
+        batch = out
+        try {
+            action()
+        } finally {
+            batch = null
+        }
+        if (out.size() > 0) socket.outputStream.write(out.toByteArray())
+    }
+
     private fun ensurePointer() {
         if (pointer != 0) return
         pointer = id()
@@ -627,8 +637,8 @@ class WaylandClient(
     }
 
     /** The scroll stopped (the finger lifted without a fling, or the fling ended). */
-    fun scrollEnd() = input {
-        if (pointer == 0) return@input
+    fun scrollEnd() = pointerInput {
+        if (pointer == 0) return@pointerInput
         val time = SystemClock.uptimeMillis().toInt()
         send(WaylandWire.message(pointer, POINTER_AXIS_SOURCE, AXIS_SOURCE_FINGER))
         send(WaylandWire.message(pointer, POINTER_AXIS_STOP, time, AXIS_VERTICAL))
@@ -744,7 +754,14 @@ class WaylandClient(
             }
             event.target == unconfirmed?.check -> confirm()
             event.target == syncCallback -> bind()
-            event.target == managerSync && managerSync != 0 -> managerListed = true
+            event.target == managerSync && managerSync != 0 -> {
+                managerListed = true
+                // Left so by a connection that ended while the viewer was hidden. One the app minimised itself comes back too.
+                for ((id, handle) in handles) {
+                    if (!handle.minimized || handle.hiddenHere) continue
+                    if (viewerHidden) handle.hiddenHere = true else send(WaylandWire.message(id, HANDLE_UNSET_MINIMIZED))
+                }
+            }
             event.target == manager && manager != 0 && event.opcode == MANAGER_TOPLEVEL -> {
                 val handle = event.int()
                 if (handles.size >= MAX_WINDOWS) throw IOException("too many windows")
@@ -926,10 +943,10 @@ class WaylandClient(
             HANDLE_DONE -> {
                 if (maximizeNewWindows && handle.new && !handle.placed) {
                     handle.placed = true
-                    if (handle.parent == 0) {
-                        DebugLog.i("Wayland client: a new main window, maximised and activated")
-                        if (!handle.maximized && !handle.fullscreen) send(WaylandWire.message(event.target, HANDLE_SET_MAXIMIZED))
-                        send(WaylandWire.message(event.target, HANDLE_ACTIVATE, seat))
+                    // labwc's rule maximised it ([com.garathon.flatdroid.alpine.GuestFiles.labwcRc]), as it doesn't know that Openbox takes one with a parent and no type for a dialog.
+                    if (handle.parent != 0 && handle.maximized) {
+                        DebugLog.i("Wayland client: a window with a parent, not maximised")
+                        send(WaylandWire.message(event.target, HANDLE_UNSET_MAXIMIZED))
                     }
                 }
                 // Opened while nobody looks: minimised as the others are, and in front when the viewer is back.
@@ -1009,7 +1026,20 @@ class WaylandClient(
      */
     fun editText(deleteBefore: Int = 0, deleteAfter: Int = 0, commit: String? = null, preedit: String? = null) = input {
         if (inputMethod == 0) return@input
-        sendEdit(Edit(deleteBefore, deleteAfter, commit, preedit, methodActivations))
+        val field = methodActivations
+        // A message holds at most a few thousand bytes. Each part of a longer text is an edit of its
+        // own: the compositor can take one and ignore the next, which alone is then sent again.
+        // An empty text asks the app for its text field's state ([sendEdit]).
+        val parts = commit?.let { if (it.isEmpty()) listOf(it) else textParts(it) }.orEmpty()
+        val edits = if (parts.size < 2) listOf(Edit(deleteBefore, deleteAfter, commit, preedit, field))
+        else parts.mapIndexed { i, part ->
+            Edit(if (i == 0) deleteBefore else 0, if (i == 0) deleteAfter else 0, part, preedit.takeIf { i == parts.lastIndex }, field)
+        }
+        sendEdit(edits.first())
+        // Ahead of the input that came after this text, and only to the field it was for.
+        for (edit in edits.drop(1).asReversed()) {
+            heldInput.addFirst(Held(key = false) { if (inputMethod != 0 && methodActivations == edit.field) sendEdit(edit) })
+        }
     }
 
     /**
@@ -1021,18 +1051,19 @@ class WaylandClient(
         val out = ByteArrayOutputStream()
         batch = out
         try {
-            // A message holds at most a few thousand bytes: a long text goes in parts, each committed.
-            // An empty one is sent too: it asks the app for its text field's state.
-            val parts = edit.commit?.let { if (it.isEmpty()) listOf(it) else textParts(it) }.orEmpty()
             if (edit.deleteBefore > 0 || edit.deleteAfter > 0) {
                 // Committed on its own: Chromium drops a deletion that comes with the text replacing it
                 // (a picked suggestion was added after the word instead of replacing it).
                 send(WaylandWire.message(inputMethod, METHOD_DELETE_SURROUNDING_TEXT, edit.deleteBefore, edit.deleteAfter))
-                if (parts.isNotEmpty() || !edit.preedit.isNullOrEmpty()) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+                if (edit.commit != null || !edit.preedit.isNullOrEmpty()) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
             }
-            for ((i, part) in parts.withIndex()) {
-                send(WaylandWire.message(inputMethod, METHOD_COMMIT_STRING, part))
-                if (i < parts.lastIndex) send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+            if (edit.commit == "") {
+                // Asks for the field's state: GTK answers a change of the composing text, here to an empty one and back to
+                // none. Committing an empty text asks too, but replaces what is selected: a word was gone after Copy on a toolbar.
+                send(WaylandWire.message(inputMethod, METHOD_SET_PREEDIT_STRING, "", 0, 0))
+                send(WaylandWire.message(inputMethod, METHOD_COMMIT, methodDone))
+            } else if (edit.commit != null) {
+                send(WaylandWire.message(inputMethod, METHOD_COMMIT_STRING, edit.commit))
             }
             if (!edit.preedit.isNullOrEmpty()) {
                 val text = textParts(edit.preedit).first()
@@ -1269,7 +1300,7 @@ class WaylandClient(
         const val BUFFER = 64 * 1024
         /** No paste needs more; beyond these the other end is misbehaving. */
         const val MAX_FDS = 16
-        const val MAX_PASTES = 4
+        const val MAX_PASTES = 8
         const val MAX_ATTEMPTS = 3
         /** More windows than this are not counted: far past what any app needs, and a misbehaving one's. */
         const val MAX_WINDOWS = 4096
@@ -1370,7 +1401,7 @@ class WaylandClient(
         const val HANDLE_DONE = 5
         const val HANDLE_CLOSED = 6
         const val HANDLE_PARENT = 7
-        const val HANDLE_SET_MAXIMIZED = 0
+        const val HANDLE_UNSET_MAXIMIZED = 1
         const val HANDLE_SET_MINIMIZED = 2
         const val HANDLE_UNSET_MINIMIZED = 3
         const val HANDLE_ACTIVATE = 4

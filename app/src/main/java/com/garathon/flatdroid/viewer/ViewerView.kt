@@ -33,6 +33,7 @@ import com.garathon.flatdroid.util.debug.DebugMeter
 import com.garathon.flatdroid.viewer.frames.FrameDrawer
 import com.garathon.flatdroid.viewer.input.FieldSync
 import com.garathon.flatdroid.viewer.input.KeyInput
+import com.garathon.flatdroid.viewer.input.KeyPresses
 import com.garathon.flatdroid.viewer.input.Keysyms
 import com.garathon.flatdroid.viewer.input.MAX_TYPED
 import com.garathon.flatdroid.viewer.input.PointerOutput
@@ -61,11 +62,11 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     /** Key presses, with the extra keys row's latched Ctrl and Alt. */
     val keys: ViewerKeys = ViewerKeys(
         { down, keysym ->
-            if (down) keyToApp(keysym)
+            keyToApp(down, keysym)
             keyAsTyped(down, keysym)
         },
         { down, keysym ->
-            if (down) keyToApp(keysym)
+            keyToApp(down, keysym)
             connection.typed(down, keysym)
         },
     )
@@ -802,10 +803,12 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     /**
      * Something may be selected in the app (a hold or drag, a double tap, a mouse, keys with a
-     * modifier): an empty edit would replace it, so the cursor isn't asked for ([askCursor]). Over
-     * once the keyboard edits, which replaces a selection anyway.
+     * modifier), which GTK 3 doesn't tell: the cursor isn't asked for ([askCursor]), and the
+     * keyboard offers nothing. Over once the keyboard edits, which replaces a selection anyway.
      */
     private var selectionPossible = false
+    /** A modifier goes with the next click: one on the extra keys row, or a hardware keyboard's. */
+    private val modifiersOn: Boolean get() = keys.modifiersOn || keyPresses.modifierDown
     /** When the last tap was let go ([click]), and where (in the view) it went. */
     private var lastTapAt = 0L
     private var lastTapX = 0f
@@ -820,14 +823,16 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      */
     private fun followsTap(downAt: Long, x: Float, y: Float): Boolean {
         val gap = downAt - lastTapAt
-        return !keys.modifiersOn && gap >= DOUBLE_TAP_MIN_MS && gap <= ViewConfiguration.getDoubleTapTimeout() &&
+        return !modifiersOn && gap >= DOUBLE_TAP_MIN_MS && gap <= ViewConfiguration.getDoubleTapTimeout() &&
             hypot(x - lastTapX, y - lastTapY) <= ViewConfiguration.get(context).scaledDoubleTapSlop
     }
     /**
      * After a lone tap, the keyboard asks the app where its cursor went ([TextBridge.askCursor]),
-     * unless it did as the app took the tap. The tap let go of any selection.
+     * unless it did as the app took the tap. A tap in the text let go of any selection, one on a
+     * button or menu didn't.
      */
     private val askCursor = Runnable {
+        if (selectionPossible && bridge?.tookPress == false) return@Runnable
         selectionPossible = false
         bridge?.askCursor()
     }
@@ -846,11 +851,14 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         bridge?.letGo(tap, nextPress)
     }
 
-    /** A key goes down in the app ([pressToApp]); with a modifier it may select. */
-    private fun keyToApp(keysym: Int) {
-        val selects = keys.modifiersOn || Keysyms.isModifier(keysym)
-        if (selects) selectionPossible = true
-        nextPress = if (selects) FieldSync.Press.SELECT else FieldSync.Press.MOVE
+    private val keyPresses = KeyPresses()
+
+    /** A key goes [down] in the app ([pressToApp]) or up; with a modifier it may select. */
+    private fun keyToApp(down: Boolean, keysym: Int) {
+        val press = keyPresses.key(down, keysym)
+        if (!down) return
+        selectionPossible = press == FieldSync.Press.SELECT
+        nextPress = press
         pressToApp(tap = false)
         nextPress = FieldSync.Press.SELECT
     }
@@ -882,7 +890,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         val now = SystemClock.uptimeMillis()
         // The second or third tap of a double or triple tap selects in most apps.
         val again = button == 0 && touchAfterTap
-        val lone = button == 0 && !again && !keys.modifiersOn
+        val lone = button == 0 && !again && !modifiersOn
         // A finger's second tap lands apart from its first, further than apps let a double click's
         // clicks lie (GTK and Qt: 5 pixels): it goes where the first went, as Android's double tap does.
         val x = if (again) lastTapX else tapX
@@ -892,6 +900,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         lastTapY = y
         // A selection there before stays until the button is let go: the app is asked only after.
         val selectedBefore = selectionPossible || bridge?.selected == true
+        // An app that told the selection tells what the tap makes of it.
+        if (bridge?.selected == true) selectionPossible = false
         if (!lone) selectionPossible = true
         nextPress = if (!lone) FieldSync.Press.SELECT else if (selectedBefore) FieldSync.Press.MOVE_LATER else FieldSync.Press.MOVE
         touch(0, x, y)

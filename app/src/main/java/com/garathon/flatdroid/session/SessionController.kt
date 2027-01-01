@@ -48,7 +48,7 @@ sealed interface SessionState {
          * that fast ([com.garathon.flatdroid.viewer.DisplayRefresh]).
          */
         val frameRate: Int = UserSettings.DEFAULT_FRAME_RATE,
-        /** An X11 app on Xwayland: the viewer maximises its later main windows ([com.garathon.flatdroid.launcher.LaunchPlan.xwaylandApp]). */
+        /** An X11 app on Xwayland: the viewer makes its child windows small ([com.garathon.flatdroid.launcher.LaunchPlan.xwaylandApp]). */
         val maximizeNewWindows: Boolean = false,
         /** No window is open and the app was paused for it ([HiddenPause.windows]): the user may let it go on or stop it. */
         val noWindow: Boolean = false,

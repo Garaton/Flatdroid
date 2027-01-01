@@ -128,8 +128,8 @@ object ViewerConnection {
      * [waylandSocket]) a [WaylandClient] there also carries Android's text and images
      * ([ClipboardImages], kept in [context]'s cache), if [shareClipboard],
      * and keeps the output at [outputRefresh] (per second; null to leave it), and the frames come
-     * straight from the compositor there ([WaylandFrames]): [socketPath] is then only the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose later main windows
-     * the [WaylandClient] maximises. [appId]'s touch scroll speeds as last measured ([ScrollSpeed]) are
+     * straight from the compositor there ([WaylandFrames]): [socketPath] is then only the session's name. [maximizeNewWindows]: an X11 app on Xwayland, whose child windows
+     * the [WaylandClient] keeps small. [appId]'s touch scroll speeds as last measured ([ScrollSpeed]) are
      * read from its [ScrollFile]. [frameRate]: the session's frames a second, which the frames' surface
      * asks the display for (0 for none). Main thread.
      */
@@ -141,6 +141,7 @@ object ViewerConnection {
         if (path == socketPath && display != null) return
         close()
         path = socketPath
+        clipMark = java.util.UUID.randomUUID().toString()
         wayland = waylandSocket != null
         xwayland = wayland && maximizeNewWindows
         // Speeds kept in the cache before each app had its own file: dropped, learnt again.
@@ -172,18 +173,20 @@ object ViewerConnection {
         toolkitFrom = android.os.SystemClock.uptimeMillis() + TOOLKIT_FIRST_MS
         // The client a copy or a text field came through, so one from a connection already closed is dropped.
         var copiesFrom: WaylandClient? = null
+        val fields = Latest<TextField?>(main) { field -> if (copiesFrom != null && waylandClient === copiesFrom) sink?.textField(field) }
         val input = waylandSocket?.let { socket ->
             // The windows are counted for the app HiddenPause was attached to (every app, not only those that pause while hidden).
             WaylandClient(
                 socket, ::androidText.takeIf { shareClipboard }, outputRefresh?.let { it * 1000 }, cacheDir,
                 onWindows = HiddenPause::windows.takeIf { HiddenPause.attached },
                 maximizeNewWindows = maximizeNewWindows,
-                onCopied = { text: String -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboard(text) }; Unit }.takeIf { shareClipboard },
+                // Copies too only while the viewer shows: out of sight the app has nothing the user just copied.
+                onCopied = { text: String -> main.post { if (shown && copiesFrom != null && waylandClient === copiesFrom) sink?.clipboard(text) }; Unit }.takeIf { shareClipboard },
                 images = ClipboardImages(
                     context, ::androidImage,
-                    onCopied = { uri -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.clipboardImage(uri) } },
+                    onCopied = { uri -> main.post { if (shown && copiesFrom != null && waylandClient === copiesFrom) sink?.clipboardImage(uri) } },
                 ).takeIf { shareClipboard },
-                onTextField = { field -> main.post { if (copiesFrom != null && waylandClient === copiesFrom) sink?.textField(field) } },
+                onTextField = fields::give,
             ).apply { start() }
         }
         copiesFrom = input
@@ -238,9 +241,15 @@ object ViewerConnection {
                 override fun pointerMoved(x: Int, y: Int) {
                     pointerX = x
                     pointerY = y
-                    if (cursorHidden) main.post { if (direct === source) sink?.pointerLock(true) }
+                    if (cursorHidden) pointerMoves.give(source)
                 }
             })
+            // Closed before this thread got here, or another connection was opened meanwhile: that one stays.
+            if (waylandClient !== input) {
+                source.close()
+                native.close()
+                return
+            }
             direct = source
             cursorHidden = false
             cursorShown = false
@@ -282,14 +291,16 @@ object ViewerConnection {
             socket.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
             val tileSize = ViewerDebug.tileSize(cacheDir)
             native = if (tileSize == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) NativeFrames.open(socket, frameRate) else null
-            frames = native ?: TileFrames(tileSize ?: TileFrames.SIZE)
-            DebugLog.i { "Viewer: drawing through ${frames?.javaClass?.simpleName}" }
+            val drawer = native ?: TileFrames(tileSize ?: TileFrames.SIZE)
             val client = RfbClient(
                 socket.inputStream, socket.outputStream, rawMeter = ViewerDebug.rawMeter(),
                 copyRectMeter = ViewerDebug.copyRectMeter(), pixelSink = native,
             )
             client.connect()
             DebugLog.i { "Viewer: connected to ${client.name} (${client.framebuffer.width}x${client.framebuffer.height})" }
+            if (this.socket !== socket) throw EOFException()
+            frames = drawer
+            DebugLog.i { "Viewer: drawing through ${drawer.javaClass.simpleName}" }
             this.client = client
             display = client
             if (clipboardOffered) client.announceClipboard()
@@ -318,7 +329,7 @@ object ViewerConnection {
                     pointerX = x
                     pointerY = y
                     send { client.pointer(buttons, x, y) }
-                    if (cursorHidden) main.post { if (this@ViewerConnection.client === client) sink?.pointerLock(true) }
+                    if (cursorHidden) pointerMoves.give(client)
                 }
 
                 override fun cursorHidden(hidden: Boolean) = pointerShown(client, hidden)
@@ -335,14 +346,14 @@ object ViewerConnection {
                 }
 
                 override fun clipboard(text: String) {
-                    main.post { if (this@ViewerConnection.client === client) sink?.clipboard(text) }
+                    main.post { if (shown && this@ViewerConnection.client === client) sink?.clipboard(text) }
                 }
 
                 override fun clipboardRequested() {
                     // Android's clipboard is read on the main thread, and only now that an app pastes.
                     main.post {
                         if (this@ViewerConnection.client !== client) return@post
-                        val text = sink?.clipboardText().orEmpty()
+                        val text = visibleSink()?.clipboardText().orEmpty()
                         send { client.provideClipboard(text) }
                     }
                 }
@@ -368,6 +379,15 @@ object ViewerConnection {
         }
     }
 
+    /** The app moved its hidden pointer: it steers by it. */
+    private val pointerMoves = Latest<Display>(main) { from -> if (display === from && cursorHidden) sink?.pointerLock(true) }
+    private val pointerSteers = Latest<Pair<Display, Boolean>>(main) { (from, steers) ->
+        if (display === from) {
+            sink?.pointerHidden(steers)
+            if (!steers) sink?.pointerLock(false)
+        }
+    }
+
     /** [display]'s app hid its pointer or showed it (reading thread). */
     private fun pointerShown(display: Display, hidden: Boolean) {
         DebugLog.i { "Viewer: the app's pointer is ${if (hidden) "hidden" else "shown"}" }
@@ -377,11 +397,7 @@ object ViewerConnection {
         val steers = hidden && cursorShown
         if (cursorHidden == steers) return
         cursorHidden = steers
-        main.post {
-            if (this.display !== display) return@post
-            sink?.pointerHidden(steers)
-            if (!steers) sink?.pointerLock(false)
-        }
+        pointerSteers.give(display to steers)
     }
 
     private fun frameArrived(display: Display) {
@@ -885,6 +901,9 @@ object ViewerConnection {
 
     /** Android's clipboard has new text: announced (also to a connection still being made); read only when an app pastes. */
     @Volatile private var clipboardOffered = false
+    /** Marks what the app copies on Android's clipboard, which keeps it after the session: new with each connection, so the next app is offered it. */
+    var clipMark = ""
+        private set
     private var wayland = false
     /** An X11 app on Xwayland ([open]'s maximizeNewWindows). */
     private var xwayland = false
@@ -900,11 +919,14 @@ object ViewerConnection {
         client?.let { c -> send { c.announceClipboard() } }
     }
 
+    /** Who gives Android's clipboard to an app pasting: nobody while the viewer is out of sight. Main thread. */
+    private fun visibleSink(): ViewerSink? = sink?.takeIf { shown }
+
     /** Android's text for an app pasting, from [WaylandClient]'s thread (Android gives it on the main one). */
-    private fun androidText(): String? = onMain { sink?.clipboardText() }
+    private fun androidText(): String? = onMain { visibleSink()?.clipboardText() }
 
     /** The address of Android's image for an app pasting, from a paste's thread. */
-    private fun androidImage(): Uri? = onMain { sink?.clipboardImageUri() }
+    private fun androidImage(): Uri? = onMain { visibleSink()?.clipboardImageUri() }
 
     /** [read] on the main thread, waited for at most [CLIPBOARD_WAIT_MS]. */
     private fun <T> onMain(read: () -> T?): T? {
