@@ -42,11 +42,12 @@ class UserSettingsTest {
         store.save(UserSettings(GuestFiles.ALL_LANGUAGES))
         assertEquals(UserSettings(GuestFiles.ALL_LANGUAGES), store.load())
         val all = UserSettings(
-            "de;en", developerOptions = true, vncViewer = "com.gaurav.avnc", frameRate60 = true, customFrameRate = 45,
-            uncappedFrameRate = true, installGpuRuntimes = true, customAudioLatencyMs = 30,
+            "de;en", developerOptions = true, vncViewer = "com.gaurav.avnc", chosenFrameRate = 90, customFrameRate = 45,
+            installGpuRuntimes = true, customAudioLatencyMs = 30,
             lowLatencyAudio = true, highQualityAudio = true, sharedHome = "/storage/emulated/0/Download/Home", theme = InterfaceTheme.AMOLED,
             externalViewer = true, mobileData = MobileData.NEVER, appTime = AppTime.LAST_OPENED, cameraResolution = 480, cameraFrameRate = 15, screenScale = 25,
             appRendering = Rendering.GL, reduceMotion = true, alpineShellUser = AlpineShellUser.APP_USER,
+            profiler = true, profilerView = com.garathon.flatdroid.viewer.profiler.ProfilerView.GROUPS,
         )
         store.save(all)
         assertEquals(all, store.load())
@@ -65,9 +66,8 @@ class UserSettingsTest {
         val masks = FlatpakCommands.GPU_RUNTIME_PATTERNS.map { f + listOf("mask", it) }
         val remove = FlatpakCommands.uninstallMatching(FlatpakCommands.GPU_RUNTIME_PATTERNS)
         assertEquals(listOf(f + listOf("config", "--set", "languages", "fr;en")) + masks + listOf(remove), UserSettings("fr;en").commands())
-        // Allowed only with developer options on: each mask is added (harmless if present), then removed.
-        assertEquals(masks + listOf(remove), UserSettings("fr;en", installGpuRuntimes = true).commands().drop(1))
-        val allowed = UserSettings("fr;en", developerOptions = true, installGpuRuntimes = true).commands().drop(1)
+        // Allowed, with developer options off too: each mask is added (harmless if present), then removed.
+        val allowed = UserSettings("fr;en", installGpuRuntimes = true).commands().drop(1)
         assertEquals(FlatpakCommands.GPU_RUNTIME_PATTERNS.flatMap { listOf(f + listOf("mask", it), f + listOf("mask", "--remove", it)) }, allowed)
         assertTrue(FlatpakCommands.GPU_RUNTIME_PATTERNS.none { it.startsWith("org.freedesktop.Platform.GL.default") })
     }
@@ -108,10 +108,10 @@ class UserSettingsTest {
     }
 
     @Test
-    fun audioLatencyIs40UnlessTheDeveloperSettingIsOn() {
+    fun audioLatencyIs40UnlessTheDeveloperSettingIsSet() {
         assertEquals(40, UserSettings("en").audioLatencyMs)
-        assertEquals(40, UserSettings("en", customAudioLatencyMs = 20).audioLatencyMs)
-        assertEquals(20, UserSettings("en", developerOptions = true, customAudioLatencyMs = 20).audioLatencyMs)
+        // A tuning: it holds with developer options off too.
+        assertEquals(20, UserSettings("en", customAudioLatencyMs = 20).audioLatencyMs)
     }
 
     @Test
@@ -124,15 +124,30 @@ class UserSettingsTest {
     }
 
     @Test
-    fun frameRateIs30Unless60OrADeveloperSettingIsChosen() {
+    fun frameRateIsTheChosenOneUpToTheDisplaysUnlessTheDeveloperOneIsSet() {
         val base = UserSettings("en")
-        assertEquals(30, base.frameRate)
-        assertEquals(60, base.copy(frameRate60 = true).frameRate)
-        // Developer settings count only while developer options are on.
-        assertEquals(60, base.copy(frameRate60 = true, customFrameRate = 45).frameRate)
-        assertEquals(45, base.copy(frameRate60 = true, customFrameRate = 45, developerOptions = true).frameRate)
-        assertEquals(UserSettings.UNCAPPED_FRAME_RATE, base.copy(customFrameRate = 45, uncappedFrameRate = true, developerOptions = true).frameRate)
-        assertEquals(30, base.copy(uncappedFrameRate = true).frameRate)
+        assertEquals(30, base.frameRateFor(60))
+        assertEquals(120, base.copy(chosenFrameRate = 120).frameRateFor(120))
+        // Settings from a faster display: no faster than this one shows.
+        assertEquals(60, base.copy(chosenFrameRate = 120).frameRateFor(60))
+        // The developer rate holds with developer options off too, and isn't limited.
+        assertEquals(500, base.copy(chosenFrameRate = 60, customFrameRate = 500).frameRateFor(60))
+    }
+
+    @Test
+    fun theOld60FrameSwitchBecomesTheChosenRateAndUncappedIsDropped() {
+        val file = File(tmp.root, "settings.properties")
+        val store = UserSettingsStore(file)
+        file.writeText("flatpak.languages=en\nperformance.level=custom\nvnc.frameRate60=true\nvnc.frameRateUncapped=true\n")
+        val loaded = store.load()!!
+        assertEquals(60, loaded.chosenFrameRate)
+        store.save(loaded)
+        assertTrue("display.frameRate=60" in file.readText())
+        assertTrue("vnc.frameRate60" !in file.readText() && "Uncapped" !in file.readText())
+        file.writeText("flatpak.languages=en\nperformance.level=custom\n")
+        assertEquals(30, store.load()!!.chosenFrameRate)
+        file.writeText("flatpak.languages=en\nperformance.level=custom\ndisplay.frameRate=120\nvnc.frameRate60=true\n")
+        assertEquals(120, store.load()!!.chosenFrameRate)
     }
 
     @Test
@@ -149,7 +164,7 @@ class UserSettingsTest {
             assertTrue("security.level=${level.name.lowercase()}" in file.readText())
             assertFalse("security.limitDevices" in file.readText())
         }
-        val custom = SecurityLevel.HARDENED.settings.copy(defaultHomeMode = HomeMode.SHARED, shareLocale = true, shareClipboard = true)
+        val custom = SecurityLevel.HARDENED.settings.copy(defaultHomeMode = HomeMode.SHARED, shareLocale = true, shareClipboard = true, offerX11 = true)
         store.save(UserSettings("en", security = custom))
         assertNull(store.load()!!.securityLevel)
         assertEquals(custom, store.load()!!.security)
@@ -174,7 +189,7 @@ class UserSettingsTest {
         file.writeText("flatpak.languages=en\nperformance.level=battery\napps.interfaceSize=200\n")
         assertEquals(PerformanceLevel.BATTERY.settings, store.load()!!.performance)
         // One setting changed is Custom, kept as it is.
-        val custom = PerformanceLevel.QUALITY.settings.copy(frameRate60 = false)
+        val custom = PerformanceLevel.QUALITY.settings.copy(frameRate = 30)
         store.save(UserSettings("en").withPerformance(custom))
         assertNull(store.load()!!.performanceLevel)
         assertEquals(custom, store.load()!!.performance)

@@ -59,4 +59,43 @@ object Confined {
             runCatching { Os.close(fd) }
         }
     }
+
+    /**
+     * Writes [bytes] to a new file at [path] in [base], a folder an app can change while this runs:
+     * goes down through opened folders, making missing ones, and follows no link below [base]. False
+     * when something is there already or a link is in the way.
+     */
+    @SuppressLint("NewApi") // O_CLOEXEC, as above.
+    fun writeNew(base: File, path: String, bytes: ByteArray): Boolean {
+        val folderFlags = OsConstants.O_RDONLY or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK
+        val fileFlags = OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW
+        val names = path.split('/')
+        var folder = runCatching { held(Os.open(base.path, folderFlags, 0)) }.getOrNull() ?: return false
+        return try {
+            for (name in names.dropLast(1)) {
+                val next = "/proc/self/fd/${folder.fd}/$name"
+                runCatching { Os.mkdir(next, FOLDER_MODE) }
+                val opened = held(Os.open(next, folderFlags, 0))
+                folder.close()
+                folder = opened
+            }
+            val file = held(Os.open("/proc/self/fd/${folder.fd}/${names.last()}", fileFlags, FILE_MODE))
+            ParcelFileDescriptor.AutoCloseOutputStream(file).use { it.write(bytes) }
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { folder.close() }
+        }
+    }
+
+    /** [fd] as one whose number can be read; [fd] itself is closed. */
+    private fun held(fd: FileDescriptor): ParcelFileDescriptor = try {
+        ParcelFileDescriptor.dup(fd)
+    } finally {
+        runCatching { Os.close(fd) }
+    }
+
+    private const val FOLDER_MODE = 0b111_000_000
+    private const val FILE_MODE = 0b110_000_000
 }

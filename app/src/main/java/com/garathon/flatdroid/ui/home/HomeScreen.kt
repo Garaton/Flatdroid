@@ -1,7 +1,6 @@
 package com.garathon.flatdroid.ui.home
 
 import android.content.res.Configuration
-import androidx.compose.animation.Animatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -10,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -61,10 +63,12 @@ import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.session.SessionState
 import com.garathon.flatdroid.session.SessionUi
 import com.garathon.flatdroid.ui.common.FlatdroidIcon
+import com.garathon.flatdroid.ui.common.SearchHeader
 import com.garathon.flatdroid.ui.list.ListQuery
 import com.garathon.flatdroid.ui.list.ListSearchBar
 import com.garathon.flatdroid.ui.list.ScrollToTopOnNewOrder
 import com.garathon.flatdroid.ui.list.rememberListQuery
+import com.garathon.flatdroid.ui.list.rememberSearchText
 import com.garathon.flatdroid.ui.settings.global.durationText
 import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 import java.text.DateFormat
@@ -72,13 +76,14 @@ import java.util.Date
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.garathon.flatdroid.ui.theme.motion
 
 /** A row of the list and the pinned one: the same height, the divider not counted. */
 internal val ROW_HEIGHT = 64.dp
 
 /** How long the pinned row takes to come or go, and the list to fade in at start-up. */
 private const val PIN_MILLIS = 300
-private const val LIST_FADE_MILLIS = 700
+private const val LIST_FADE_MILLIS = 200
 /** A row of an app just stopped in place fades from the running row's color to the list's. */
 private const val ROW_FADE_MILLIS = 500
 /** How faint an app that can't start shows. */
@@ -89,7 +94,7 @@ private const val DISABLED_ALPHA = 0.6f
  * Settings: the list comes back where it was, with the same search and order.
  */
 @Stable
-class HomeListState(val list: LazyListState, private val queryState: MutableState<ListQuery>) {
+class HomeListState(val list: LazyListState, private val queryState: MutableState<ListQuery>, val searchText: MutableState<String>) {
     var query: ListQuery
         get() = queryState.value
         set(value) { queryState.value = value }
@@ -108,7 +113,8 @@ class HomeListState(val list: LazyListState, private val queryState: MutableStat
 fun rememberHomeListState(): HomeListState {
     val list = rememberLazyListState()
     val query = rememberListQuery(homeListSpec)
-    return remember(list, query) { HomeListState(list, query) }
+    val text = rememberSearchText(query)
+    return remember(list, query, text) { HomeListState(list, query, text) }
 }
 
 /**
@@ -174,6 +180,7 @@ fun HomeScreen(
     val lazy = listState.list
     val isRunning = runningState != null
     val pinned = remember { Animatable(if (isRunning) 1f else 0f) }
+    val pin = motion(tween<Float>(PIN_MILLIS))
     // The last app that started or ran: the pinned row still shows it while it shrinks away after a stop.
     var lastState by remember { mutableStateOf(runningState) }
     LaunchedEffect(runningState) { if (runningState != null) lastState = runningState }
@@ -209,27 +216,29 @@ fun HomeScreen(
             }
         } else {
             fadeRow = null
-            pinned.animateTo(target, tween(PIN_MILLIS))
+            pinned.animateTo(target, pin)
         }
     }
     // Shown while it has any height (it also stays drawn, as it was, while it shrinks away).
     val pinnedShown by remember { derivedStateOf { pinned.value > 0f } }
 
     Column(modifier.fillMaxSize()) {
-        if (landscape) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FlatdroidIcon(Modifier.padding(end = 12.dp))
-                ListSearchBar(homeListSpec, query, { listState.query = it }, Modifier.weight(1f), placeholder = R.string.home_search)
-                TopIcons(canInstall, canUpdate, onInstall, onUpdateAll, onSettings, onImportFiles, onImportZip)
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FlatdroidIcon(Modifier.padding(end = 12.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TopIcons(canInstall, canUpdate, onInstall, onUpdateAll, onSettings, onImportFiles, onImportZip)
-            }
-            ListSearchBar(homeListSpec, query, { listState.query = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), placeholder = R.string.home_search)
-        }
+        // Held sideways one row: the icon, the search and the actions.
+        SearchHeader(
+            landscape,
+            rowPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = if (landscape) 8.dp else 0.dp),
+            lead = { FlatdroidIcon(Modifier.padding(end = 12.dp)) },
+            title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, maxLines = 1) },
+            actions = { Row(verticalAlignment = Alignment.CenterVertically) { TopIcons(canInstall, canUpdate, onInstall, onUpdateAll, onSettings, onImportFiles, onImportZip) } },
+            search = {
+                ListSearchBar(
+                    homeListSpec, query, { listState.query = it },
+                    if (landscape) Modifier else Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    placeholder = R.string.home_search, text = listState.searchText,
+                )
+            },
+        )
+        HorizontalDivider()
         val pinnedNow = pinnedState
         if (pinnedShown && pinnedNow != null) {
             Box(
@@ -254,7 +263,7 @@ fun HomeScreen(
         // The list fades in the first time it is shown.
         val fadeIn = remember { !listState.shownOnce }
         LaunchedEffect(apps != null) { if (apps != null) listState.shownOnce = true }
-        val listAlpha by animateFloatAsState(if (apps != null || !fadeIn) 1f else 0f, tween(LIST_FADE_MILLIS), label = "list fade")
+        val listAlpha by animateFloatAsState(if (apps != null || !fadeIn) 1f else 0f, motion(tween(LIST_FADE_MILLIS)), label = "list fade")
         Box(modifier = Modifier.weight(1f).fillMaxWidth().alpha(listAlpha)) {
             when {
                 apps == null -> Unit
@@ -322,17 +331,20 @@ private fun AppRow(
     onLaunch: () -> Unit, onSettings: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val background = remember(app.id, fadeFromHighlight) { Animatable(if (fadeFromHighlight) colors.secondaryContainer else colors.surface) }
-    LaunchedEffect(app.id, fadeFromHighlight) { if (fadeFromHighlight) background.animateTo(colors.surface, tween(ROW_FADE_MILLIS)) }
+    // A share, not a color: the colors are the theme's at each draw (Android's dark mode changes them in place).
+    val highlight = remember(app.id, fadeFromHighlight) { Animatable(if (fadeFromHighlight) 1f else 0f) }
+    val fade = motion(tween<Float>(ROW_FADE_MILLIS))
+    LaunchedEffect(app.id, fadeFromHighlight) { if (fadeFromHighlight) highlight.animateTo(0f, fade) }
     Row(
-        modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT).background(background.value).clickable(enabled = enabled, onClick = onLaunch)
+        modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT)
+            .drawBehind { drawRect(lerp(colors.surface, colors.secondaryContainer, highlight.value)) }.clickable(enabled = enabled, onClick = onLaunch)
             .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Dimmed while the app can't start (another app or a task runs); the settings button stays as it is.
         val dim = if (enabled) 1f else DISABLED_ALPHA
-        AppIcon(app.icon, Modifier.size(48.dp).alpha(dim))
+        AppIcon(app.icon, Modifier.size(48.dp).alpha(dim), placeholder = true)
         Column(modifier = Modifier.weight(1f).alpha(dim)) {
             Text(app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(appSubtitle(app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

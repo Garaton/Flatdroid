@@ -12,7 +12,7 @@ class LaunchEnvironmentTest {
         assertEquals("/bin/sh", env["SHELL"])
         assertEquals("/home/user/.var/app/org.xfce.mousepad/config", env["XDG_CONFIG_HOME"])
         assertEquals("/home/user/.var/app/org.xfce.mousepad/.local/state", env["XDG_STATE_HOME"])
-        assertEquals("/app/share:/usr/share:/usr/share/runtime/share", env["XDG_DATA_DIRS"])
+        assertEquals("/app/share:/usr/share:/usr/share/runtime/share:/run/flatdroid/xdg", env["XDG_DATA_DIRS"])
         assertEquals("/app/etc/xdg:/etc/xdg:/run/flatdroid/xdg", env["XDG_CONFIG_DIRS"])
         assertFalse("QT_QPA_PLATFORMTHEME" in env)
         assertEquals("unix:/run/pulse/native", env["PULSE_SERVER"])
@@ -20,12 +20,27 @@ class LaunchEnvironmentTest {
         assertFalse("LIBGL_ALWAYS_SOFTWARE" in env)
         // Flutter apps draw in software: GTK3 gets no GL context from Xvnc.
         assertEquals("software", env["FLUTTER_LINUX_RENDERER"])
-        // Software rendering is the default: Qt Quick gets its backend, GTK 4 cairo.
+        // Software rendering is the default: Qt Quick gets its backend, GTK 4 cairo, GTK 3 no GL.
         assertEquals("software", env["QT_QUICK_BACKEND"])
         assertEquals("cairo", env["GSK_RENDERER"])
+        assertEquals("disable", env["GDK_GL"])
         // Python writes no byte code into the deployment, which safe launch would report.
         assertEquals("1", env["PYTHONDONTWRITEBYTECODE"])
-        assertEquals(32, env.size)
+        // QtWebEngine's renderers start without the Flatpak portal, which Flatdroid doesn't serve.
+        assertEquals("1", env["QTWEBENGINE_DISABLE_SANDBOX"])
+        // No system bus: libdbus warns instead of aborting a program that sends on it anyway.
+        assertEquals("0", env["DBUS_FATAL_WARNINGS"])
+        assertEquals(35, env.size)
+    }
+
+    @Test
+    fun theThemesFolderStaysWhenTheRuntimeOrTheUserSetsTheDataFolders() {
+        fun dataDirs(metadata: Map<String, String>, overrides: Map<String, String> = emptyMap()) =
+            LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", metadata, glDefault = null, overrides = overrides)["XDG_DATA_DIRS"]
+        val runtime = mapOf("XDG_DATA_DIRS" to "/app/share:/usr/share:/run/host/share")
+        assertEquals("/app/share:/usr/share:/run/host/share:/run/flatdroid/xdg", dataDirs(runtime))
+        assertEquals("/app/extra:/run/flatdroid/xdg", dataDirs(runtime, mapOf("XDG_DATA_DIRS" to "/app/extra:")))
+        assertEquals("/run/flatdroid/xdg", dataDirs(mapOf("XDG_DATA_DIRS" to "")))
     }
 
     @Test
@@ -48,6 +63,7 @@ class LaunchEnvironmentTest {
         val gl = LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", emptyMap(), glDefault = null, softwareRendering = false)
         assertEquals("gl", gl["GSK_RENDERER"])
         assertFalse("QT_QUICK_BACKEND" in gl)
+        assertFalse("GDK_GL" in gl)
         val software = LaunchEnvironment.build("org.xfce.mousepad", "aarch64-linux-gnu", emptyMap(), glDefault = null, softwareRendering = true)
         assertEquals("cairo", software["GSK_RENDERER"])
         assertEquals("software", software["QT_QUICK_BACKEND"])

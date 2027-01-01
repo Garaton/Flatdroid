@@ -4,7 +4,9 @@ import com.garathon.flatdroid.setup.ApkProgress
 
 /**
  * Follows `flatpak install/update/uninstall -y` output (not on a terminal): first a table of
- * what it will do (` 1.  <ID>  <branch>  <op>  <remote>  <size>`, tab-separated), then lines
+ * what it will do (` 1.  <ID>  <branch>  <op>  <remote>  <size>`, tab-separated; flatpak adds or
+ * leaves out columns, such as `<arch>` before the branch when it holds more than one
+ * architecture, so a row is read by what its words are, [tableRow]), then lines
  * such as `Installing 2/4… ███  45%  1.2 MB/s` while each one runs (`Installing… ███  45%` when
  * there is only one). Alpine's packages update as steps too ([ApkProgress]).
  */
@@ -30,6 +32,11 @@ class FlatpakProgress {
     var finishing = false
         private set
 
+    /** The current step goes on at [percent]. Never [Step.deploying]: Flatpak hasn't got to that. */
+    fun at(percent: Int) {
+        current = current?.copy(percent = percent.coerceIn(0, 99))
+    }
+
     /** Reads one output line; returns true if it was a progress line. */
     fun feed(line: String): Boolean {
         apkStep(line)?.let {
@@ -41,8 +48,8 @@ class FlatpakProgress {
             finishing = true
             return false
         }
-        TABLE_ROW.find(line)?.let { row ->
-            row.groupValues[1].toIntOrNull()?.let { refs[it] = "${row.groupValues[2]} ${row.groupValues[3]}" }
+        tableRow(line)?.let { (index, ref) ->
+            refs[index] = ref
             return false
         }
         val progress = PROGRESS.find(line) ?: return false
@@ -65,7 +72,27 @@ class FlatpakProgress {
     }
 
     companion object {
-        private val TABLE_ROW = Regex("""^\s*(\d+)\.\s+([A-Za-z0-9_.-]+)\s+(\S+)\s+[a-z]\b""")
+        private val ROW_NUMBER = Regex("""^(\d+)\.$""")
+        private val APP_ID = Regex("""^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$""")
+        /** The operation column: `i` install, `u` update, `r` uninstall. */
+        private val OPERATION = Regex("""^[a-z]$""")
+        private val ARCHES = setOf("aarch64", "x86_64", "arm", "i386")
+
+        /**
+         * A row of the table as its number and `<ID> <branch>` (the ID alone when no branch is
+         * shown): the ID is the first word that reads as one, the operation the first lone letter
+         * after it, and the branch the word before that unless it is an architecture. Whatever
+         * other columns flatpak shows (arch, status, size) are passed over; null for a line that
+         * isn't a row.
+         */
+        internal fun tableRow(line: String): Pair<Int, String>? {
+            val words = line.trim().split(Regex("""\s+"""))
+            val index = words.firstOrNull()?.let { ROW_NUMBER.find(it) }?.groupValues?.get(1)?.toIntOrNull() ?: return null
+            val id = words.indexOfFirst { APP_ID.matches(it) }.takeIf { it > 0 } ?: return null
+            val operation = (id + 1 until words.size).firstOrNull { OPERATION.matches(words[it]) } ?: return null
+            val branch = words.subList(id + 1, operation).lastOrNull()?.takeIf { it !in ARCHES }
+            return index to listOfNotNull(words[id], branch).joinToString(" ")
+        }
         private val PROGRESS = Regex("""^(\p{L}+)(?: (\d+)/(\d+))?…(?:.*?(\d+)%)?""")
         private val COMPLETE = Regex("""^(Changes|Installation|Uninstall) complete\.""")
 

@@ -1,12 +1,7 @@
 package com.garathon.flatdroid.ui.settings.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,19 +9,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.padding
 import com.garathon.flatdroid.ui.home.appSubtitle
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.flatpak.AppDetails
 import com.garathon.flatdroid.flatpak.InstalledApp
+import com.garathon.flatdroid.flatpak.WebEngine
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.settings.AppSettingsDraft
 import com.garathon.flatdroid.storage.sizes.AppStorage
-import com.garathon.flatdroid.ui.home.AppIcon
+import com.garathon.flatdroid.ui.home.AppTitle
 import com.garathon.flatdroid.ui.settings.AppPage
 import com.garathon.flatdroid.ui.settings.PermissionAnswer
 import com.garathon.flatdroid.ui.settings.SettingsDraftModel
@@ -45,8 +38,8 @@ import com.garathon.flatdroid.ui.theme.FlatdroidTheme
  * asked). [sharedHome] is the shared home as the user knows it; with access to all of shared
  * storage ([broadAccess]) an app can also get /sdcard. [storage] is null while measured;
  * [canChangeFiles] is false while the app runs or its files are copied; with [canUninstall] the
- * uninstall is offered (it waits in the queue behind whatever runs). [showsWebContent]: an Electron
- * app or a Chromium browser.
+ * uninstall is offered (it waits in the queue behind whatever runs). [webEngine]: how the app shows
+ * web content, if it does (null also while read).
  */
 class AppSettingsEnv(
     val app: InstalledApp,
@@ -56,7 +49,7 @@ class AppSettingsEnv(
     val canChangeFiles: Boolean,
     val canUninstall: Boolean,
     val developerOptions: Boolean,
-    val showsWebContent: Boolean,
+    val webEngine: WebEngine?,
     val hasCamera: Boolean,
     val cameraResolutions: Map<Int, List<AndroidCameras.Resolution>>,
     val onRequestMicrophone: () -> Unit,
@@ -74,6 +67,8 @@ class AppSettingsEnv(
     val onOpenHome: () -> Unit,
     /** The security level limits devices (an app asking for all devices gets the basic ones). */
     val limitDevices: Boolean,
+    /** An external VNC viewer is on: an X11 app's Standalone X server is on until the user sets it ([AppSettings.standaloneX]). */
+    val externalViewer: Boolean = false,
     /** Removes this app's Flatdroid settings file; the screen then closes. */
     val onResetFlatdroidSettings: () -> Unit,
     /** Nothing else runs, so the app's terminal can open ([onOpenTerminal]). */
@@ -131,16 +126,7 @@ fun AppSettingsScreen(
                 onSave = { toSave?.let(onSave) },
                 onDiscard = ::requestDiscard,
             ) {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    AppIcon(env.app.icon, Modifier.size(32.dp))
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(env.app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            appSubtitle(env.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                AppTitle(env.app.icon, env.app.name, appSubtitle(env.app))
             }
         },
     ) { shown ->
@@ -165,7 +151,7 @@ private fun AppSettingsScreenPreview() {
             env = AppSettingsEnv(
                 app = InstalledApp("org.xfce.mousepad", "Mousepad", null, null), details = null,
                 storage = AppStorage(9_000_000, 12_345_678, 4_096, 65_536), canChangeFiles = true, canUninstall = true,
-                developerOptions = true, showsWebContent = false, hasCamera = true,
+                developerOptions = true, webEngine = null, hasCamera = true,
                 cameraResolutions = mapOf(15 to listOf(AndroidCameras.Resolution(720)), 30 to listOf(AndroidCameras.Resolution(720))),
                 onRequestMicrophone = {}, onRequestCamera = {}, permissionAnswer = null, onPermissionHandled = {}, onUninstall = { _, _ -> }, onAddShortcut = {},
                 sharedHome = "Documents/Flatdroid", broadAccess = true, onStorage = {}, onOpenHome = {},

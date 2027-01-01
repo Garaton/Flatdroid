@@ -140,4 +140,44 @@ class ViewerKeysTest {
         keys.releaseAll()
         assertEquals(listOf(false to Keysyms.ALT_L), sent)
     }
+
+    @Test
+    fun theRowsModifiersAreOnWhileTheirKeyIsSent() {
+        val on = mutableListOf<Boolean>()
+        lateinit var keys: ViewerKeys
+        keys = ViewerKeys({ _, keysym -> if (keysym == 'a'.code) on += keys.modifiersOn })
+        keys.toggle(Keysyms.SHIFT_L)
+        keys.type("aa")
+        keys.hold(Keysyms.SHIFT_L)
+        keys.type("a")
+        keys.release(Keysyms.SHIFT_L, tapped = true)
+        // A hardware keyboard's own Shift isn't the row's.
+        keys.down(Keysyms.SHIFT_L)
+        keys.type("a")
+        assertEquals(listOf(true, true, false, false, true, true, false, false), on)
+    }
+
+    @Test
+    fun onlyAKeyThatEndsASelectionIsTakenToLeaveNone() {
+        val keys = KeyPresses()
+        fun press(vararg keysyms: Int): FieldSync.Press {
+            val last = keysyms.map { keys.key(true, it) }.last()
+            keysyms.reversed().forEach { keys.key(false, it) }
+            assertFalse(keys.modifierDown)
+            return last
+        }
+        // A hardware keyboard's Ctrl+A and Shift+Home, and a keyboard's Select all: pressed by no latch of the row.
+        assertEquals(FieldSync.Press.SELECT, press(Keysyms.CONTROL_L, 'a'.code))
+        assertEquals(FieldSync.Press.SELECT, press(Keysyms.SHIFT_R, Keysyms.HOME))
+        assertEquals(FieldSync.Press.SELECT, press(Keysyms.CONTROL_L, Keysyms.SHIFT_L, 'z'.code))
+        // What was selected from a menu stays.
+        assertEquals(FieldSync.Press.SELECT, press(Keysyms.ESCAPE))
+        assertEquals(FieldSync.Press.SELECT, press(Keysyms.F1))
+        assertEquals(FieldSync.Press.SELECT, press(Keysyms.SHIFT_L))
+        assertEquals(FieldSync.Press.MOVE, press(Keysyms.HOME))
+        assertEquals(FieldSync.Press.MOVE, press(Keysyms.BACKSPACE))
+        assertEquals(FieldSync.Press.MOVE, press('a'.code))
+        assertEquals(FieldSync.Press.MOVE, press(Keysyms.SHIFT_L, 'A'.code))
+        assertEquals(FieldSync.Press.MOVE, press(Keysyms.ofChar(0x3b1)!!))
+    }
 }

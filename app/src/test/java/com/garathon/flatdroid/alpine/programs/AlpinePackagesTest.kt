@@ -48,6 +48,8 @@ class AlpinePackagesTest {
         // Conflicts are left out, versions dropped.
         assertEquals(listOf("so:libc.musl-aarch64.so.1", "so:libgtk-3.so.0", "gtksourceview4"), mousepad.depends)
         assertEquals(listOf("cmd:mousepad"), mousepad.provides)
+        assertEquals("0.6.3-r0", mousepad.version)
+        assertNull(packages[1].version)
         assertEquals("mousepad", packages[1].origin)
         assertEquals("mousepad", AlpinePackages.owners(packages)["usr/share/applications/org.xfce.mousepad.desktop"])
     }

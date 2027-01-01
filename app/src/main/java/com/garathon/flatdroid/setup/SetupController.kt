@@ -2,6 +2,7 @@ package com.garathon.flatdroid.setup
 
 import android.content.Context
 import com.garathon.flatdroid.alpine.AlpineEnvironment
+import com.garathon.flatdroid.alpine.programs.AlpineChanges
 import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.launcher.electron.ElectronSwap
@@ -78,6 +79,7 @@ object SetupController {
         ),
         fs = AndroidTarFs,
         userPackages = userPackagesFile(context),
+        worldBeforeProgram = AlpineChanges.worldBeforeProgram(context),
     )
 
     /** The Alpine packages a reset noted for setup to add back. */

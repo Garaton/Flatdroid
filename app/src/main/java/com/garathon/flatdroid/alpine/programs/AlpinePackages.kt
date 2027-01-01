@@ -19,6 +19,8 @@ data class ApkPackage(
     val installedSize: Long = 0,
     /** The packages that, all installed, make apk install this one too (`i:`), versions dropped. */
     val installIf: List<String> = emptyList(),
+    /** Its version and Alpine's release of it (`V:`, e.g. `0.7.0-r0`); null if apk recorded none. */
+    val version: String? = null,
 )
 
 /**
@@ -52,10 +54,11 @@ object AlpinePackages {
         var provides = emptyList<String>()
         var size = 0L
         var installIf = emptyList<String>()
+        var version: String? = null
         fun flush() {
-            name?.let { packages += ApkPackage(it, origin ?: it, files.toList(), depends, provides, HashMap(checksums), size, installIf) }
+            name?.let { packages += ApkPackage(it, origin ?: it, files.toList(), depends, provides, HashMap(checksums), size, installIf, version) }
             name = null; origin = null; dir = ""; files.clear(); checksums.clear(); depends = emptyList(); provides = emptyList()
-            size = 0L; installIf = emptyList()
+            size = 0L; installIf = emptyList(); version = null
         }
         for (line in text.lineSequence()) {
             if (line.isEmpty()) { flush(); continue }
@@ -63,6 +66,7 @@ object AlpinePackages {
             val value = line.substring(2)
             when (line[0]) {
                 'P' -> name = value
+                'V' -> version = value.takeIf { it.isNotEmpty() }
                 'o' -> origin = value
                 'F' -> dir = value
                 'R' -> files += if (dir.isEmpty()) value else "$dir/$value"
@@ -92,6 +96,23 @@ object AlpinePackages {
             }
         }
         return null
+    }
+
+    /** What each package of [names] depends on, versions dropped, in apk's database ([INSTALLED_DB] as [lines]); without those not installed. */
+    fun depends(names: Set<String>, lines: Sequence<String>): Map<String, Set<String>> {
+        val found = HashMap<String, Set<String>>()
+        var current: String? = null
+        for (line in lines) {
+            when {
+                line.isEmpty() -> {
+                    current = null
+                    if (found.size == names.size) break
+                }
+                line.startsWith("P:") -> current = line.substring(2).takeIf { it in names }?.also { found[it] = emptySet() }
+                line.startsWith("D:") -> current?.let { name -> found[name] = line.substring(2).split(' ').filter { it.isNotEmpty() }.map(::withoutVersion).toSet() }
+            }
+        }
+        return found
     }
 
     private val RELEASE = Regex("-r\\d+$")

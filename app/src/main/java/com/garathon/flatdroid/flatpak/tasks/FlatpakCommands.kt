@@ -58,18 +58,16 @@ object FlatpakCommands {
 
     // Each ID must pass InstalledApps.isFlatpakId, so it can't be read as an option.
     fun install(ids: List<String>) = listOf(FLATPAK, "--user", "install", "-y", "flathub") + ids.map(::checked)
-    fun uninstall(id: String) = uninstall(listOf(id))
-    /** Several apps in one transaction. */
-    fun uninstall(ids: List<String>) = listOf(FLATPAK, "--user", "uninstall", "-y") + ids.map(::checked)
 
     /**
-     * Apps and [runtimes] (branches of this architecture) in one transaction, without the refs
+     * [apps] and [runtimes] (branches of this architecture) in one transaction, without the refs
      * Flatpak would add as related: those of a runtime include extensions other runtimes still use
      * (a runtime's `autodelete` codecs went with it), so [runtimes] lists every one to remove,
-     * the apps' own extensions too.
+     * the apps' own extensions too. Apps go by their full ref: by ID alone, the same app installed
+     * for another architecture or branch makes Flatpak ask which to remove, and the task fails.
      */
-    fun uninstall(ids: List<String>, runtimes: List<FlatpakRef>) =
-        listOf(FLATPAK, "--user", "uninstall", "-y", "--no-related") + ids.map(::checked) +
+    fun uninstall(apps: List<FlatpakRef>, runtimes: List<FlatpakRef>) =
+        listOf(FLATPAK, "--user", "uninstall", "-y", "--no-related") + apps.map { "app/${checked(it.name)}/${it.arch}/${it.branch}" } +
             runtimes.map { "runtime/${checked(it.name)}/${it.arch}/${it.branch}" }
     /** Every installed branch of the runtime [id] (its ID is matched exactly: IDs have no glob characters). */
     fun uninstallRuntime(id: String) = uninstallMatching(listOf(checked(id)))
@@ -106,6 +104,20 @@ object FlatpakCommands {
         """.trimIndent(),
         "sh",
     ) + paths.map { require(it.startsWith("${FlatpakInstallation.ALPINE_PATH}/") && "/../" !in "$it/") { "Not in the installation: $it" }; it }
+
+    private val LOST_BUNDLE = Regex("While fetching \\S+/deltas/\\S+: \\[\\d+]")
+
+    /** Whether a failed command's [output] says that the connection broke over a bundle of files (a static delta's part, up to 32 MB). */
+    fun lostBundle(output: String): Boolean = LOST_BUNDLE.containsMatchIn(output)
+
+    /**
+     * An install or update [command] that downloads file by file: OSTree starts a bundle from zero
+     * after a break, but keeps each file it has, and [RepoFile] goes on with a large one.
+     */
+    fun withoutBundles(command: List<String>): List<String> {
+        val at = command.indexOfFirst { it == "install" || it == "update" }
+        return if (at < 0) command else command.take(at + 1) + "--no-static-deltas" + command.drop(at + 1)
+    }
 
     /** Removes runtimes and extensions no installed app uses any more. */
     val uninstallUnused = listOf(FLATPAK, "--user", "uninstall", "-y", "--unused")

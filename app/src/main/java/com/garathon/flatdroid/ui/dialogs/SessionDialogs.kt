@@ -2,21 +2,18 @@ package com.garathon.flatdroid.ui.dialogs
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,6 +38,26 @@ import com.garathon.flatdroid.ui.common.LogText
 import com.garathon.flatdroid.ui.common.rememberFlathubLinksAllowed
 import kotlinx.coroutines.launch
 import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Save
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.pluralStringResource
+import com.garathon.flatdroid.ui.common.FollowEnd
+import com.garathon.flatdroid.ui.common.IconAction
+import com.garathon.flatdroid.ui.common.LogTail
+import com.garathon.flatdroid.ui.common.SaveAs
+import com.garathon.flatdroid.storage.Names
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.garathon.flatdroid.ui.theme.LocalReduceMotion
 
 /** A download is about to start on a metered connection (mobile data, mostly): the user decides, or it waits for Wi-Fi ([onWait]). */
 @Composable
@@ -83,8 +100,9 @@ fun MeteredPauseDialog(onContinue: () -> Unit, onWait: () -> Unit, onCancel: () 
 /**
  * Typed app IDs to install. Install checks them first and names the ones that can't work: not an
  * app ID at all, or (when Flathub's catalog for this phone is loaded, [inCatalog]) not in it, which
- * would fail the whole install, other apps waiting with it included; or installed already
- * ([installed], when the list of installed apps is known).
+ * would fail the whole install, other apps waiting with it included. IDs installed already
+ * ([installed], when the list of installed apps is known) are left out, and named only when
+ * nothing else is left.
  */
 @Composable
 fun InstallDialog(
@@ -95,19 +113,20 @@ fun InstallDialog(
 ) {
     var id by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
-    val words = InstalledApps.splitIds(id)
-    val notIds = words.filterNot(InstalledApps::isFlatpakId)
+    val typed = InstalledApps.splitIds(id)
+    val notIds = typed.filterNot(InstalledApps::isFlatpakId)
+    val words = typed.filterNot { installed != null && it in installed }
     val problemText = when (problem) {
         PROBLEM_NOT_ID -> stringResource(R.string.install_not_an_id, notIds.joinToString(", "))
         PROBLEM_UNKNOWN -> stringResource(R.string.install_unknown_id, words.filter { inCatalog != null && !inCatalog(it) }.joinToString(", "))
-        PROBLEM_INSTALLED -> stringResource(R.string.install_already_installed, words.filter { installed != null && it in installed }.joinToString(", "))
+        PROBLEM_INSTALLED -> stringResource(R.string.install_already_installed, typed.joinToString(", "))
         else -> null
     }
     val submit = {
         problem = when {
             notIds.isNotEmpty() -> PROBLEM_NOT_ID
             inCatalog != null && words.any { !inCatalog(it) } -> PROBLEM_UNKNOWN
-            installed != null && words.any { it in installed } -> PROBLEM_INSTALLED
+            words.isEmpty() && typed.isNotEmpty() -> PROBLEM_INSTALLED
             else -> null
         }
         if (problem == null && words.isNotEmpty()) onInstall(words)
@@ -149,7 +168,7 @@ fun InstallDialog(
                 )
             }
         },
-        confirmButton = { Button(onClick = submit, enabled = words.isNotEmpty() && problemText == null) { Text(stringResource(R.string.install)) } },
+        confirmButton = { Button(onClick = submit, enabled = typed.isNotEmpty() && problemText == null) { Text(stringResource(R.string.install)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
@@ -203,7 +222,8 @@ fun ElectronDialog(offer: SessionState.ElectronOffer, appName: String, deviceArc
         text = {
             Text(
                 offer.problem?.let { stringResource(R.string.electron_cannot, appName, offer.fromArch, it) }
-                    ?: stringResource(R.string.electron_offer, appName, offer.version ?: "?", offer.fromArch, deviceArch),
+                    ?: (stringResource(R.string.electron_offer, appName, offer.version ?: "?", offer.fromArch, deviceArch) +
+                        if (offer.changed) "\n\n" + stringResource(R.string.electron_changed) else ""),
             )
         },
         confirmButton = {
@@ -215,15 +235,13 @@ fun ElectronDialog(offer: SessionState.ElectronOffer, appName: String, deviceArc
 }
 
 /**
- * Asks before downloading X11 or a terminal into Alpine for [appName], each with its own text.
+ * Asks before downloading a [com.garathon.flatdroid.setup.PackageGroup] into Alpine for [appName], with the group's own text.
  * [metered]: on mobile data, which the text says.
  */
 @Composable
 fun PackagesDialog(offer: SessionState.PackagesOffer, appName: String, downloadMb: Int, metered: Boolean, onAccept: () -> Unit, onDismiss: () -> Unit) {
-    val (title, text) = when (offer.group) {
-        PackageGroup.X11 -> R.string.packages_x11_title to R.string.packages_x11_text
-        PackageGroup.TERMINAL -> R.string.packages_terminal_title to R.string.packages_terminal_text
-    }
+    val title = offer.group.questionTitle
+    val text = offer.group.questionText
     FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(title)) },
@@ -256,25 +274,42 @@ fun UseLaunchDialog(sensor: Sensor, appName: String, onAnswer: (allow: Boolean) 
     )
 }
 
-/** Output lines, selectable so they can be copied into a bug report. */
+/**
+ * Output lines, selectable so they can be copied into a bug report. Only the log's end is shown
+ * ([LogTail]): Copy all copies the whole log (its end when it is too long for the clipboard), and
+ * Save writes all of it to a file the user picks.
+ */
 @Composable
 fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
-    // Opens at the end, where the latest output is.
-    LaunchedEffect(Unit) { scroll.scrollTo(scroll.maxValue) }
+    val reduceMotion = LocalReduceMotion.current
+    val context = LocalContext.current
+    val tail = remember(lines) { LogTail.of(lines) }
+    val saver = rememberLauncherForActivityResult(SaveAs()) { uri -> if (uri != null) scope.launch { saveLog(context, uri, lines) } }
+    // Opens at the end, where the latest output is, and follows it there.
+    FollowEnd(scroll)
     FlatdroidAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Box(modifier = Modifier.heightIn(max = 480.dp).verticalScroll(scroll)) {
-                LogText(lines.joinToString("\n").ifEmpty { "—" })
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (tail.hidden > 0) pluralStringResource(R.plurals.log_hidden_lines, tail.hidden, tail.hidden) else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconAction(Icons.Filled.Save, R.string.log_save, { saver.launch(SaveAs.Input("$title ${Names.timestamp()}.txt", "text/plain")) })
+                    IconAction(Icons.Filled.ContentCopy, R.string.log_copy_all, { copyLog(context, title, lines) })
+                }
+                LogText(tail.text.ifEmpty { "—" }, scroll, Modifier.heightIn(max = 480.dp))
             }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { scope.launch { scroll.animateScrollTo(0) } }) { Text(stringResource(R.string.log_top)) }
-                TextButton(onClick = { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }) { Text(stringResource(R.string.log_bottom)) }
+                TextButton(onClick = { scope.launch { if (reduceMotion) scroll.scrollTo(0) else scroll.animateScrollTo(0) } }) { Text(stringResource(R.string.log_top)) }
+                TextButton(onClick = { scope.launch { if (reduceMotion) scroll.scrollTo(scroll.maxValue) else scroll.animateScrollTo(scroll.maxValue) } }) { Text(stringResource(R.string.log_bottom)) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
@@ -282,3 +317,30 @@ fun LogDialog(title: String, lines: List<String>, onDismiss: () -> Unit) {
         scrollText = false,
     )
 }
+
+/**
+ * The whole log on Android's clipboard, or as much of its end as fits: Android takes about 1 MB
+ * at most through it ([MAX_COPY_CHARS]).
+ */
+private fun copyLog(context: Context, label: String, lines: List<String>) {
+    val text = lines.joinToString("\n").let { if (it.length > MAX_COPY_CHARS) it.substring(it.length - MAX_COPY_CHARS) else it }
+    try {
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+    } catch (_: RuntimeException) {
+        Toast.makeText(context, R.string.viewer_copy_too_large, Toast.LENGTH_LONG).show()
+    }
+}
+
+/** All of [lines] into the file at [uri], off the main thread; a toast when it can't be written. */
+private suspend fun saveLog(context: Context, uri: Uri, lines: List<String>) {
+    val saved = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use { out -> lines.forEach { out.write(it); out.write("\n") } }
+        }.isSuccess
+    }
+    if (!saved) Toast.makeText(context, R.string.log_save_failed, Toast.LENGTH_LONG).show()
+}
+
+/** Two bytes a character in the clipboard's transaction, with room to spare under its 1 MB. */
+private const val MAX_COPY_CHARS = 200_000
+

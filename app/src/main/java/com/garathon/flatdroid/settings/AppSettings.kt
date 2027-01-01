@@ -72,6 +72,8 @@ data class AppDefaults(
     val clipboard: Boolean = true,
     /** The app's notifications show as Android's. */
     val notifications: Boolean = true,
+    /** A Wayland app's session also offers X11 through Xwayland. */
+    val x11: Boolean = true,
     /** The filter also refuses the system calls apps rarely need (the security level's choice). */
     val blockExtraSyscalls: Boolean = true,
     val cameraResolution: Int = AndroidCameras.DEFAULT_RESOLUTION,
@@ -99,8 +101,8 @@ data class AppSettings(
     /** Used with [Resolution.CUSTOM] only. */
     val customWidth: Int = CUSTOM_WIDTH,
     val customHeight: Int = CUSTOM_HEIGHT,
-    /** Electron needed the flags for newer versions ("GPU process isn't usable" without them). Managed by the launcher. */
-    val newerElectronFlags: Boolean = false,
+    /** Electron needed its fallback flags ("GPU process isn't usable" without them). Managed by the launcher. */
+    val fallbackElectronFlags: Boolean = false,
     /** The app asked for the camera portal in a session without it ([VideoMode.AUTOMATIC]). Managed by the launcher. */
     val cameraPortalSeen: Boolean = false,
     /** The app read a camera's or the screen's `/dev/video*`. Managed by the launcher. */
@@ -201,10 +203,25 @@ data class AppSettings(
     /** X11 for an app that takes both (by default such an app gets Wayland). */
     val forceX11: Boolean = false,
     /**
-     * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
-     * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting.
+     * A Gecko browser runs without its own sandbox ([com.garathon.flatdroid.launcher.Gecko]), which
+     * it needs here to show pages. On by default, ignored for other apps.
      */
-    val xwayland: Boolean = false,
+    val withoutBrowserSandbox: Boolean = true,
+    /**
+     * A Wayland session also offers X11 through Xwayland, for programs the app starts that take
+     * only X11 (a launcher's games, an AppImage manager's AppImages). A developer setting; null
+     * follows [defaults] ([offersX11]; a missing key, as before it had a default, is null). The
+     * clipboard reaches X11 programs as it does Wayland ones: Android's is read only when one asks,
+     * and the compositor's X11 bridge refuses a program while none of their windows has focus.
+     */
+    val xwayland: Boolean? = null,
+    /**
+     * An X11 app (one that takes only X11, or set to Force X11) runs on its own X server (Xvnc and
+     * Openbox) instead of Xwayland in a Wayland session. A developer setting. Null, until the user
+     * sets it, or set back to what it follows: on while an external VNC viewer is ([standaloneX]),
+     * as it is without developer options.
+     */
+    val standaloneXChoice: Boolean? = null,
     /** On Wayland, how large the app draws everything, in percent ([INTERFACE_SIZES]); X11 apps keep their size. Null follows [defaults] ([interfaceSize]). */
     val interfaceSizeChoice: Int? = null,
     /** How GTK 4 and Qt Quick apps draw; null follows [defaults] ([rendering]). */
@@ -219,10 +236,27 @@ data class AppSettings(
     /** What the settings the user hasn't changed follow; not saved (it comes from the security level). */
     val defaults: AppDefaults = AppDefaults(),
 ) {
+    /**
+     * These settings with what the launcher manages taken from [old]: the app's use (last opened,
+     * launches, time) and what it learned about the app. None of it is a setting the user chose.
+     */
+    fun withLauncherState(old: AppSettings) = copy(
+        lastOpened = old.lastOpened,
+        launches = old.launches,
+        usedMillis = old.usedMillis,
+        fallbackElectronFlags = old.fallbackElectronFlags,
+        cameraPortalSeen = old.cameraPortalSeen,
+        cameraDeviceUsed = old.cameraDeviceUsed,
+        withoutFlatpakInfo = old.withoutFlatpakInfo,
+    )
+
     val homeMode: HomeMode get() = homeModeChoice ?: defaults.homeMode
     val resolution: Resolution get() = resolutionChoice ?: defaults.resolution
     val interfaceSize: Int get() = interfaceSizeChoice ?: defaults.interfaceSize
+    /** [standaloneXChoice], or with none, whether an external VNC viewer is on ([externalViewer]): Xwayland would need wayvnc then, which costs more than Xvnc. */
+    fun standaloneX(externalViewer: Boolean): Boolean = standaloneXChoice ?: externalViewer
     val rendering: Rendering get() = renderingChoice ?: defaults.rendering
+    val offersX11: Boolean get() = xwayland ?: defaults.x11
     val sharesClipboard: Boolean get() = clipboard ?: defaults.clipboard
     val sendsNotifications: Boolean get() = notifications ?: defaults.notifications
     val blocksExtraSyscalls: Boolean get() = blockExtraSyscalls ?: defaults.blockExtraSyscalls
@@ -359,7 +393,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
                 ?.takeIf { it != appDefaults.resolution },
             customWidth = size(KEY_WIDTH, defaults.customWidth),
             customHeight = size(KEY_HEIGHT, defaults.customHeight),
-            newerElectronFlags = props.getProperty(KEY_ELECTRON_NEWER) == "true",
+            fallbackElectronFlags = props.getProperty(KEY_ELECTRON_FALLBACK) == "true",
             cameraPortalSeen = props.getProperty(KEY_CAMERA_PORTAL_SEEN) == "true",
             cameraDeviceUsed = props.getProperty(KEY_CAMERA_DEVICE_USED) == "true",
             withoutFlatpakInfo = props.getProperty(KEY_NO_FLATPAK_INFO) == "true",
@@ -394,7 +428,9 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
                 .associateWith { props.getProperty(KEY_ENV_PREFIX + it) },
             launchArgs = LaunchArgs.parse(props.getProperty(KEY_LAUNCH_ARGS).orEmpty()),
             forceX11 = props.getProperty(KEY_FORCE_X11) == "true",
-            xwayland = props.getProperty(KEY_XWAYLAND) == "true",
+            withoutBrowserSandbox = props.getProperty(KEY_WITHOUT_BROWSER_SANDBOX) != "false",
+            xwayland = props.getProperty(KEY_XWAYLAND)?.toBooleanStrictOrNull(),
+            standaloneXChoice = props.getProperty(KEY_STANDALONE_X)?.toBooleanStrictOrNull(),
             continueWhileHidden = props.getProperty(KEY_CONTINUE_HIDDEN) == "true",
             interfaceSizeChoice = props.getProperty(KEY_INTERFACE_SIZE)?.toIntOrNull()?.takeIf { it in AppSettings.INTERFACE_SIZES && it != appDefaults.interfaceSize },
             renderingChoice = Rendering.entries.firstOrNull { it.key == props.getProperty(KEY_RENDERING) }?.takeIf { it != appDefaults.rendering },
@@ -410,7 +446,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         // Kept while another size is chosen, so switching back finds them.
         props.setProperty(KEY_WIDTH, settings.customWidth.toString())
         props.setProperty(KEY_HEIGHT, settings.customHeight.toString())
-        props.setProperty(KEY_ELECTRON_NEWER, settings.newerElectronFlags.toString())
+        props.setProperty(KEY_ELECTRON_FALLBACK, settings.fallbackElectronFlags.toString())
         if (settings.withoutFlatpakInfo) props.setProperty(KEY_NO_FLATPAK_INFO, "true")
         settings.lastOpened?.let { props.setProperty(KEY_LAST_OPENED, it.toString()) }
         if (settings.launches > 0) props.setProperty(KEY_LAUNCHES, settings.launches.toString())
@@ -436,7 +472,9 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         for ((name, value) in settings.environment) props.setProperty(KEY_ENV_PREFIX + name, value)
         if (settings.launchArgs.isNotEmpty()) props.setProperty(KEY_LAUNCH_ARGS, LaunchArgs.format(settings.launchArgs))
         if (settings.forceX11) props.setProperty(KEY_FORCE_X11, "true")
-        if (settings.xwayland) props.setProperty(KEY_XWAYLAND, "true")
+        if (!settings.withoutBrowserSandbox) props.setProperty(KEY_WITHOUT_BROWSER_SANDBOX, "false")
+        settings.xwayland?.let { props.setProperty(KEY_XWAYLAND, it.toString()) }
+        settings.standaloneXChoice?.let { props.setProperty(KEY_STANDALONE_X, it.toString()) }
         settings.interfaceSizeChoice?.let { props.setProperty(KEY_INTERFACE_SIZE, it.toString()) }
         settings.renderingChoice?.let { props.setProperty(KEY_RENDERING, it.key) }
         if (settings.continueWhileHidden) props.setProperty(KEY_CONTINUE_HIDDEN, "true")
@@ -447,6 +485,11 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
 
     fun update(change: (AppSettings) -> AppSettings) = save(change(load()))
 
+    /** Back to the defaults, keeping what the launcher manages ([AppSettings.withLauncherState]). */
+    fun reset() {
+        if (file.isFile) save(AppSettings(defaults = appDefaults).withLauncherState(load()))
+    }
+
     fun delete() {
         file.delete()
     }
@@ -456,8 +499,9 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
          * An app's settings file from an import, [imported], with the settings that widen what the
          * app can reach left as they are on this device ([local], its current file, or null for
          * none): whole /dev (with Binder), all of shared storage, the microphone and camera without
-         * asking, the network, the clipboard, the system call filter, its home, its environment and its launch arguments. A shared
-         * settings file can't turn them on. The usage statistics stay as they are too.
+         * asking, the network, the clipboard, the system call filter, its home, its environment, its
+         * launch arguments and a browser's own sandbox. A shared settings file can't turn them on.
+         * The usage statistics stay as they are too.
          */
         fun imported(imported: ByteArray, local: ByteArray?): ByteArray {
             fun widensReach(key: String) =
@@ -474,7 +518,8 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private const val KEY_RESOLUTION = "display.resolution"
         private const val KEY_WIDTH = "display.width"
         private const val KEY_HEIGHT = "display.height"
-        private const val KEY_ELECTRON_NEWER = "electron.newerFlags"
+        // The fallback flags' key keeps its first name, so existing installs keep their value.
+        private const val KEY_ELECTRON_FALLBACK = "electron.newerFlags"
         private const val KEY_NO_FLATPAK_INFO = "flatpakInfo.none"
         private const val KEY_LAST_OPENED = "lastOpened"
         private const val KEY_LAUNCHES = "usage.launches"
@@ -495,7 +540,9 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private const val KEY_ENV_PREFIX = "env."
         private const val KEY_LAUNCH_ARGS = "launch.args"
         private const val KEY_FORCE_X11 = "display.x11"
+        private const val KEY_WITHOUT_BROWSER_SANDBOX = "browser.withoutSandbox"
         private const val KEY_XWAYLAND = "display.xwayland"
+        private const val KEY_STANDALONE_X = "display.xvnc"
         private const val KEY_INTERFACE_SIZE = "display.interfaceSize"
         private const val KEY_RENDERING = "display.rendering"
         private const val KEY_CONTINUE_HIDDEN = "session.continueWhileHidden"
@@ -510,7 +557,7 @@ class AppSettingsStore(private val file: File, private val appDefaults: AppDefau
         private val USAGE_KEYS = setOf(KEY_LAUNCHES, KEY_USED)
         private val WIDENING_KEYS = setOf(
             KEY_WHOLE_DEV, KEY_SDCARD, KEY_MICROPHONE_ALWAYS, KEY_CAMERA_ALWAYS, KEY_NETWORK, KEY_EXTRA_SYSCALLS, KEY_HOME_MODE,
-            KEY_SHARE_HIDDEN_FILES, KEY_CLIPBOARD, KEY_LAUNCH_ARGS,
+            KEY_SHARE_HIDDEN_FILES, KEY_CLIPBOARD, KEY_LAUNCH_ARGS, KEY_WITHOUT_BROWSER_SANDBOX,
         )
     }
 }

@@ -41,7 +41,17 @@ object Keysyms {
 
     fun isModifier(keysym: Int) = keysym in MODIFIERS
 
-    /** A character beyond ASCII: not in the plain keymap wayvnc looks keys up in, and Xvnc adds such keys itself. */
+    /** Modifiers that only choose the character a key types. */
+    val FOR_CHARACTERS = setOf(SHIFT_L, SHIFT_R, CAPS_LOCK, NUM_LOCK)
+
+    fun isCharacter(keysym: Int) = keysym in 0x20..0xff || keysym >= UNICODE
+
+    private val ENDS_SELECTION = setOf(BACKSPACE, DELETE, RETURN, LEFT, UP, RIGHT, DOWN, HOME, END, PAGE_UP, PAGE_DOWN)
+
+    /** A key that isn't a character, after which nothing is selected: it replaces the selection or moves the cursor. */
+    fun endsSelection(keysym: Int) = keysym in ENDS_SELECTION
+
+    /** A character beyond ASCII, outside a plain keymap: Xvnc adds such keys itself, and Flatdroid's Wayland keyboard grows its keymap for them. */
     fun outsideKeymap(keysym: Int) = keysym in 0xa0..0xff || keysym >= UNICODE
 
 
@@ -117,6 +127,32 @@ object Keysyms {
 }
 
 /**
+ * What a key going down in the app may do to its selection ([FieldSync.Press]), from the modifiers
+ * down there, whoever pressed them: the extra keys row, a hardware keyboard, or a keyboard's editing
+ * command. UI thread.
+ */
+class KeyPresses {
+    private val modifiers = HashSet<Int>()
+    /** A modifier is down in the app: a click may select too. */
+    val modifierDown: Boolean get() = modifiers.isNotEmpty()
+
+    /**
+     * [keysym] goes [down] or up in the app. For one going down, what it may do: only a key that ends a
+     * selection, pressed without a modifier, surely leaves none. Others (Escape, F5) leave one that is
+     * there, which an app may not tell. Shift with a character types a capital.
+     */
+    fun key(down: Boolean, keysym: Int): FieldSync.Press {
+        if (Keysyms.isModifier(keysym)) {
+            if (down) modifiers += keysym else modifiers -= keysym
+            return FieldSync.Press.SELECT
+        }
+        val character = Keysyms.isCharacter(keysym)
+        val modified = modifiers.any { !character || it !in Keysyms.FOR_CHARACTERS }
+        return if (!modified && (character || Keysyms.endsSelection(keysym))) FieldSync.Press.MOVE else FieldSync.Press.SELECT
+    }
+}
+
+/**
  * Key presses going to the server, with the extra keys row's Shift, Ctrl and Alt: tapped, each is
  * held for the next key only (pressed before it, released after it); held down, for every key
  * pressed until it is lifted. Not thread-safe: UI thread.
@@ -130,6 +166,11 @@ class ViewerKeys(
     private val latched = linkedSetOf<Int>()
     /** A latch was set or released (to redraw the row). */
     var onLatchChanged: (() -> Unit)? = null
+    /** A modifier was latched or held down on the row, or let go ([modifiersOn] changed or may have). */
+    var onModifiersChanged: (() -> Unit)? = null
+
+    /** A modifier on the row is latched or held: the next key goes with it. */
+    val modifiersOn: Boolean get() = latched.isNotEmpty() || held.isNotEmpty()
 
     /** The latches went to the key being held: [applied] (pressed for it) are released with it. */
     private var latchTaken = false
@@ -144,6 +185,7 @@ class ViewerKeys(
     fun toggle(modifier: Int) {
         if (!latched.remove(modifier)) latched += modifier
         onLatchChanged?.invoke()
+        onModifiersChanged?.invoke()
     }
 
     /**
@@ -152,6 +194,7 @@ class ViewerKeys(
      */
     fun hold(modifier: Int) {
         held[modifier] = false
+        onModifiersChanged?.invoke()
     }
 
     /**
@@ -161,6 +204,7 @@ class ViewerKeys(
     fun release(modifier: Int, tapped: Boolean) {
         val used = held.remove(modifier) ?: return
         if (used) send(false, modifier) else if (tapped) toggle(modifier)
+        onModifiersChanged?.invoke()
     }
 
     fun down(keysym: Int) {
@@ -187,6 +231,7 @@ class ViewerKeys(
             latchTaken = false
             latched.clear()
             onLatchChanged?.invoke()
+            onModifiersChanged?.invoke()
         }
     }
 
@@ -202,6 +247,21 @@ class ViewerKeys(
         send(true, key)
         send(false, key)
         send(false, modifier)
+    }
+
+    /**
+     * A keyboard's editing command [id] (Copy, Cut, Paste, Select all), done by the app with its own
+     * keys: X's selection isn't something a connection to the keyboard holds. False for another.
+     */
+    fun editingCommand(id: Int): Boolean {
+        when (id) {
+            android.R.id.copy -> chord(Keysyms.COPY)
+            android.R.id.cut -> chord(Keysyms.CUT)
+            android.R.id.paste -> chord(Keysyms.PASTE)
+            android.R.id.selectAll -> chord(Keysyms.CONTROL_L to 'a'.code)
+            else -> return false
+        }
+        return true
     }
 
     /** Types [text] character by character (what a soft keyboard commits). */

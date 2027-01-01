@@ -6,6 +6,7 @@ import com.garathon.flatdroid.FlatdroidApplication
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.alpine.AlpineEnvironment
 import com.garathon.flatdroid.launcher.AppEnding
+import com.garathon.flatdroid.launcher.LaunchEnvironment
 import com.garathon.flatdroid.launcher.ProotExit
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.GuestPaths
@@ -19,6 +20,7 @@ import com.garathon.flatdroid.settings.FlatpakTheme
 import com.garathon.flatdroid.settings.Resampler
 import com.garathon.flatdroid.settings.SecuritySettings
 import com.garathon.flatdroid.settings.UserSettings
+import com.garathon.flatdroid.viewer.DisplayRefresh
 import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.setup.SetupController
 import com.garathon.flatdroid.viewer.ViewerSize
@@ -38,8 +40,8 @@ enum class AlpineShellUser(val key: String) {
  * ([SessionHelpers]), and a login shell in Alpine's root on foot's terminal, as [AlpineShellUser]
  * says. The shell sees all of Alpine, Flatpak's installation included. fdsec hands it the
  * terminal, behind its filter unless the developer setting turns it off. The session's Wayland
- * socket is in its root too, so a graphical Alpine program started from it shows in the session
- * (verify). Blocking; interrupting the thread ends the shell and the helpers.
+ * socket is in its root too, so a graphical Alpine program started from it shows in the session.
+ * Blocking; interrupting the thread ends the shell and the helpers.
  */
 class AlpineShell(private val context: Context) {
     private val env = AlpineEnvironment.get(context)
@@ -56,11 +58,8 @@ class AlpineShell(private val context: Context) {
     fun run(userChoice: AlpineShellUser? = null): Boolean {
         ending = null
         if (!FlatdroidApplication.nonDumpable) throw LaunchException(context.getString(R.string.launch_dumpable))
-        SessionPackages.missing(context, listOf(PackageGroup.TERMINAL))?.let { group ->
-            SessionController.offerPackages(SessionState.PackagesOffer(ID, group))
-            return false
-        }
         val user = SetupController.settings(context).load()
+        if (SessionPackages.offerMissing(context, ID, PackageGroup.needed(waylandSession = true, terminal = true, wayvnc = user?.wayvnc == true))) return false
         val security = user?.security ?: SecuritySettings()
         // No settings of its own: an app's defaults (size, interface size, clipboard).
         val app = AppSettings(defaults = user?.appDefaults ?: AppDefaults())
@@ -68,7 +67,7 @@ class AlpineShell(private val context: Context) {
         val password = if (externalViewer) VncPassword.random(length = WaylandVnc.PASSWORD_LENGTH) else null
         val (viewWidth, viewHeight) = ViewerSize.expected(context, bar = !externalViewer)
         val (width, height) = app.size(viewWidth, viewHeight)
-        val frameRate = user?.frameRate ?: UserSettings.DEFAULT_FRAME_RATE
+        val frameRate = user?.frameRateFor(DisplayRefresh.fastest(context)) ?: UserSettings.DEFAULT_FRAME_RATE
         SessionController.starting(ID, context.getString(R.string.session_starting_display))
         helpers.writeFiles(
             SessionHelpers.Files(
@@ -100,7 +99,7 @@ class AlpineShell(private val context: Context) {
                 filter = Fdsec.Filter(extraSyscalls = security.extraSyscallFilter).takeIf { user?.filterShell ?: true },
                 tty = tty,
                 environment = mapOf(
-                    "TERM" to TERM, "COLORTERM" to "truecolor",
+                    "TERM" to TERM, "COLORTERM" to "truecolor", "XCURSOR_THEME" to LaunchEnvironment.ALPINE_CURSOR_THEME,
                     "WAYLAND_DISPLAY" to "${GuestPaths.WAYLAND_DIR}/${GuestPaths.WAYLAND_SOCKET}",
                 ),
             ) { line ->
@@ -108,8 +107,9 @@ class AlpineShell(private val context: Context) {
                 ProotExit.signalOf(line)?.let { signal.compareAndSet(0, it) }
                 SessionController.log("[shell] $line")
             }
+            shell.runsApp = true
             // Never paused while hidden: a command left running (an install) goes on.
-            if (!externalViewer) shell.pid?.let { HiddenPause.attach(it, null, pauseWhenHidden = false) }
+            if (!externalViewer) shell.pid?.let { HiddenPause.attach(it, helpers.process?.pid, null, pauseWhenHidden = false) }
             SessionController.running(
                 if (externalViewer) SessionState.Running(ID, password, username = WaylandVnc.USERNAME)
                 else SessionState.Running(
@@ -119,6 +119,7 @@ class AlpineShell(private val context: Context) {
                     waylandSocket = File(helpers.waylandDir, GuestPaths.WAYLAND_SOCKET).path,
                     shareClipboard = app.sharesClipboard,
                     outputRefresh = frameRate.takeIf { it <= SessionScript.MAX_OUTPUT_REFRESH },
+                    frameRate = frameRate,
                 ),
             )
             val code = shell.waitFor()

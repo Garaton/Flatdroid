@@ -18,8 +18,8 @@ object ExternalViewer {
 
     /**
      * A `vnc://` link with the password as the `VncPassword` parameter (RFC 7869 style), and the
-     * [username] as `VncUsername` when there is one, which AVNC and bVNC are expected to read
-     * (verify per viewer). Both are shown in the app too, in case a viewer ignores them.
+     * [username] as `VncUsername` when there is one, which the viewers tried (AVNC among them) read.
+     * Both are shown in the app too, in case a viewer ignores them.
      */
     fun uri(password: String, username: String? = null): Uri = Uri.Builder()
         .scheme("vnc")

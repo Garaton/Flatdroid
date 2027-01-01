@@ -10,8 +10,12 @@ import com.garathon.flatdroid.util.ENV_NAME
  */
 object LaunchEnvironment {
     const val DISPLAY = ":1"
-    /** Xwayland's display in a Wayland session ([build]'s xwayland): the first, the helpers' X socket folder starts empty. */
+    /** Xwayland's display in a Wayland session ([build]'s xwayland): the first, unless another app has it ([onDisplay]). */
     const val XWAYLAND_DISPLAY = ":0"
+
+    /** [environment] with the X display the session got, [number], in place of the one [build] expected. */
+    fun onDisplay(environment: Map<String, String>, number: Int?): Map<String, String> =
+        if (number == null || environment["DISPLAY"].let { it != DISPLAY && it != XWAYLAND_DISPLAY }) environment else environment + ("DISPLAY" to ":$number")
 
     /**
      * [triplet] is e.g. `aarch64-linux-gnu`. [glDefault] is where GL.default is bound, under /usr
@@ -81,6 +85,12 @@ object LaunchEnvironment {
             // New glycin; old glycin is turned off by /.flatpak-info.
             "GLYCIN_DISABLE_SANDBOX" to "i-know-the-risks",
             "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" to "1",
+            // QtWebEngine in a Flatpak starts its renderers through the Flatpak portal, which
+            // Flatdroid doesn't serve: without this it stops at its first page (SIGTRAP).
+            "QTWEBENGINE_DISABLE_SANDBOX" to "1",
+            // There is no system bus: libdbus aborts a program that then sends on the missing
+            // connection (a scanner backend looking for devices), where this makes it a warning.
+            "DBUS_FATAL_WARNINGS" to "0",
             "WEBKIT_DISABLE_COMPOSITING_MODE" to "1",
             "QT_QPA_PLATFORM" to "xcb",
             "QT_X11_NO_MITSHM" to "1",
@@ -124,10 +134,13 @@ object LaunchEnvironment {
             }
         }
         // Qt Quick has the same choice: its software backend leaves out shader effects, Qt Quick 3D
-        // and GL items, and costs a fraction of the processor time of Mesa's.
+        // and GL items, and costs a fraction of the processor time of Mesa's. GTK 3 draws without
+        // GL anyway, but on an X display with GLX it loads Mesa at start for its GL areas (about
+        // 25 MB mapped, 0.2 s on a Cortex-A53); without it, those areas show an error instead.
         if (softwareRendering) {
             env["GSK_RENDERER"] = "cairo"
             env["QT_QUICK_BACKEND"] = "software"
+            env["GDK_GL"] = "disable"
         }
         if (flatpakContainer) env["container"] = "flatpak"
         if (kdePlatformTheme) env["QT_QPA_PLATFORMTHEME"] = "kde"
@@ -146,12 +159,15 @@ object LaunchEnvironment {
         }
         if (alpine) alpineAdjusted(env)
         for ((key, value) in overrides) if (isName(key)) env[key] = value
+        // Flatdroid's GTK 3 theme, after whatever the runtime and the app have set: a theme that GTK
+        // is told to use and can't find leaves the app light in dark mode.
+        env["XDG_DATA_DIRS"] = listOf(env["XDG_DATA_DIRS"].orEmpty().trimEnd(':'), GuestPaths.XDG_CONFIG_DIR).filter { it.isNotEmpty() }.joinToString(":")
         return env
     }
 
     /**
      * An Alpine program's differences: Alpine's PATH (busybox is in /bin), no FLATPAK_ID (it isn't
-     * one), Mesa in software as a Flatpak's GL.default runs, and settings in a file.
+     * one), Mesa in software as a Flatpak's GL.default runs, settings in a file, and a cursor theme.
      */
     private fun alpineAdjusted(env: LinkedHashMap<String, String>) {
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -159,6 +175,8 @@ object LaunchEnvironment {
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
         // GLib's keyfile backend in XDG_CONFIG_HOME: there is no dconf service on the session bus.
         env["GSETTINGS_BACKEND"] = "keyfile"
+        // Alpine's cursor theme, added with the first program (Alpine has no default one).
+        env["XCURSOR_THEME"] = ALPINE_CURSOR_THEME
     }
 
     /**
@@ -182,6 +200,9 @@ object LaunchEnvironment {
 
     /** The locale apps get when the device's language isn't shared: no language or region. */
     const val GENERIC_LOCALE = "C.UTF-8"
+
+    /** The cursor theme of Alpine's capitaine-cursors ([com.garathon.flatdroid.setup.AlpineSetup.CURSORS]). */
+    const val ALPINE_CURSOR_THEME = "capitaine-cursors-dark"
 
     /**
      * The locale for the device's [languageTags] (BCP 47, most preferred first), among the glibc

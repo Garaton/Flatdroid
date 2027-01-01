@@ -28,7 +28,7 @@ class AlpineProgramsTest {
             listOf(
                 "P:.flatdroid-terminal\nD:foot\n",
                 "P:foot\no:foot\nF:usr/share/applications\nR:foot.desktop\nR:foot-server.desktop\n",
-                "P:mousepad\no:mousepad\nD:so:libgtk-3.so.0\nF:usr/bin\nR:mousepad\nF:usr/share/applications\nR:org.xfce.mousepad.desktop\n",
+                "P:mousepad\nV:0.7.0-r0\no:mousepad\nD:so:libgtk-3.so.0\nF:usr/bin\nR:mousepad\nF:usr/share/applications\nR:org.xfce.mousepad.desktop\n",
                 "P:xeyes\no:xeyes\nD:so:libX11.so.6\nF:usr/share/applications\nR:xeyes.desktop\n",
                 "P:hidden-app\no:hidden-app\nF:usr/share/applications\nR:hidden.desktop\n",
                 "P:dep-only\no:dep-only\nF:usr/share/applications\nR:dep.desktop\n",
@@ -57,6 +57,7 @@ class AlpineProgramsTest {
         val mousepad = programs[0]
         assertEquals("Mousepad", mousepad.name)
         assertEquals("mousepad", mousepad.packageName)
+        assertEquals("0.7.0-r0", mousepad.version)
         assertEquals(listOf("/usr/bin/mousepad"), mousepad.command)
         assertEquals(File(root, "usr/share/icons/hicolor/128x128/apps/org.xfce.mousepad.png"), mousepad.icon)
         assertEquals(AlpinePackages.Display.WAYLAND_AND_X11, mousepad.display)
@@ -64,7 +65,30 @@ class AlpineProgramsTest {
         assertEquals(listOf("/usr/bin/xeyes", "-geometry", "100x100"), xeyes.command)
         assertEquals(AlpinePackages.Display.X11, xeyes.display)
         assertNull(xeyes.icon)
+        assertNull(xeyes.version)
         assertEquals("xeyes", AlpinePrograms(root).program("alpine+xeyes")?.packageName)
+    }
+
+    @Test
+    fun iconsFromOtherInstalledThemes() {
+        val root = rootfs()
+        fun write(path: String, text: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText(text) }
+        // A theme laid out as Breeze is: apps/<size>, listed in its index.theme; a status folder of the same name doesn't count.
+        write(
+            "usr/share/icons/breeze/index.theme",
+            "[Icon Theme]\nName=Breeze\nDirectories=apps/16,apps/48,status/64\n\n" +
+                "[apps/16]\nSize=16\nContext=Applications\nType=Fixed\n\n[apps/48]\nSize=48\nContext=Applications\nType=Fixed\n\n" +
+                "[status/64]\nSize=64\nContext=Status\nType=Fixed\n",
+        )
+        write("usr/share/icons/breeze/apps/16/xeyes.svg", "svg")
+        write("usr/share/icons/breeze/apps/48/xeyes.svg", "svg")
+        write("usr/share/icons/breeze/status/64/xeyes.svg", "svg")
+        write("usr/share/icons/breeze/apps/48/org.xfce.mousepad.svg", "svg")
+        File(root, "usr/share/applications/xeyes.desktop").appendText("Icon=xeyes\n")
+        val programs = AlpinePrograms(root).list()
+        // hicolor comes first; then the theme's largest application icon.
+        assertEquals(File(root, "usr/share/icons/hicolor/128x128/apps/org.xfce.mousepad.png"), programs[0].icon)
+        assertEquals(File(root, "usr/share/icons/breeze/apps/48/xeyes.svg"), programs[1].icon)
     }
 
     @Test
@@ -106,7 +130,7 @@ class AlpineProgramsTest {
         File(root, "etc/apk/world").appendText("foot\n")
         val ids = AlpinePrograms(root).list().map { it.id }
         assertTrue("alpine+foot" in ids)
-        assertFalse("foot" in AlpinePrograms.FLATDROID_PACKAGES)
+        assertFalse("foot" in com.garathon.flatdroid.setup.AlpineSetup.ownPackages(AlpinePrograms.worldOf(root)))
         // Its server mode is the same command with an argument added: not listed.
         assertFalse("alpine+foot-server" in ids)
         assertEquals(listOf("mousepad", "xeyes", "foot"), AlpinePrograms.userPackages(root).filter { it != "hidden-app" })

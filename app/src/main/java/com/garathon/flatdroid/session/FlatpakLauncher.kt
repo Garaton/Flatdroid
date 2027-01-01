@@ -10,6 +10,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.provider.Settings
 import android.system.Os
 import android.view.Display
 import android.view.Surface
@@ -34,6 +36,7 @@ import com.garathon.flatdroid.camera.CameraStreamer
 import com.garathon.flatdroid.camera.FrameStreamer
 import com.garathon.flatdroid.camera.ScreenStreamer
 import com.garathon.flatdroid.flatpak.integrity.AndroidLinkFs
+import com.garathon.flatdroid.launcher.LaunchEnvironment
 import com.garathon.flatdroid.session.helpers.PulseScript
 import com.garathon.flatdroid.session.bus.AndroidAppearance
 import com.garathon.flatdroid.session.bus.HostCommandBus
@@ -42,13 +45,16 @@ import com.garathon.flatdroid.session.bus.SessionPortal
 import com.garathon.flatdroid.session.helpers.SessionBus
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.session.helpers.WaylandVnc
+import com.garathon.flatdroid.session.helpers.XDisplays
 import com.garathon.flatdroid.storage.AppData
+import com.garathon.flatdroid.storage.LowStorage
 import com.garathon.flatdroid.flatpak.integrity.FileIntegrity
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.flatpak.tasks.ExtraData
 import com.garathon.flatdroid.storage.sizes.SavedSizes
 import com.garathon.flatdroid.launcher.DesktopConfig
+import com.garathon.flatdroid.launcher.MemfdReopen
 import com.garathon.flatdroid.launcher.electron.Electron
 import com.garathon.flatdroid.launcher.electron.ElectronSwap
 import com.garathon.flatdroid.launcher.HostCommands
@@ -88,6 +94,7 @@ import com.garathon.flatdroid.settings.Rendering
 import com.garathon.flatdroid.settings.Resampler
 import com.garathon.flatdroid.settings.SecuritySettings
 import com.garathon.flatdroid.settings.UserSettings
+import com.garathon.flatdroid.viewer.DisplayRefresh
 import com.garathon.flatdroid.setup.AlpineSetup
 import com.garathon.flatdroid.setup.ApkProgress
 import com.garathon.flatdroid.setup.ApkSummary
@@ -103,6 +110,7 @@ import com.garathon.flatdroid.storage.tasks.StorageTaskService
 import com.garathon.flatdroid.storage.tasks.StorageTasks
 import com.garathon.flatdroid.storage.TempHomes
 import com.garathon.flatdroid.viewer.ViewerSize
+import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.readTextUpTo
 import com.garathon.flatdroid.util.io.httpDownload
 import com.garathon.flatdroid.util.io.sha256
@@ -118,8 +126,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class LaunchException(message: String) : IOException(message)
 
 /**
- * Runs one Flatpak session: a fresh display (labwc and wayvnc, or Xvnc and Openbox for an app that
- * only takes X11) and PulseAudio in Alpine, then the app in its own root, with the audio player
+ * Runs one Flatpak session: a fresh display (labwc, with Xwayland for an app that only takes X11,
+ * or Xvnc and Openbox on a standalone X server) and PulseAudio in Alpine, then the app in its own root, with the audio player
  * and, when the app may use it, the microphone. Blocking; interrupting the thread stops the app
  * and the helpers.
  */
@@ -149,6 +157,9 @@ class FlatpakLauncher(private val context: Context) {
     private var alpineRoot: AlpineRoot? = null
     /** This session is the app's terminal ([LaunchOptions.shell]): the app itself doesn't run, so its use isn't counted. */
     private var shellSession = false
+    /** The app's cache is in the work folder for this launch ([RunningCache]). */
+    private var cacheInWork = false
+    private val runningCache = AppData.runningCache(context)
     /** An Alpine program's empty /app, emptied for each of its launches. */
     private val emptyApp = File(sessionDir, "alpine-app")
 
@@ -182,6 +193,10 @@ class FlatpakLauncher(private val context: Context) {
                 SessionController.preparing(appId, detail, fraction)
             }
         }
+        val record = SetupController.settings(context).load()?.security?.checkFilesBeforeLaunch == true
+        if (record) SessionController.preparing(appId, context.getString(R.string.task_recording_baseline), null)
+        IntegrityGuard(context).swapBuilt(appId, record)
+        swapBaselined = record
     }
 
     /**
@@ -204,7 +219,33 @@ class FlatpakLauncher(private val context: Context) {
      * the user's answers about the microphone and camera when asked before the launch. [relaunch]:
      * the same session again after [needsX11], with the log kept and the launch counted once.
      */
-    fun run(appId: String, answers: Map<Sensor, Boolean> = emptyMap(), shell: Boolean = false, relaunch: Boolean = false): Boolean {
+    fun run(appId: String, answers: Map<Sensor, Boolean> = emptyMap(), shell: Boolean = false, relaunch: Boolean = false): Boolean = try {
+        launch(appId, answers, shell, relaunch)
+    } finally {
+        endWork(appId)
+    }
+
+    /**
+     * What the launch kept in the work folder, which holds only a running session: the app's root
+     * and private /tmp go, and its cache goes back to the cache.
+     */
+    private fun endWork(appId: String) {
+        cacheInWork = false
+        for (dir in listOf(File(AppData.rootsDir(context), appId), File(AppData.appTmpDir(context), appId))) {
+            try {
+                AndroidTarFs.deleteTree(dir)
+            } catch (e: Exception) {
+                SessionController.log("[flatdroid] couldn't remove ${dir.name} from the work folder: $e")
+            }
+        }
+        try {
+            runningCache.putBack(appId)
+        } catch (e: Exception) {
+            SessionController.log("[flatdroid] couldn't move the app's cache back: $e")
+        }
+    }
+
+    private fun launch(appId: String, answers: Map<Sensor, Boolean>, shell: Boolean, relaunch: Boolean): Boolean {
         ending = null
         needsX11 = false
         shellSession = shell
@@ -223,7 +264,8 @@ class FlatpakLauncher(private val context: Context) {
         val alpineProgram = if (!AlpineProgramIds.isId(appId)) null else alpinePrograms.program(appId) ?: throw LaunchException(context.getString(R.string.launch_alpine_program_missing))
         val alpineBefore = alpineProgram?.let {
             SessionController.starting(appId, context.getString(R.string.session_checking_alpine))
-            AlpineChanges.requireUnchanged(context)
+            env.requireAlpineUnchanged()
+            AlpineChanges.rememberWorld(context, rootfs)
             // Before the record: the helpers' binds would otherwise put stand-ins into Alpine's /etc meanwhile.
             env.ensureBindTargets()
             val started = SystemClock.elapsedRealtime()
@@ -242,6 +284,12 @@ class FlatpakLauncher(private val context: Context) {
             AlpineRoot.of(program, rootfs, emptyApp, arch, BuildConfig.ALPINE_BRANCH, alpineBefore!!.l2sBinds, bwrap)
         }
         val checkAlpine = alpineProgram != null && userSettings?.checkAlpine != false
+        // Kept until the session's comparison: a run ended meanwhile compares at its next start.
+        if (checkAlpine) {
+            val started = SystemClock.elapsedRealtime()
+            AlpineChanges.saveRecord(context, alpineProgram!!.name, alpineBefore!!.stamps)
+            DebugLog.i { "Alpine's record kept in ${SystemClock.elapsedRealtime() - started} ms" }
+        }
         // The app's terminal always opens in the app home, whatever home the app is set to: a
         // shell there can't reach the shared home, Android's storage or a temporary home.
         if (shellSession) settings = settings.copy(homeModeChoice = HomeMode.PRIVATE)
@@ -254,28 +302,23 @@ class FlatpakLauncher(private val context: Context) {
         if (StorageTasks.busyWith(appId) || (settings.homeMode == HomeMode.TEMPORARY && StorageTasks.exportingTempHome(StorageTaskService.pendingTasks(context)))) {
             throw LaunchException(context.getString(R.string.launch_storage_busy))
         }
+        if (settings.homeMode != HomeMode.TEMPORARY) {
+            // Out of the cache while the app runs, where Android would clear it when storage runs low ([endWork] moves it back).
+            cacheInWork = runningCache.take(appId)
+            if (!cacheInWork) SessionController.log("[flatdroid] the app's cache couldn't move to the work folder; Android may clear it while the app runs")
+            warnIfStorageLow()
+        }
         var plan = when (val result = plan(appId, settings, userSettings)) {
             is PlanResult.Ready -> result.plan
             is PlanResult.ElectronSwapNeeded -> {
-                SessionController.offerElectron(
-                    SessionState.ElectronOffer(
-                        appId, result.version, result.binaryArch,
-                        problem = when {
-                            result.version == null -> context.getString(R.string.electron_version_unknown)
-                            result.hasNativeModules -> context.getString(R.string.electron_native_modules, result.binaryArch)
-                            else -> null
-                        },
-                    )
-                )
+                offerElectron(appId, result)
                 return false
             }
             else -> throw LaunchException(describe(result))
         }
-        // X11, or a terminal app's terminal, the first time an app needs them: the user is asked first.
-        SessionPackages.missing(context, PackageGroup.needed(plan.wayland, plan.terminal))?.let { group ->
-            SessionController.offerPackages(SessionState.PackagesOffer(appId, group, shell = shellSession))
-            return false
-        }
+        // X11, a terminal app's terminal, or wayvnc, the first time an app needs them: the user is asked first.
+        val needed = PackageGroup.needed(plan.wayland, plan.terminal, wayvnc = userSettings?.wayvnc == true)
+        if (SessionPackages.offerMissing(context, appId, needed, shell = shellSession)) return false
         if (!shellSession) store.update { it.copy(lastOpened = System.currentTimeMillis()) }
 
         // Alpine's files aren't the installation's: Alpine safe launch checks those.
@@ -284,6 +327,14 @@ class FlatpakLauncher(private val context: Context) {
         // Installed from the terminal: extra data still to unpack, checked first (above), then
         // everything again, in case the script changed another package's files.
         if (alpineRoot == null && applyExtraData(appId, record = checkOn && !fileCheckSkipped) && checkOn && !fileCheckSkipped && !checkFiles(appId)) return false
+        // The check removed a changed Electron swap: it is offered again, saying why.
+        if (swapRemoved) {
+            when (val result = plan(appId, settings, userSettings)) {
+                is PlanResult.ElectronSwapNeeded -> offerElectron(appId, result, changed = true)
+                else -> throw LaunchException(describe(result))
+            }
+            return false
+        }
 
         SessionController.starting(appId, context.getString(R.string.session_preparing_files))
         val home = prepareHome(appId, settings.homeMode)
@@ -366,7 +417,7 @@ class FlatpakLauncher(private val context: Context) {
         checkBindSources(plan)
 
         SessionController.starting(appId, context.getString(R.string.session_starting_display))
-        val frameRate = userSettings?.frameRate ?: UserSettings.DEFAULT_FRAME_RATE
+        val frameRate = userSettings?.frameRateFor(DisplayRefresh.fastest(context)) ?: UserSettings.DEFAULT_FRAME_RATE
         val resampler = userSettings?.resampler ?: Resampler.FAST
         var app: ProotProcess? = null
         // When the app first started running, for the time it was used.
@@ -392,7 +443,7 @@ class FlatpakLauncher(private val context: Context) {
                     camera = portalNodes.isNotEmpty(), clipboard = settings.sharesClipboard, wayland = plan.wayland,
                     externalViewer = externalViewer, interfaceSize = if (plan.scales) settings.interfaceSize else 100,
                     memfd = SessionScript.kernelHasMemfd(Os.uname().release), terminal = plan.terminal, glx = plan.glx,
-                    xwayland = plan.xwayland,
+                    xwayland = plan.xwayland, xDisplay = helpers.serverDisplay,
                 ),
                 audio,
                 Fdsec.Filter(extraSyscalls = security.extraSyscallFilter),
@@ -445,6 +496,7 @@ class FlatpakLauncher(private val context: Context) {
                     cameraAsked = if (!watchCameraPortal) null else AtomicBoolean().let { seen -> { if (seen.compareAndSet(false, true)) cameraPortalSeen(store) } },
                     appId = appId, notify = settings.sendsNotifications,
                     hostCommands = hostRuns?.let { HostCommandBus(it, ::descriptorPath) },
+                    gtkTheme = gtkThemeFiles(plan)::write,
                 )
                 camera?.takeIf { portalNodes.isNotEmpty() }?.let {
                     cameraHelpers = startCamera(it, Fdsec.Filter(extraSyscalls = security.extraSyscallFilter, noInternet = true))
@@ -466,10 +518,10 @@ class FlatpakLauncher(private val context: Context) {
             val hidden = if (security.hideHelperProcesses) HelperProcesses.procPaths(ProotRunner.runningPids()) else emptyList()
             // /proc entries Android doesn't let apps read, where Flatdroid knows the real value (the kernel's version, say).
             val procStandIns = env.realProcStandIns()
-            // Device mode: the cameras' devices, and the library that answers on them, preloaded first.
-            // An Alpine program gets the library without cameras too: it stands in for the device
-            // event socket Android refuses, which Alpine's libudev needs (Fdv4l2).
-            val preload = cameraBinds.isNotEmpty() || alpineRoot != null
+            // Preloaded first into every app and Alpine program: the library that answers on device
+            // mode's cameras, or without them its device event socket alone. Android refuses that
+            // socket, and without it libudev gives no monitor and libusb doesn't start (programs
+            // that go on unchecked crash) (Fdv4l2).
             // Preloaded into a Flatpak's processes: memfd_create's fallback on kernels without memfd
             // (Fdshm), and the wait calls Android's app filter doesn't trap on x86_64 (Fdlegacy).
             val libDir = File(env.paths().fdshm).parentFile
@@ -485,16 +537,16 @@ class FlatpakLauncher(private val context: Context) {
                 binds = plan.binds.copy(
                     fakeProc = procStandIns,
                     cameraBinds = cameraBinds,
-                    fdv4l2 = preload,
+                    eventSocket = true,
                 ).let { binds ->
                     if (hidden.isEmpty()) binds else binds.copy(hiddenProc = hidden, emptyDir = emptyDir.path)
                 }.let { binds -> AppPreload.withLibraries(binds, appPreloads, preloadList.path) },
-                environment = if (!preload) plan.environment
-                    else plan.environment + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) + (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD])),
+                environment = LaunchEnvironment.onDisplay(plan.environment, XDisplays.offered(helpers.x11Dir)) + (if (cameraBinds.isEmpty()) emptyMap() else Fdv4l2.ENVIRONMENT) +
+                    (PRELOAD to Fdv4l2.preload(plan.environment[PRELOAD], cameras = cameraBinds.isNotEmpty())),
             )
             plan = forSession(plan)
             SessionController.log("[flatdroid] " + describeFilter(plan.filter, hidden.size))
-            var triedNewerFlags = false
+            var triedFallbackFlags = false
             var triedWithoutFlatpakInfo = false
             while (true) {
                 hostRuns?.plan = plan
@@ -522,10 +574,11 @@ class FlatpakLauncher(private val context: Context) {
                     // Tagged: the app writes these, and a line of its own claiming to be Flatdroid's would show as the app's.
                     SessionController.log("[app] $line")
                 }
+                app.runsApp = true
                 // Hidden, the app goes quiet and then pauses, unless it continues while hidden, and with no
                 // window it is paused whatever it continues; with an external viewer Flatdroid can't tell
                 // what is on screen or open.
-                if (!externalViewer) app.pid?.let { HiddenPause.attach(it, player, pauseWhenHidden = !settings.continueWhileHidden, onPaused = { on -> camera?.paused(on); mic?.paused(on) }) }
+                if (!externalViewer) app.pid?.let { HiddenPause.attach(it, helpers.process?.pid, player, pauseWhenHidden = !settings.continueWhileHidden, onPaused = { on -> camera?.paused(on); mic?.paused(on) }) }
                 if (runningSince == null) {
                     runningSince = System.currentTimeMillis()
                     // Counted once the app runs, so a launch that failed or was stopped while starting isn't.
@@ -540,6 +593,8 @@ class FlatpakLauncher(private val context: Context) {
                         waylandSocket = File(helpers.waylandDir, GuestPaths.WAYLAND_SOCKET).path.takeIf { plan.wayland },
                         shareClipboard = settings.sharesClipboard,
                         outputRefresh = frameRate.takeIf { plan.wayland && it <= SessionScript.MAX_OUTPUT_REFRESH },
+                        frameRate = frameRate,
+                        maximizeNewWindows = plan.xwaylandApp,
                     ),
                 )
                 val code = app.waitFor()
@@ -556,13 +611,13 @@ class FlatpakLauncher(private val context: Context) {
                     needsX11 = true
                     return true
                 }
-                if (plan.isElectron && !settings.newerElectronFlags && gpuFailed.get() && !triedNewerFlags) {
-                    // Newer Electron: relaunch once with its extra flags, and keep them if they help.
-                    triedNewerFlags = true
-                    settings = settings.copy(newerElectronFlags = true)
-                    store.update { it.copy(newerElectronFlags = true) }
-                    SessionController.log("[flatdroid] relaunching with ${Electron.NEWER_FLAGS.joinToString(" ")}")
-                    SessionController.starting(appId, context.getString(R.string.session_relaunching_newer_flags))
+                if (plan.isElectron && !settings.fallbackElectronFlags && gpuFailed.get() && !triedFallbackFlags) {
+                    // Relaunch once with Electron's fallback flags, and keep them if they help.
+                    triedFallbackFlags = true
+                    settings = settings.copy(fallbackElectronFlags = true)
+                    store.update { it.copy(fallbackElectronFlags = true) }
+                    SessionController.log("[flatdroid] relaunching with ${Electron.FALLBACK_FLAGS.joinToString(" ")}")
+                    SessionController.starting(appId, context.getString(R.string.session_relaunching_fallback_flags))
                     plan = (plan(appId, settings, userSettings) as? PlanResult.Ready)?.plan?.let(::forSession)
                         ?: throw LaunchException(context.getString(R.string.launch_app_changed))
                     // The app has run, so it may have replaced its own directories with links meanwhile.
@@ -589,11 +644,13 @@ class FlatpakLauncher(private val context: Context) {
                         continue
                     }
                 }
-                if (triedNewerFlags && (gpuFailed.get() || code != 0)) {
+                // An error after a long run isn't about the flags.
+                val failedSoon = code != 0 && SystemClock.elapsedRealtime() - attemptStarted < LaunchPlanner.NO_X_DISPLAY_START_MS
+                if (triedFallbackFlags && (gpuFailed.get() || failedSoon)) {
                     // The flags didn't fix it; don't keep them for next time.
-                    store.update { it.copy(newerElectronFlags = false) }
-                    SessionController.log("[flatdroid] the newer Electron flags didn't help; turned them off again")
-                    throw LaunchException(context.getString(R.string.launch_newer_flags_failed, code))
+                    store.update { it.copy(fallbackElectronFlags = false) }
+                    SessionController.log("[flatdroid] the fallback Electron flags didn't help; turned them off again")
+                    throw LaunchException(context.getString(R.string.launch_fallback_flags_failed, code))
                 }
                 // Here the app ended by itself (a Stop cancels the session before this). proot exits 0
                 // when the app was killed by a signal, so its report decides; otherwise the exit code does.
@@ -636,22 +693,20 @@ class FlatpakLauncher(private val context: Context) {
             step { helpers.stop() }
             step { endEscaped() }
             // Once nothing of the program's runs any more: what it changed in Alpine.
-            if (alpineBefore != null && checkAlpine && runningSince != null) step {
+            var compared = !checkAlpine || runningSince == null
+            if (alpineBefore != null && !compared) step {
                 val started = SystemClock.elapsedRealtime()
-                val after = AlpineChanges.snapshot(rootfs, File(env.paths().l2sDir)).stamps
-                val suspects = AlpineChanges.changes(alpineBefore.stamps, after)
-                // Content checked only for suspects, against apk's own record (read now: a change to it is reported too).
-                val installed by lazy { alpinePrograms.installedChecksums() }
-                val changes = AlpineChanges.real(suspects, alpineBefore.stamps, after) { rel ->
-                    installed[rel]?.let { sum -> runCatching { File(rootfs, rel).inputStream().use { AlpinePackages.matches(sum, it) } }.getOrDefault(false) } == true
-                }
-                if (changes.size < suspects.size) SessionController.log("[flatdroid] ${suspects.size - changes.size} of Alpine's entries changed only their times or are new empty folders; left out")
+                val (suspects, changes) = AlpineChanges.compare(rootfs, File(env.paths().l2sDir), alpineBefore.stamps) { alpinePrograms.installedChecksums() }
+                if (changes.size < suspects) SessionController.log("[flatdroid] ${suspects - changes.size} of Alpine's entries changed only their times or are new empty folders; left out")
                 SessionController.log("[flatdroid] Alpine's files compared in ${SystemClock.elapsedRealtime() - started} ms")
                 if (changes.isNotEmpty()) {
                     AlpineChanges.keep(context, alpineProgram.name, changes)
                     SessionController.log("[flatdroid] the program changed ${changes.size} of Alpine's files: ${changes.take(5).joinToString()}")
                 }
+                compared = true
             }
+            // Not compared, or the result not written (storage full): the record stays, and is compared before anything runs in Alpine again.
+            if (alpineBefore != null) step { if (compared) AlpineChanges.dropRecord(context) else AlpineChanges.setAsideRecord(context) }
             // proot leaves the private binds' mount points behind in the shared home, where the
             // user sees them (empty .ssh, .bashrc, .config and the rest). Remove the empty ones.
             // A private home gets them too when it shares hidden files (a temporary one goes anyway).
@@ -708,6 +763,26 @@ class FlatpakLauncher(private val context: Context) {
 
     /** Whether the last [checkFiles] was skipped by the user. */
     private var fileCheckSkipped = false
+    /**
+     * Whether a [checkFiles] of this launch removed the app's Electron swap, whose files had changed.
+     * Never reset: a second check (after extra data) finds no swap, and must not hide the first's.
+     */
+    private var swapRemoved = false
+    /** [prepareElectron] built the swap and recorded its baseline just now: this launch's check skips it. */
+    private var swapBaselined = false
+
+    /** Asks before preparing the Electron swap [result] needs, or says why none can work. [changed]: the earlier one was removed by the file check. */
+    private fun offerElectron(appId: String, result: PlanResult.ElectronSwapNeeded, changed: Boolean = false) = SessionController.offerElectron(
+        SessionState.ElectronOffer(
+            appId, result.version, result.binaryArch,
+            problem = when {
+                result.version == null -> context.getString(R.string.electron_version_unknown)
+                result.hasNativeModules -> context.getString(R.string.electron_native_modules, result.binaryArch)
+                else -> null
+            },
+            changed = changed,
+        )
+    )
 
     /**
      * Runs the extra-data scripts of [appId]'s deployments that haven't run ([ExtraData]): Flatdroid
@@ -744,22 +819,23 @@ class FlatpakLauncher(private val context: Context) {
         // must not put "Checking files" back over the launch or the ended session.
         val checking = AtomicBoolean(true)
         SessionController.onSkipFileCheck = { cancelled.set(true) }
-        val problems = try {
-            IntegrityGuard(context).verify(
-                appId,
-                onProgress = { ref, done, total ->
-                    // Throttled: a per-file UI emission would flood the flow over a large runtime.
-                    // 0 of 0: the deployment's files are still being listed.
-                    // No counts in the text (the notification and the pinned row would show them cut off or stale): the dial has them, the log gets the total.
-                    val detail = if (total == 0) context.getString(R.string.session_listing_files, ref.name)
-                        else context.getString(R.string.session_checking_files, ref.name)
-                    if (total > 0 && done == total && checking.get()) SessionController.log("[flatdroid] Checked $total files: ${ref.name}")
-                    if (checking.get() && !cancelled.get() && (done == total || done % 500 == 0))
-                        SessionController.starting(appId, detail, skippable = true, fraction = if (total > 0) done.toFloat() / total else null)
-                },
-                // Skip, or Stop (which interrupts this thread): either ends the walk and the hashing at once.
-                cancelled = { cancelled.get() || Thread.currentThread().isInterrupted },
-            )
+        val guard = IntegrityGuard(context)
+        fun progress(name: String, done: Int, total: Int) {
+            // Throttled: a per-file UI emission would flood the flow over a large runtime.
+            // 0 of 0: the deployment's files are still being listed.
+            // No counts in the text (the notification and the pinned row would show them cut off or stale): the dial has them, the log gets the total.
+            val detail = if (total == 0) context.getString(R.string.session_listing_files, name)
+                else context.getString(R.string.session_checking_files, name)
+            if (total > 0 && done == total && checking.get()) SessionController.log("[flatdroid] Checked $total files: $name")
+            if (checking.get() && !cancelled.get() && (done == total || done % 500 == 0))
+                SessionController.starting(appId, detail, skippable = true, fraction = if (total > 0) done.toFloat() / total else null)
+        }
+        // Skip, or Stop (which interrupts this thread): either ends the walk and the hashing at once.
+        val stop = { cancelled.get() || Thread.currentThread().isInterrupted }
+        val swapName = "Electron ($appId)"
+        val (problems, swapDiff) = try {
+            val problems = guard.verify(appId, onProgress = { ref, done, total -> progress(ref.name, done, total) }, cancelled = stop)
+            problems to if (stop() || swapBaselined) null else guard.verifySwap(appId, onProgress = { done, total -> progress(swapName, done, total) }, cancelled = stop)
         } finally {
             checking.set(false)
             SessionController.onSkipFileCheck = null
@@ -769,6 +845,13 @@ class FlatpakLauncher(private val context: Context) {
         // Skip drops the check entirely and launches, even if an earlier deployment already flagged.
         fileCheckSkipped = cancelled.get()
         if (cancelled.get()) return true
+        if (swapDiff?.clean == false) {
+            swapDiff.tampered.forEach { SessionController.log("[flatdroid] changed in $swapName: ${FileIntegrity.escape(it)}") }
+            swapDiff.removed.forEach { SessionController.log("[flatdroid] removed in $swapName: ${FileIntegrity.escape(it)}") }
+            electronSwap(appId).delete()
+            guard.forgetSwap(appId)
+            swapRemoved = true
+        }
         if (problems.isEmpty()) return true
         for (p in problems) {
             p.tampered.forEach { SessionController.log("[flatdroid] changed in ${p.ref.name}: ${FileIntegrity.escape(it)}") }
@@ -880,14 +963,22 @@ class FlatpakLauncher(private val context: Context) {
     private fun writeDesktopFiles(home: File, plan: LaunchPlan, user: UserSettings?) {
         File(etcDir, USER_DIRS).writeTextAtomically(HomeFolders.userDirs { File(home, it).isDirectory }, durable = false)
         val dark = isDarkTheme(user)
+        val accent = AndroidAppearance.accent(context)
         AndroidTarFs.deleteTree(desktopDir)
-        for (gtk in listOf("gtk-3.0", "gtk-4.0")) {
-            File(desktopDir, "$gtk/settings.ini").apply { parentFile!!.mkdirs() }.writeTextAtomically(DesktopConfig.gtkSettings(dark, user?.reduceMotion == true), durable = false)
+        desktopDir.mkdirs()
+        val theme = gtkThemeFiles(plan).write(accent)
+        for ((gtk, name) in listOf("gtk-3.0" to theme, "gtk-4.0" to null)) {
+            File(desktopDir, "$gtk/settings.ini").apply { parentFile!!.mkdirs() }
+                .writeTextAtomically(DesktopConfig.gtkSettings(dark, user?.reduceMotion == true, name), durable = false)
         }
+        File(etcDir, GSETTINGS_DEFAULTS).writeTextAtomically(DesktopConfig.gsettingsDefaults(theme), durable = false)
         // Only KDE runtimes have it.
-        val darkScheme = File(plan.runtime.files, DesktopConfig.BREEZE_DARK).takeIf { dark && it.isFile }?.let { runCatching { it.readTextUpTo() }.getOrNull() }
-        DesktopConfig.kdeglobals(dark, darkScheme)?.let { File(desktopDir, "kdeglobals").writeTextAtomically(it, durable = false) }
+        val scheme = File(plan.runtime.files, DesktopConfig.breeze(dark)).takeIf { it.isFile }?.let { runCatching { it.readTextUpTo() }.getOrNull() }
+        DesktopConfig.kdeglobals(dark, scheme, accent)?.let { File(desktopDir, "kdeglobals").writeTextAtomically(it, durable = false) }
     }
+
+    private fun gtkThemeFiles(plan: LaunchPlan) =
+        GtkThemeFiles(desktopDir, listOf(plan.app.files, plan.runtime.files), LaunchEnvironment.triplet(arch), rootfs)
 
     /** What [fd] (a descriptor an app passed on the bus) is open on, such as `/dev/pts/3`; null when unreadable. */
     private fun descriptorPath(fd: java.io.FileDescriptor): String? =
@@ -926,16 +1017,19 @@ class FlatpakLauncher(private val context: Context) {
         val alpine = alpineRoot
         val app = alpine?.app ?: installation.app(appId)
         val security = user?.security ?: SecuritySettings()
-        // Developer settings count only while developer options are on.
+        // Developer settings that lower protection count only while developer options are on;
+        // the others (an app's fixes among them) hold either way.
         val developerOptions = user?.developerOptions == true
         return LaunchOptions(
-            environment = if (developerOptions) settings.environment else emptyMap(),
-            newerElectronFlags = settings.newerElectronFlags,
-            extraArgs = if (developerOptions) settings.launchArgs else emptyList(),
+            environment = settings.environment,
+            fallbackElectronFlags = settings.fallbackElectronFlags,
+            extraArgs = settings.launchArgs,
             forceX11 = settings.forceX11,
-            xwayland = developerOptions && settings.xwayland,
+            xwayland = settings.offersX11,
+            // Unset: on with an external viewer.
+            standaloneX = settings.standaloneX(user?.externalViewer == true),
             electronSwap = app?.takeIf { alpine == null }?.let { electronSwap(appId).preparedFor(it) },
-            wholeDev = settings.wholeDev,
+            wholeDev = developerOptions && settings.wholeDev,
             flatpakInfo = alpine == null && !settings.withoutFlatpakInfo,
             flatpakVersion = if (alpine == null && !settings.withoutFlatpakInfo) flatpakVersion() else null,
             languageTags = if (security.shareLocale) context.resources.configuration.locales.toLanguageTags().split(',').filter { it.isNotBlank() } else emptyList(),
@@ -944,6 +1038,8 @@ class FlatpakLauncher(private val context: Context) {
             extraSyscalls = if (developerOptions) settings.blocksExtraSyscalls else security.extraSyscallFilter,
             limitDevices = security.limitDevices,
             reduceMotion = user?.reduceMotion == true,
+            withoutBrowserSandbox = settings.withoutBrowserSandbox,
+            memfdReopenRefused = MemfdReopen.refused,
             terminal = InstalledApps(context).runsInTerminal(appId),
             shell = shellSession,
             alpine = alpine,
@@ -968,6 +1064,22 @@ class FlatpakLauncher(private val context: Context) {
         Handler(Looper.getMainLooper()).post { Toast.makeText(context, R.string.camera_portal_next_launch, Toast.LENGTH_LONG).show() }
     }
 
+    /** Below the free space Android clears caches up to ([LowStorage]): the user learns why the app's cache may be gone next time. */
+    private fun warnIfStorageLow() {
+        val resolver = context.contentResolver
+        val sdk = Build.VERSION.SDK_INT
+        // Global settings apps may read; Android's defaults when unset, or if a version refuses them.
+        val percent = runCatching { Settings.Global.getInt(resolver, LowStorage.PERCENT_KEY, LowStorage.defaultPercent(sdk)) }.getOrDefault(LowStorage.defaultPercent(sdk))
+        val maxBytes = runCatching { Settings.Global.getLong(resolver, LowStorage.MAX_BYTES_KEY, LowStorage.DEFAULT_MAX_BYTES) }.getOrDefault(LowStorage.DEFAULT_MAX_BYTES)
+        // Free space as Android's own trimming counts it, without the caches it could clear.
+        val data = StatFs(context.cacheDir.path)
+        val clearsUpTo = LowStorage.clearsUpTo(LowStorage.lowBytes(data.totalBytes, percent, maxBytes), sdk)
+        val free = data.availableBytes
+        if (free >= clearsUpTo) return
+        SessionController.log("[flatdroid] ${free shr 20} MiB of storage is free, Android will clear caches until ${clearsUpTo shr 20} MiB is free.")
+        Handler(Looper.getMainLooper()).post { Toast.makeText(context, R.string.launch_storage_low, Toast.LENGTH_LONG).show() }
+    }
+
     /** The app read a camera's or the screen's device: [AppSettings.videoFor] keeps it there. */
     private fun cameraDeviceUsed(store: AppSettingsStore) {
         runCatching { store.update { it.copy(cameraDeviceUsed = true) } }
@@ -977,7 +1089,11 @@ class FlatpakLauncher(private val context: Context) {
         val temporary = settings.homeMode == HomeMode.TEMPORARY
         // In Temporary Home mode the app's settings and cache are new at every launch too.
         val appData = if (temporary) TempHomes.root(context) else File(AppData.root(context), appId)
-        val cache = if (temporary) File(appData, "cache") else File(AppData.cacheRoot(context), appId)
+        val cache = when {
+            temporary -> File(appData, "cache")
+            cacheInWork -> File(AppData.runningCacheRoot(context), appId)
+            else -> File(AppData.cacheRoot(context), appId)
+        }
         val tmpBase = File(AppData.appTmpDir(context), appId)
         val launcher = AppData.launcherFiles(context)
         val home = GuestPaths.HOME
@@ -1016,7 +1132,8 @@ class FlatpakLauncher(private val context: Context) {
                     "hosts" -> launcher.hosts
                     "passwd" -> launcher.passwd
                     "group" -> launcher.group
-                    else -> File(etcDir, name) // resolv.conf and the machine-id's copy, written per launch
+                    // resolv.conf, shells, FLTK's options and the machine-id's copy, written per launch
+                    else -> File(etcDir, name.substringAfterLast('/'))
                 }
             },
             x11Sockets = helpers.x11Dir,
@@ -1025,6 +1142,7 @@ class FlatpakLauncher(private val context: Context) {
             fontDirs = launcher.fontDirs,
             hostFonts = SessionHelpers.ANDROID_FONTS.takeIf { androidFonts && it.isDirectory },
             desktopConfig = desktopDir,
+            gsettingsDefaults = File(etcDir, GSETTINGS_DEFAULTS),
             userDirs = File(etcDir, USER_DIRS),
             hostCommands = hostCommandsDir,
             zypakStandIn = File(hostCommandsDir, ZYPAK),
@@ -1034,6 +1152,7 @@ class FlatpakLauncher(private val context: Context) {
             runtimeCache = File(cache, RUNTIME_CACHE_DIR),
             runtimeDir = File(tmpBase, "run"),
             mergedDirs = File(tmpBase, "merged"),
+            appState = File(tmpBase, APP_STATE_DIR),
             userId = Os.getuid(),
             // Also under the app's cache: cleared with it, and only this app's own launches read it.
             ldCache = File(cache, LD_CACHE_DIR),
@@ -1094,6 +1213,8 @@ class FlatpakLauncher(private val context: Context) {
             if (guest in LaunchPlanner.RUNTIME_CACHE_DIRS) File(host).mkdirs()
         }
         plan.ldCache?.let(::prepareLdCache)
+        // The app's state folders' scratch: new for each session (this folder was emptied above).
+        for (dir in plan.appState) dir.mkdirs()
         // Mount points for the further binds: in the root, or in the app's own directory they fall in.
         for ((host, guest) in plan.binds.extra) {
             if (guest == "/app" || guest.startsWith("/app/") || guest.startsWith("/usr/")) continue
@@ -1129,7 +1250,9 @@ class FlatpakLauncher(private val context: Context) {
     /**
      * The app's XDG_RUNTIME_DIR (`/run/user/<uid>`), laid out as Flatpak lays it out: `app/<ID>`
      * for the app's own sockets (an editor's single-instance socket, say), and links to the
-     * session bus, /.flatpak-info and the sound server's directory where the app has them.
+     * session bus and the sound server's directory where the app has them. Not Flatpak's link to
+     * /.flatpak-info: GTK 3 reads it alone, to send its file dialogs to the FileChooser portal,
+     * which Flatdroid doesn't serve (Open did nothing). Without it GTK 3 shows its own.
      */
     private fun prepareRuntimeDir(appId: String, plan: LaunchPlan) {
         val guest = GuestPaths.runtimeDir(Os.getuid())
@@ -1139,7 +1262,6 @@ class FlatpakLauncher(private val context: Context) {
         if (plan.binds.extra.any { it.second == GuestPaths.SESSION_BUS_DIR }) {
             Os.symlink("../..${GuestPaths.SESSION_BUS_DIR.removePrefix("/run")}/${GuestPaths.SESSION_BUS_SOCKET}", File(dir, "bus").path)
         }
-        if (plan.flatpakInfo != null) Os.symlink("../../../.flatpak-info", File(dir, "flatpak-info").path)
         if (plan.binds.pulseSockets != null) Os.symlink("../..${GuestPaths.PULSE_DIR.removePrefix("/run")}", File(dir, "pulse").path)
     }
 
@@ -1183,13 +1305,15 @@ class FlatpakLauncher(private val context: Context) {
     /**
      * The app's side of the session's files, fresh for every launch: the shared /etc files (an app
      * could have changed them, since binds are writable), a copy of the machine-id, resolv.conf for
-     * the current network, and the camera's script, pipes and device-mode entries.
+     * the current network, the shells list, FLTK's options, and the camera's script, pipes and device-mode entries.
      */
     private fun writeSessionFiles(cameraNodes: List<CameraScript.Node>, cameraDevices: List<Fdv4l2.Device>, androidClasses: List<String>) {
         val launcher = AppData.launcherFiles(context)
         launcher.write()
         File(etcDir, "machine-id").writeTextAtomically(launcher.machineId.readText(), durable = false)
         File(etcDir, "resolv.conf").writeTextAtomically(env.resolvConf(), durable = false)
+        File(etcDir, LaunchPlanner.SHELLS).writeTextAtomically(GuestFiles.shells(), durable = false)
+        File(etcDir, LaunchPlanner.FLTK_PREFS.substringAfterLast('/')).writeTextAtomically(GuestFiles.fltkPrefs(), durable = false)
         for (dir in listOf(cameraPipeDir, cameraConfigDir, videoDir, cameraSysDir, emptyDir)) {
             AndroidTarFs.deleteTree(dir)
             dir.mkdirs()
@@ -1289,6 +1413,7 @@ class FlatpakLauncher(private val context: Context) {
         const val FLATPAK_PACKAGE = "flatpak"
         /** An Alpine program's bwrap stand-in, beside the host-command stand-ins. */
         const val ALPINE_BWRAP = "alpine-bwrap"
+        private const val GSETTINGS_DEFAULTS = "gsettings-defaults"
         const val AUDIO_TIMEOUT_MS = 10_000L
         const val BUS_TIMEOUT_MS = 10_000L
         /** Flatdroid's zypak, beside the "run on the host" stand-ins. */
@@ -1304,6 +1429,8 @@ class FlatpakLauncher(private val context: Context) {
         const val MAX_ZONE_BYTES = 1L shl 16
         /** Hidden subdirectory of the app's cache holding the runtime-cache scratch overlays. */
         const val RUNTIME_CACHE_DIR = ".flatdroid-runtime"
+        /** Under the app's per-launch folder: the scratch for its state folders ([HostDirs.appState]). */
+        const val APP_STATE_DIR = "app-var"
         const val LD_CACHE_DIR = ".flatdroid-ld"
     }
 }

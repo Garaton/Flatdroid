@@ -41,6 +41,25 @@ class FlatpakInstallationTest {
     }
 
     @Test
+    fun theVersionIsTheOneFlatpakInfoShows() {
+        // A deploy record as Flatpak wrote it (Mousepad 0.7.0; `flatpak info` says "Version: 0.7.0").
+        val record = javaClass.getResourceAsStream("/flatpak/mousepad.deploy")!!.use { it.readBytes() }
+        assertEquals("0.7.0", FlatpakInstallation.deployString(record, "appdata-version"))
+        assertEquals("Mousepad", FlatpakInstallation.deployString(record, "appdata-name"))
+        assertNull(FlatpakInstallation.deployString(record, "appdata-missing"))
+        // Not a string.
+        assertNull(FlatpakInstallation.deployString(record, "timestamp"))
+        // A cut or empty record gives nothing rather than failing.
+        for (size in 0 until record.size) FlatpakInstallation.deployString(record.copyOf(size), "appdata-version")
+
+        val files = TestInstallation(tmp.root).app("org.xfce.mousepad", metadata = appMetadata)
+        val installation = FlatpakInstallation(tmp.root, "aarch64")
+        assertNull(installation.version("org.xfce.mousepad"))
+        File(files.parentFile, "deploy").writeBytes(record)
+        assertEquals("0.7.0", installation.version("org.xfce.mousepad"))
+    }
+
+    @Test
     fun aReinstallCountsFromItsInstall() {
         TestInstallation(tmp.root).app("org.xfce.mousepad", metadata = appMetadata)
         val installation = FlatpakInstallation(tmp.root, "aarch64")

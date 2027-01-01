@@ -51,9 +51,12 @@
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Flatdroid">
+        <!-- Not recreated on rotation or keyboard changes: a relaunch froze the screen for about
+             0.7 s on a Cortex-A53, and the search field lost its focus. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
             android:theme="@style/Theme.Flatdroid"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -160,6 +163,19 @@
             android:authorities="com.garathon.flatdroid.opened"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- The image an app copied last, for Android's clipboard; reached only through the clipboard's grant. -->
+        <provider
+            android:name=".viewer.clipboard.ClipboardImageProvider"
+            android:authorities="com.garathon.flatdroid.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <!-- Pictures from apps and the network (icons, screenshots, notification and clipboard
+             images) decoded away from Flatdroid's process: no permissions, none of its files. -->
+        <service
+            android:name=".util.image.ImageService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":images" />
         <!-- Private homes in the Files app. MANAGE_DOCUMENTS: only Android's own Files app and
              picker can browse it; other apps get only what the user picks. -->
         <provider

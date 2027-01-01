@@ -3,7 +3,9 @@ package com.garathon.flatdroid.ui.settings.app
 import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -37,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -47,6 +48,7 @@ import com.garathon.flatdroid.R
 import com.garathon.flatdroid.audio.MicStreamer
 import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.flatpak.AppDetails
+import com.garathon.flatdroid.flatpak.WebEngine
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.settings.VideoMode
 import com.garathon.flatdroid.settings.HomeMode
@@ -57,6 +59,7 @@ import com.garathon.flatdroid.ui.settings.PermissionAsk
 import com.garathon.flatdroid.ui.settings.CameraRows
 import com.garathon.flatdroid.ui.settings.ScreenScaleRow
 import com.garathon.flatdroid.ui.settings.SettingsPageColumn
+import com.garathon.flatdroid.ui.settings.global.Stat
 import com.garathon.flatdroid.ui.settings.global.durationText
 import com.garathon.flatdroid.ui.settings.homeModeNames
 import com.garathon.flatdroid.ui.storage.ConfirmDialog
@@ -102,23 +105,21 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
             onDismiss = { confirm = null },
         )
     }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        AppIcon(s.app.icon, Modifier.size(96.dp))
-        Text(s.app.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-        Text(appSubtitle(s.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        s.env.onAddShortcut?.let { add ->
-            OutlinedButton(onClick = add, modifier = Modifier.padding(top = 12.dp)) {
-                Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.shortcut_add))
+    // Side by side where there is room (a phone held sideways, a tablet): what the app is beside
+    // what it gets, so the permissions are on the first screen.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= TWO_COLUMNS) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.row)) {
+                AppHeader(s, Modifier.weight(2f))
+                Column(Modifier.weight(3f), verticalArrangement = Arrangement.spacedBy(Spacing.row)) { AppAccess(s) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.row)) {
+                AppHeader(s, Modifier.fillMaxWidth())
+                AppAccess(s)
             }
         }
     }
-    if (s.env.showsWebContent) {
-        Text(stringResource(R.string.app_settings_web_content), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    }
-    PermissionChips(s)
-    UsageAndDetails(s)
 
     SettingsCard {
         SwitchRow(
@@ -174,17 +175,64 @@ fun AppOverviewPage(s: AppPageState) = SettingsPageColumn(null) {
     }
 }
 
-/** How long the app was used, and what its metadata says about it. */
+/** The Overview's content width from which the header and the cards sit side by side. */
+private val TWO_COLUMNS = 480.dp
+
+/** The app's icon, name and ID, how much it was used (as the global Overview shows all apps'), its shortcut button, and the web content warning. */
 @Composable
-private fun UsageAndDetails(s: AppPageState) {
-    val app = s.app
-    SettingsCard(title = stringResource(R.string.app_overview_used)) {
-        Text(
-            if (app.launches == 0) stringResource(R.string.app_overview_not_used)
-            else pluralStringResource(R.plurals.app_overview_used_value, app.launches, durationText(app.usedMillis), app.launches),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+private fun AppHeader(s: AppPageState, modifier: Modifier) {
+    val storage = s.env.storage
+    val context = LocalContext.current
+    val measuring = stringResource(R.string.app_settings_measuring)
+    val measuringSize = stringResource(R.string.storage_measuring_size)
+    // The last measured size stays shown while a new measurement runs.
+    fun size(bytes: Long?) = bytes?.let { Formatter.formatShortFileSize(context, it) }
+        ?.let { if (storage?.measuring == true) measuringSize.format(it) else it } ?: measuring
+
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        AppIcon(s.app.icon, Modifier.size(96.dp), placeholder = true)
+        Text(s.app.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+        Text(appSubtitle(s.app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(Spacing.small),
+            modifier = Modifier.fillMaxWidth().padding(top = Spacing.row),
+        ) {
+            Stat(size(storage?.total), stringResource(R.string.settings_page_storage))
+            Stat(durationText(s.app.usedMillis), stringResource(R.string.app_overview_time_used))
+            Stat(s.app.launches.toString(), stringResource(R.string.overview_launches))
+        }
+        s.env.onAddShortcut?.let { add ->
+            OutlinedButton(onClick = add, modifier = Modifier.padding(top = 12.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.shortcut_add))
+            }
+        }
+        // A Gecko browser only while it runs without its sandbox (its own setting).
+        val webContent = when (s.env.webEngine) {
+            WebEngine.CHROMIUM -> R.string.app_settings_web_content
+            WebEngine.GECKO -> R.string.app_settings_web_content_gecko.takeIf { s.settings.withoutBrowserSandbox }
+            null -> null
+        }
+        if (webContent != null) {
+            Text(
+                stringResource(webContent), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = Spacing.row),
+            )
+        }
     }
+}
+
+/** What the app gets: its permissions, and what its metadata says. */
+@Composable
+private fun AppAccess(s: AppPageState) {
+    PermissionChips(s)
+    AppDetailsCard(s)
+}
+
+/** What the app's metadata says about it. */
+@Composable
+private fun AppDetailsCard(s: AppPageState) {
     val details = s.env.details ?: return
     SettingsCard(title = stringResource(R.string.app_overview_details)) {
         val display = stringResource(
@@ -196,6 +244,7 @@ private fun UsageAndDetails(s: AppPageState) {
             }
         )
         val rows = listOfNotNull(
+            details.version?.let { R.string.app_detail_version to it },
             details.runtime?.let { R.string.app_detail_runtime to it },
             R.string.app_detail_display to display,
             details.installed?.let { R.string.app_detail_installed to DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) },
@@ -394,15 +443,28 @@ fun AppDisplayPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_displ
                 stringResource(if (app.waylandAndX11) R.string.app_settings_force_x11_hint else R.string.app_settings_force_x11_unavailable),
             )
         }
-        // A Wayland session's own X11: for programs the app starts that take only X11, or for an app
-        // that takes only X11, which then runs in a Wayland session.
-        if (app.wayland || app.terminal || app.x11) {
+        val forcedX11 = s.settings.forceX11 && app.waylandAndX11 && !app.terminal
+        // An X11 app runs on Xwayland in a Wayland session, or on its own X server (Xvnc). An app
+        // that also takes Wayland is X11 only with Force X11: shown, off until then.
+        if (!app.terminal && (app.waylandAndX11 || !app.wayland)) {
             SwitchRow(
-                s.settings.xwayland, { v -> s.editSettings { copy(xwayland = v) } },
-                stringResource(R.string.app_settings_xwayland),
-                stringResource(if (app.wayland || app.terminal) R.string.app_settings_xwayland_hint else R.string.app_settings_xwayland_x11_hint),
-                enabled = !(s.settings.forceX11 && app.waylandAndX11 && !app.terminal),
+                s.settings.standaloneX(s.env.externalViewer),
+                { v -> s.editSettings { copy(standaloneXChoice = v.takeIf { it != s.env.externalViewer }) } },
+                stringResource(R.string.app_settings_standalone_x),
+                stringResource(R.string.app_settings_standalone_x_hint),
+                enabled = forcedX11 || !app.wayland,
                 developer = true,
+                onReset = if (s.settings.standaloneXChoice != null) ({ s.editSettings { copy(standaloneXChoice = null) } }) else null,
+            )
+        }
+        // A Wayland session's own X11, for programs the app starts that take only X11.
+        if (app.wayland || app.terminal) {
+            SwitchRow(
+                s.settings.offersX11, { v -> s.editSettings { copy(xwayland = v.takeIf { it != s.settings.defaults.x11 }) } },
+                stringResource(R.string.app_settings_xwayland),
+                stringResource(R.string.app_settings_xwayland_hint),
+                enabled = !forcedX11,
+                onReset = if (s.settings.xwayland != null) ({ s.editSettings { copy(xwayland = null) } }) else null,
             )
         }
     }
@@ -553,6 +615,14 @@ fun AppPermissionsPage(s: AppPageState) = SettingsPageColumn(R.string.app_page_p
             stringResource(R.string.app_settings_clipboard_hint),
             onReset = if (s.settings.clipboard != null) ({ s.editSettings { copy(clipboard = null) } }) else null,
         )
+        if (s.env.webEngine == WebEngine.GECKO) {
+            SwitchRow(
+                s.settings.withoutBrowserSandbox, { v -> s.editSettings { copy(withoutBrowserSandbox = v) } },
+                stringResource(R.string.app_settings_browser_sandbox),
+                stringResource(R.string.app_settings_browser_sandbox_hint),
+                onReset = if (!s.settings.withoutBrowserSandbox) ({ s.editSettings { copy(withoutBrowserSandbox = true) } }) else null,
+            )
+        }
         // Any app, whether or not it asks for all devices; off by default.
         SwitchRow(
             s.settings.wholeDev, { v -> s.editSettings { copy(wholeDev = v) } },

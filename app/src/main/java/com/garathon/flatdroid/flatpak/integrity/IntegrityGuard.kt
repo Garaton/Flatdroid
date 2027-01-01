@@ -7,6 +7,8 @@ import com.garathon.flatdroid.flatpak.Deployment
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
 import com.garathon.flatdroid.flatpak.FlatpakRef
 import com.garathon.flatdroid.launcher.LaunchPlanner
+import com.garathon.flatdroid.launcher.electron.ElectronSwap
+import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import com.garathon.flatdroid.storage.AppData
 import java.io.File
 
@@ -19,11 +21,16 @@ import java.io.File
  * A baseline, once recorded for a commit, is never replaced: a reinstall or update that brings
  * the same commit back must match it, so damaged local data Flatpak reuses can't become the new
  * "known good" (link2symlink keeps a deployed file and its repository object in one file).
+ *
+ * An app's Electron swap ([ElectronSwap]) is checked with it: bound over the app's Electron, it is
+ * as writable to the app as its deployment. Its baseline is recorded when it is built, and
+ * replaced when it is built again.
  */
 class IntegrityGuard(context: Context) {
     private val env = AlpineEnvironment.get(context)
     private val installation = FlatpakInstallation(env.flatpakDir, env.arch)
     private val check = FileIntegrityCheck(AppData.integrityDir(context), File(env.paths().l2sDir))
+    private val electronDir = AppData.electronDir(context)
 
     /** A deployment whose files changed since its baseline. */
     data class Problem(val deployment: Deployment, val tampered: List<String>, val removed: List<String>) {
@@ -47,6 +54,9 @@ class IntegrityGuard(context: Context) {
 
         /** Where extra-data scripts unpack, relative to a deployment's `files/` (`/app/extra`). */
         const val EXTRA_DIR = "extra"
+
+        /** An Electron swap's manifest name, kept apart from the deployments' commits. */
+        fun swapKey(appId: String) = "electron-$appId"
 
         /** How a changed `metadata` (beside `files/`) is reported among the changed paths. */
         const val METADATA = "../metadata"
@@ -75,6 +85,47 @@ class IntegrityGuard(context: Context) {
             if (d.dir.name in skip || !baselinedCommits.add(d.dir.name)) continue
             record(d.dir.name, d.dir) { onStart(d.ref); { done, total -> onProgress(d.ref, done, total) } }
         }
+        val swap = swapOf(appId) ?: return
+        if (check.hasBaseline(swapKey(appId))) return
+        val ref = installation.app(appId)?.ref ?: return
+        onStart(ref)
+        check.baseline(swapKey(appId), swap, onProgress = { done, total -> onProgress(ref, done, total) })
+    }
+
+    /** [appId]'s Electron swap when it is prepared for the app's current deployment; null otherwise. */
+    fun swapOf(appId: String): File? {
+        val app = installation.app(appId) ?: return null
+        return File(electronDir, appId).takeIf { ElectronSwap.isPreparedFor(it, app, AndroidTarFs) }
+    }
+
+    /**
+     * After [appId]'s swap was built: drops the baseline of an earlier build, and records this one's
+     * when [record] (the file check is on; otherwise the first check records it).
+     */
+    fun swapBuilt(appId: String, record: Boolean) {
+        check.manifestFile(swapKey(appId)).delete()
+        if (record) swapOf(appId)?.let { check.baseline(swapKey(appId), it) }
+    }
+
+    /**
+     * Checks [appId]'s swap against its baseline. Without one it is recorded now and trusted, as a
+     * deployment is. Null when the app has no swap prepared.
+     */
+    fun verifySwap(
+        appId: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        cancelled: () -> Boolean = { false },
+    ): FileIntegrity.Diff? {
+        val swap = swapOf(appId) ?: return null
+        val key = swapKey(appId)
+        check.verify(key, swap, emptySet(), onProgress, cancelled)?.let { return it }
+        check.baseline(key, swap, emptySet(), onProgress, cancelled)
+        return FileIntegrity.Diff(emptyList(), emptyList())
+    }
+
+    /** Forgets [appId]'s swap's baseline, after the swap was removed. */
+    fun forgetSwap(appId: String) {
+        check.manifestFile(swapKey(appId)).delete()
     }
 
     /**
@@ -168,7 +219,8 @@ class IntegrityGuard(context: Context) {
     }
 
     /** Whether every deployed commit has a baseline (false after installs or updates while the check was off). */
-    fun allBaselined(): Boolean = deployedCommits().all(check::hasBaseline)
+    fun allBaselined(): Boolean =
+        deployedCommits().all(check::hasBaseline) && preparedSwaps().all { check.hasBaseline(swapKey(it)) }
 
     /**
      * After a reinstall that removed [problems]' changed files from the repository ([ChangedContent]):
@@ -224,8 +276,11 @@ class IntegrityGuard(context: Context) {
     /** Whether [file] is there, a dangling link too. */
     private fun exists(file: File): Boolean = runCatching { Os.lstat(file.path) }.isSuccess
 
-    /** Removes manifests for commits no longer deployed (after an update, uninstall or reset). */
-    fun cleanOrphans() = check.cleanExcept(deployedCommits())
+    /** Removes manifests for commits no longer deployed (after an update, uninstall or reset), and for swaps no longer there. */
+    fun cleanOrphans() = check.cleanExcept(deployedCommits() + preparedSwaps().map(::swapKey))
+
+    /** The apps whose Electron swap is prepared for their current deployment. */
+    private fun preparedSwaps(): List<String> = electronDir.list().orEmpty().filter { swapOf(it) != null }
 
     private fun deployedCommits(): Set<String> {
         val deployed = mutableSetOf<String>()

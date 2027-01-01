@@ -55,6 +55,40 @@ class LaunchPlannerTest {
     private fun Ready(result: PlanResult) = (result as PlanResult.Ready).plan
 
     @Test
+    fun theAppsEmptyStateFoldersGetAScratchAndWhatItShipsThereStays() {
+        runtimeWithGl()
+        val id = "org.kde.dolphin"
+        val files = inst.app(id, metadata = appMetadata(id, "dolphin"))
+        File(files, "bin").mkdirs()
+        File(files, "bin/dolphin").writeBytes(ExecutableTest.elf(0xb7))
+        val var_ = File(files, "var")
+        for (dir in listOf("lock", "run", "cache/samba", "lib/samba/private", "lib/shipped")) File(var_, dir).mkdirs()
+        File(var_, "lib/shipped/data").writeText("x")
+        File(var_, "spool").mkdirs()
+        java.nio.file.Files.createSymbolicLink(File(var_, "spool/link").toPath(), File("/tmp").toPath())
+        val state = File(tmp.root, "app-var")
+
+        val plan = Ready(planner.plan(id, dirs.copy(appState = state)))
+        val binds = plan.binds.extra.filter { it.second.startsWith("/app/var") }
+        // lib holds a file and spool a link: only their empty folders, and the empty top ones.
+        assertEquals(
+            listOf("cache", "lib/samba", "lock", "run").map { File(state, it).path to "/app/var/$it" },
+            binds,
+        )
+        assertTrue(File(state, "lib/samba/private") in plan.appState)
+        assertFalse(plan.appState.any { it.path.contains("shipped") || it.path.contains("spool") })
+        // Only folders in the whole of /app/var: each top folder.
+        File(var_, "lib/shipped/data").delete()
+        File(var_, "spool/link").delete()
+        val bare = Ready(planner.plan(id, dirs.copy(appState = state))).binds.extra.filter { it.second.startsWith("/app/var") }
+        assertEquals(listOf("cache", "lib", "lock", "run", "spool").map { "/app/var/$it" }, bare.map { it.second })
+        // None without the folder, or for an app without /app/var.
+        assertTrue(Ready(planner.plan(id, dirs)).binds.extra.none { it.second.startsWith("/app/var") })
+        var_.deleteRecursively()
+        assertTrue(Ready(planner.plan(id, dirs.copy(appState = state))).appState.isEmpty())
+    }
+
+    @Test
     fun nativeAppWithGlAndMetadataEnvironment() {
         runtimeWithGl()
         inst.runtime("org.freedesktop.Platform.GL.default", "26.08")
@@ -84,6 +118,56 @@ class LaunchPlannerTest {
         )
         assertEquals("1", plan.environment["LIBGL_ALWAYS_SOFTWARE"])
         assertEquals(dirs.home.path, plan.binds.home)
+    }
+
+    @Test
+    fun geckoBrowserRunsWithoutItsSandboxUnlessTurnedOff() {
+        runtimeWithGl()
+        val id = "org.example.Browser"
+        val files = inst.app(id, metadata = appMetadata(id, "browser"))
+        File(files, "bin").mkdirs()
+        // Not Gecko: none of its variables.
+        assertEquals(null, Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = true))).environment["MOZ_DISABLE_CONTENT_SANDBOX"])
+
+        File(files, "lib/browser").mkdirs()
+        File(files, "lib/browser/${Gecko.LIBRARY}").writeText("")
+        val plan = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = true, environment = mapOf("MOZ_DISABLE_RDD_SANDBOX" to "0"))))
+        assertEquals("1", plan.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
+        assertEquals("1", plan.environment["MOZ_DISABLE_UTILITY_SANDBOX"])
+        assertEquals("1", plan.environment["MOZ_DISABLE_GMP_SANDBOX"])
+        // The user's own variables win.
+        assertEquals("0", plan.environment["MOZ_DISABLE_RDD_SANDBOX"])
+
+        val off = Ready(planner.plan(id, dirs, LaunchOptions(withoutBrowserSandbox = false)))
+        assertEquals(null, off.environment["MOZ_DISABLE_CONTENT_SANDBOX"])
+    }
+
+    @Test
+    fun geckoGoesWithoutSealsOnlyWhereAMemfdCantBeReopened() {
+        runtimeWithGl()
+        val id = "org.example.Browser"
+        val files = inst.app(id, metadata = appMetadata(id, "browser"))
+        File(files, "bin").mkdirs()
+        // Not Gecko: never.
+        assertEquals(null, Ready(planner.plan(id, dirs, LaunchOptions(memfdReopenRefused = true))).environment["MOZ_SHM_NO_SEALS"])
+
+        File(files, "lib").mkdirs()
+        File(files, "lib/${Gecko.LIBRARY}").writeText("")
+        assertEquals(null, Ready(planner.plan(id, dirs, LaunchOptions(memfdReopenRefused = false))).environment["MOZ_SHM_NO_SEALS"])
+        // Also with the browser's sandbox kept.
+        val refused = Ready(planner.plan(id, dirs, LaunchOptions(memfdReopenRefused = true, withoutBrowserSandbox = false)))
+        assertEquals("1", refused.environment["MOZ_SHM_NO_SEALS"])
+    }
+
+    @Test
+    fun geckoIsFoundWhereBrowsersKeepIt() {
+        fun with(path: String) = File(tmp.root, "g-${path.replace('/', '-')}").apply { File(this, path).apply { parentFile.mkdirs() }.writeText("") }
+        assertTrue(Gecko.isGecko(with("lib/firefox/libxul.so")))
+        assertTrue(Gecko.isGecko(with("browser/libxul.so")))
+        assertTrue(Gecko.isGecko(with("lib/libxul.so")))
+        assertTrue(Gecko.isGecko(with("opt/waterfox/libxul.so")))
+        assertFalse(Gecko.isGecko(with("lib/firefox/browser/libxul.so")))
+        assertFalse(Gecko.isGecko(with("lib/firefox/libmozgtk.so")))
     }
 
     @Test
@@ -126,18 +210,19 @@ class LaunchPlannerTest {
         val files = inst.app("org.example.Tool", metadata = appMetadata("org.example.Tool", "tool", extra = "[Context]\ndevices=all;\n"))
         File(files, "bin").mkdirs()
         File(files, "bin/tool").writeBytes(ExecutableTest.elf(0xb7))
-        val withEtc = dirs.copy(etc = mapOf("resolv.conf" to File(tmp.root, "resolv.conf"), "passwd" to File(tmp.root, "passwd")))
+        val withEtc = dirs.copy(etc = mapOf("resolv.conf" to File(tmp.root, "resolv.conf"), "passwd" to File(tmp.root, "passwd"), "shells" to File(tmp.root, "shells")))
         val everything: (String) -> Boolean = { true }
         val limitedPlanner = LaunchPlanner(FlatpakInstallation(inst.root, "aarch64"), "aarch64", l2s, TestInstallation::readlink, everything)
 
         val open = Ready(limitedPlanner.plan("org.example.Tool", withEtc))
-        assertEquals(setOf("resolv.conf", "passwd"), open.binds.etc.keys)
+        // A runtime gets Flatdroid's shells: an IDE's wrapper would otherwise write one into it.
+        assertEquals(setOf("resolv.conf", "passwd", "shells"), open.binds.etc.keys)
         assertEquals(Fdsec.Filter(extraSyscalls = true, noInternet = false), open.filter)
         assertEquals(null, open.binds.sys)
         assertTrue("/dev/input" in open.binds.dev)
 
         val closed = Ready(limitedPlanner.plan("org.example.Tool", withEtc, LaunchOptions(network = false, extraSyscalls = false, limitDevices = true)))
-        assertEquals(setOf("passwd"), closed.binds.etc.keys)
+        assertEquals(setOf("passwd", "shells"), closed.binds.etc.keys)
         assertEquals(Fdsec.Filter(extraSyscalls = false, noInternet = true), closed.filter)
         assertEquals(DevNodes.LIMITED_SYS, closed.binds.sys)
         // `devices=all` with devices limited: only the basic nodes, not even the GPU.
@@ -201,14 +286,14 @@ class LaunchPlannerTest {
     }
 
     @Test
-    fun onlyAppsWithoutX11GetAWaylandSession() {
+    fun waylandAppsGetWaylandAndForceX11GoesToX11() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")
-        fun plan(id: String, sockets: String, force: Boolean = false): LaunchPlan {
+        fun plan(id: String, sockets: String, force: Boolean = false, standaloneX: Boolean = false): LaunchPlan {
             val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
             File(files, "bin").mkdirs()
             File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
-            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(forceX11 = force)))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(forceX11 = force, standaloneX = standaloneX)))
         }
         for (sockets in listOf("wayland;", "wayland;fallback-x11;", "x11;wayland;")) {
             val app = plan("org.example.App" + sockets.length, sockets)
@@ -219,30 +304,38 @@ class LaunchPlannerTest {
             assertEquals("/run/flatdroid/wayland/wayland-0", app.environment["WAYLAND_DISPLAY"])
             assertEquals(null, app.environment["DISPLAY"])
         }
-        // Force X11, for an app that takes both.
+        // Force X11, for an app that takes both: Xwayland, without the Wayland socket, at 100%.
         val forced = plan("org.example.Forced", "x11;wayland;", force = true)
-        assertFalse(forced.wayland)
+        assertTrue(forced.wayland)
+        assertTrue(forced.xwayland)
         assertEquals(null, forced.binds.waylandSockets)
         assertTrue(forced.binds.x11Sockets!!.endsWith("/x11"))
-        assertEquals(":1", forced.environment["DISPLAY"])
-        // An app that takes only Wayland keeps it: the setting is ignored.
-        assertTrue(plan("org.example.WaylandOnly", "wayland;", force = true).wayland)
-        val x11Only = plan("org.example.X11Only", "x11;")
-        assertFalse(x11Only.wayland)
-        assertEquals(":1", x11Only.environment["DISPLAY"])
+        assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, forced.environment["DISPLAY"])
+        assertFalse(forced.scales)
+        assertTrue(forced.xwaylandApp)
+        // With a standalone X server: Xvnc.
+        val standalone = plan("org.example.ForcedXvnc", "x11;wayland;", force = true, standaloneX = true)
+        assertFalse(standalone.wayland)
+        assertEquals(null, standalone.binds.waylandSockets)
+        assertEquals(":1", standalone.environment["DISPLAY"])
+        // An app that takes only Wayland keeps it: both settings are ignored.
+        assertTrue(plan("org.example.WaylandOnly", "wayland;", force = true, standaloneX = true).let { it.wayland && !it.xwayland })
+        // A Wayland app's own setting is ignored without Force X11.
+        assertEquals(wayland.path, plan("org.example.Unforced", "x11;wayland;", standaloneX = true).binds.waylandSockets)
     }
 
     @Test
-    fun anX11AppWithXwaylandRunsInAWaylandSession() {
+    fun anX11AppRunsOnXwaylandInAWaylandSession() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")
-        fun plan(id: String, sockets: String, xwayland: Boolean = true, terminal: Boolean = false): LaunchPlan {
+        fun plan(id: String, sockets: String, xwayland: Boolean = false, terminal: Boolean = false, standaloneX: Boolean = false): LaunchPlan {
             val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
             File(files, "bin").mkdirs()
             File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
-            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(xwayland = xwayland, terminal = terminal)))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(xwayland = xwayland, terminal = terminal, standaloneX = standaloneX)))
         }
-        for (sockets in listOf("x11;", "fallback-x11;")) {
+        // By default: an app that asks for no display at all is treated as an X11 one.
+        for (sockets in listOf("x11;", "fallback-x11;", "pulseaudio;")) {
             val app = plan("org.example.X" + sockets.length, sockets)
             assertTrue(sockets, app.wayland)
             assertTrue(app.xwayland)
@@ -254,21 +347,31 @@ class LaunchPlannerTest {
             assertEquals(null, app.environment["WAYLAND_DISPLAY"])
             assertFalse(app.scales)
             assertFalse(app.glx)
+            // Only its first window is maximised by the compositor, later main ones by the viewer.
+            assertTrue(app.xwaylandApp)
         }
-        val off = plan("org.example.Off", "x11;", xwayland = false)
-        assertFalse(off.wayland)
-        assertEquals(":1", off.environment["DISPLAY"])
-        assertTrue(off.scales)
-        // An app that takes Wayland too stays on it and keeps the Interface size.
-        val both = plan("org.example.Both", "x11;wayland;")
+        // A standalone X server: Xvnc.
+        val standalone = plan("org.example.Standalone", "x11;", standaloneX = true)
+        assertFalse(standalone.wayland)
+        assertFalse(standalone.xwayland)
+        assertFalse(standalone.xwaylandApp)
+        assertEquals(":1", standalone.environment["DISPLAY"])
+        // An app that takes Wayland too stays on it, and offers Xwayland only with its setting, keeping
+        // the Interface size (its X11 windows are stretched).
+        assertFalse(plan("org.example.Plain", "x11;wayland;").xwayland)
+        val both = plan("org.example.Both", "x11;wayland;", xwayland = true)
+        assertTrue(both.xwayland)
         assertEquals(wayland.path, both.binds.waylandSockets)
+        assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, both.environment["DISPLAY"])
         assertTrue(both.scales)
-        // Without X11 asked for, the setting adds no session of its own.
-        assertFalse(plan("org.example.Neither", "pulseaudio;").wayland)
-        // A terminal app that takes X11 gets Xwayland's display; its terminal still scales.
-        val terminal = plan("org.example.Terminal", "x11;", terminal = true)
+        // Every normal window of a Wayland app is maximised, also when it offers X11.
+        assertFalse(both.xwaylandApp)
+        // A terminal app that takes X11 gets Xwayland's display with the setting; its terminal still scales.
+        assertEquals(null, plan("org.example.TerminalOff", "x11;", terminal = true).environment["DISPLAY"])
+        val terminal = plan("org.example.Terminal", "x11;", xwayland = true, terminal = true)
         assertEquals(LaunchEnvironment.XWAYLAND_DISPLAY, terminal.environment["DISPLAY"])
         assertTrue(terminal.scales)
+        assertFalse(terminal.xwaylandApp)
     }
 
     @Test
@@ -299,17 +402,19 @@ class LaunchPlannerTest {
     }
 
     @Test
-    fun onlyAnX11SessionDrawnThroughGlGetsGlx() {
+    fun onlyAStandaloneX11SessionDrawnThroughGlGetsGlx() {
         runtimeWithGl()
         val wayland = tmp.newFolder("wayland")
-        fun plan(id: String, sockets: String, software: Boolean): LaunchPlan {
+        fun plan(id: String, sockets: String, software: Boolean, standaloneX: Boolean = true): LaunchPlan {
             val files = inst.app(id, metadata = appMetadata(id, "app", extra = "[Context]\nsockets=$sockets\n"))
             File(files, "bin").mkdirs()
             File(files, "bin/app").writeBytes(ExecutableTest.elf(0xb7))
-            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(softwareRendering = software)))
+            return Ready(planner.plan(id, dirs.copy(waylandSockets = wayland), LaunchOptions(softwareRendering = software, standaloneX = standaloneX)))
         }
         assertTrue(plan("org.example.GlX11", "x11;", software = false).glx)
         assertFalse(plan("org.example.SoftwareX11", "x11;", software = true).glx)
+        // Xwayland's GLX is its own.
+        assertFalse(plan("org.example.GlXwayland", "x11;", software = false, standaloneX = false).glx)
         assertFalse(plan("org.example.GlWayland", "wayland;", software = false).glx)
     }
 
@@ -424,8 +529,8 @@ class LaunchPlannerTest {
         assertTrue(plan.isElectron)
         assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS + "--x", plan.command)
 
-        val newer = Ready(planner.plan("md.obsidian.Obsidian", dirs, LaunchOptions(newerElectronFlags = true)))
-        assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS + Electron.NEWER_FLAGS + Electron.OZONE_X11, newer.command)
+        val fallback = Ready(planner.plan("md.obsidian.Obsidian", dirs, LaunchOptions(fallbackElectronFlags = true)))
+        assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS + Electron.FALLBACK_FLAGS + Electron.OZONE_X11, fallback.command)
     }
 
     @Test
@@ -450,19 +555,19 @@ class LaunchPlannerTest {
             plan.binds.extra.filter { it.first == standIn.path },
         )
         assertTrue("exec \"\$binary\" '--no-sandbox' '--disable-gpu' '--disable-dev-shm-usage' '--in-process-gpu' \"\$@\"" in plan.zypakStandIn!!)
-        // Electron as Node: the newer flags from the start, its window's failure being out of sight.
-        assertTrue("'--disable-dev-shm-usage' '--in-process-gpu' '--no-zygote' '--disable-gpu-sandbox' '--ozone-platform=x11'; placed=1" in plan.zypakStandIn!!)
+        // Electron as Node: the same flags, after its script.
+        assertTrue("'--disable-dev-shm-usage' '--in-process-gpu'; placed=1" in plan.zypakStandIn!!)
         // Without a stand-in's place, the binary itself.
         assertEquals(listOf("/app/obsidian") + Electron.BASE_FLAGS, Ready(planner.plan("md.obsidian.Obsidian", dirs)).command)
     }
 
     @Test
     fun electronFlagsNameTheSession() {
-        assertEquals(Electron.BASE_FLAGS, Electron.flags(newer = false, wayland = false))
-        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(newer = false, wayland = true))
-        assertEquals(Electron.BASE_FLAGS + Electron.NEWER_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(newer = true, wayland = true))
-        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND + Electron.REDUCED_MOTION, Electron.flags(newer = false, wayland = true, reduceMotion = true))
-        assertEquals(Electron.BASE_FLAGS + Electron.REDUCED_MOTION, Electron.flags(newer = false, wayland = false, reduceMotion = true))
+        assertEquals(Electron.BASE_FLAGS, Electron.flags(fallback = false, wayland = false))
+        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(fallback = false, wayland = true))
+        assertEquals(Electron.BASE_FLAGS + Electron.FALLBACK_FLAGS + Electron.OZONE_WAYLAND, Electron.flags(fallback = true, wayland = true))
+        assertEquals(Electron.BASE_FLAGS + Electron.OZONE_WAYLAND + Electron.REDUCED_MOTION, Electron.flags(fallback = false, wayland = true, reduceMotion = true))
+        assertEquals(Electron.BASE_FLAGS + Electron.REDUCED_MOTION, Electron.flags(fallback = false, wayland = false, reduceMotion = true))
     }
 
     @Test
@@ -669,8 +774,19 @@ class LaunchPlannerTest {
         // Alpine has no /etc/passwd here: a bind would make proot put one into Alpine's own folder.
         assertEquals(emptyMap<String, String>(), plan.binds.etc)
         File(rootfs, "etc/passwd").writeText("")
-        val withPasswd = Ready(planner.plan(program.id, dirs, LaunchOptions(alpine = root)))
+        File(rootfs, "etc/shells").writeText("")
+        val shells = dirs.copy(etc = dirs.etc + (LaunchPlanner.SHELLS to File(tmp.root, "shells")))
+        val withPasswd = Ready(planner.plan(program.id, shells, LaunchOptions(alpine = root)))
+        // Alpine keeps its own list of shells (with what apk added).
         assertEquals(setOf("passwd"), withPasswd.binds.etc.keys)
+        // GSettings' defaults go over the empty file Flatdroid made in Alpine, not over the user's.
+        val withDefaults = dirs.copy(gsettingsDefaults = File(tmp.root, "gsettings-defaults"))
+        fun boundDefaults() = Ready(planner.plan(program.id, withDefaults, LaunchOptions(alpine = root))).binds.extra.any { it.second == AlpineRoot.GSETTINGS_DEFAULTS }
+        assertFalse(boundDefaults())
+        val defaults = File(rootfs, AlpineRoot.GSETTINGS_DEFAULTS).apply { parentFile!!.mkdirs(); writeText("") }
+        assertTrue(boundDefaults())
+        defaults.writeText("[org/gnome/desktop/interface]\n")
+        assertFalse(boundDefaults())
         // The refusing bwrap goes over Alpine's own, only where Alpine has one.
         val standIn = File(tmp.root, "bwrap").apply { writeText("") }
         val withBwrap = root.copy(bwrap = standIn.path)

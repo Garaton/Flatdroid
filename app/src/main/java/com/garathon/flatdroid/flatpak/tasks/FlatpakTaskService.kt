@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.StatFs
+import android.system.ErrnoException
+import android.system.Os
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.garathon.flatdroid.MainActivity
@@ -52,6 +54,7 @@ import com.garathon.flatdroid.storage.TempHomes
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.DoneNotice
 import com.garathon.flatdroid.util.appScope
+import com.garathon.flatdroid.util.io.httpDownload
 import com.garathon.flatdroid.util.startDataSyncForeground
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import kotlinx.coroutines.CancellationException
@@ -72,7 +75,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.io.IOException
-import kotlin.concurrent.thread
 
 /** A file check's reinstall left packages over; they are in [PendingReinstall]. */
 private class ReinstallFailed(message: String) : IOException(message)
@@ -354,26 +356,14 @@ class FlatpakTaskService : Service() {
     private fun packageOf(deployment: File): String = deployment.parentFile!!.parentFile!!.parentFile!!.name
 
     /**
-     * Alpine's packages: upgraded, then setup's list and the groups added since ([PackageGroup])
-     * installed when one of them is missing (setup gained a package since this Alpine was set up). Whether one is missing is asked while the
-     * upgrade runs: `apk info` only reads the package database, which the upgrade replaces whole,
-     * and an upgrade removes none of them. A failure is only logged: Flatpak's update doesn't
-     * depend on it.
+     * Alpine's packages: upgraded, then brought to what this version of Flatdroid wants of them
+     * ([AlpineSetup.updateCommands], most often nothing). A failure is only logged: Flatpak's
+     * update doesn't depend on it, and the next one tries again.
      */
     private fun updateAlpine(env: AlpineEnvironment) {
         val cache = env.apkCacheDir.apply { mkdirs() }
-        val monospace = PackageGroup.ANDROID_MONOSPACE.isFile
-        val packages = AlpineSetup.updateList(env.installer.rootfs, monospace)
-        var allInstalled = false
-        val check = thread(name = "apk-info") {
-            allInstalled = runCatching { env.run(listOf("/sbin/apk", "info", "-e") + packages).exitCode == 0 }.getOrDefault(false)
-        }
         try {
-            for (args in listOf(listOf("upgrade")) + AlpineSetup.updateAdds(env.installer.rootfs, monospace)) {
-                if (args.first() == "add") {
-                    check.join()
-                    if (allInstalled) return
-                }
+            for (args in listOf(listOf("upgrade")) + AlpineSetup.updateCommands(env.installer.rootfs, PackageGroup.ANDROID_MONOSPACE.isFile)) {
                 val command = AlpineSetup.apkCommand(args)
                 FlatpakTasks.newCommand(getString(R.string.task_updating_alpine))
                 FlatpakTasks.log("$ ${command.joinToString(" ")}", status = false)
@@ -389,9 +379,6 @@ class FlatpakTaskService : Service() {
                 }
             }
         } finally {
-            // Stopped with the task (an interrupt stops its proot); already over otherwise.
-            check.interrupt()
-            check.join()
             AndroidTarFs.deleteTree(cache)
         }
     }
@@ -481,7 +468,9 @@ class FlatpakTaskService : Service() {
                 val installation = FlatpakInstallation(env.flatpakDir, env.arch)
                 val freeing = task.apps.filterNot { it.keepRuntimes }.map { it.appId }
                 val refs = (task.appIds.flatMap(installation::ownExtensionRefs) + installation.freedRuntimeRefs(freeing)).distinct()
-                run(env, FlatpakCommands.uninstall(task.appIds, refs))
+                // This architecture's deployment: an app not deployed for it is gone already.
+                val apps = task.appIds.mapNotNull { installation.app(it)?.ref }
+                if (apps.isNotEmpty() || refs.isNotEmpty()) run(env, FlatpakCommands.uninstall(apps, refs))
                 PendingReinstall.update(applicationContext) { record -> PendingReinstall.withoutApps(record, task.appIds, refs.map { "runtime/$it" }) }
                 for (app in task.apps) removeAppFiles(app.appId, app.deleteData)
                 IntegrityGuard(applicationContext).cleanOrphans()
@@ -532,10 +521,15 @@ class FlatpakTaskService : Service() {
             is FlatpakTask.AlpineInstall -> {
                 require(task.packages.isNotEmpty() && task.packages.all(AlpinePackages::isPackageName)) { "Not package names: ${task.packages}" }
                 apk(env, listOf("add") + task.packages)
+                // The first Alpine program brings the cursor theme programs draw their pointer from.
+                if (!File(env.installer.rootfs, AlpineSetup.CURSORS_THEME_DIR).isDirectory) {
+                    apk(env, AlpineSetup.addArgs(AlpineSetup.CURSORS_VIRTUAL, listOf(AlpineSetup.CURSORS)))
+                }
             }
             is FlatpakTask.AlpineRemove -> {
                 // Flatdroid's own aren't listed as programs; refused here too.
-                task.packages.firstOrNull { !AlpinePackages.isPackageName(it) || it in AlpinePrograms.FLATDROID_PACKAGES }?.let {
+                val own = AlpineSetup.ownPackages(AlpinePrograms.worldOf(env.installer.rootfs))
+                task.packages.firstOrNull { !AlpinePackages.isPackageName(it) || it in own }?.let {
                     throw IOException(getString(R.string.task_alpine_own_package, it))
                 }
                 apk(env, listOf("del") + task.packages)
@@ -948,11 +942,12 @@ class FlatpakTaskService : Service() {
         flatpakRan = true
         FlatpakTasks.newCommand(phase)
         FlatpakTasks.log("$ ${command.joinToString(" ")}", status = false)
+        var attempt = command
         val result = try {
             againOnNetworkChange {
                 gated { pausedMillis, onStarted ->
-                    env.run(command, timeoutSeconds = TIMEOUT_SECONDS, pausedMillis = pausedMillis, onStarted = onStarted, onLine = FlatpakTasks::output)
-                }
+                    env.run(attempt, timeoutSeconds = TIMEOUT_SECONDS, pausedMillis = pausedMillis, onStarted = onStarted, onLine = FlatpakTasks::output)
+                }.also { if (FlatpakCommands.lostBundle(it.output)) attempt = FlatpakCommands.withoutBundles(command) }
             }
         } catch (e: RunInterruptedException) {
             if (e.killed) killed = true
@@ -988,24 +983,75 @@ class FlatpakTaskService : Service() {
      * on the connection itself, the change being told just after. It runs again once there is a
      * network, behind the gate as before: on mobile data it asks or waits as the setting says. What
      * was downloaded stays in Flatpak's repository (apk's cache), so it goes on from there.
-     * [NETWORK_TRIES] at most; tasks that don't download run once.
+     * [NETWORK_TRIES] times in a row at most when nothing came, [DOWNLOAD_TRIES] when some did, with
+     * longer pauses; tasks that don't download run once. The file the connection broke over is fetched
+     * by itself first ([fetchAlone]).
      */
     private fun againOnNetworkChange(attempt: () -> ProcessResult): ProcessResult {
-        var tries = 1
+        var tries = 0
+        var empty = 0
+        val fetched = HashSet<RepoFile>()
         while (true) {
             val gate = gate
             val before = gate?.changes()
             val result = attempt()
-            if (gate == null || result.timedOut || result.exitCode == 0 || tries >= NETWORK_TRIES) return result
+            tries++
+            empty = if ((FlatpakTasks.ui.value.step?.percent ?: 0) > 0) 0 else empty + 1
+            if (gate == null || result.timedOut || result.exitCode == 0 || empty >= NETWORK_TRIES || tries >= DOWNLOAD_TRIES) return result
             if (gate.changes() == before) {
                 if (!CONNECTION_ERROR.containsMatchIn(result.output)) return result
-                Thread.sleep(NETWORK_SETTLE_MS)
+                Thread.sleep(NETWORK_SETTLE_MS * tries)
             }
             if (!gate.awaitNetwork(NETWORK_WAIT_MS)) return result
             // The new network's DNS reaches Alpine's resolv.conf from its own callback.
             Thread.sleep(NETWORK_SETTLE_MS)
-            tries++
+            // Another whole file each time, so these tries come to an end by themselves.
+            RepoFile.lost(result.output)?.let { if (it !in fetched && fetchAlone(it, gate)) { fetched += it; tries = 0 } }
             FlatpakTasks.log(getString(R.string.task_log_network_retry))
+        }
+    }
+
+    /**
+     * Fetches [file] into Flatpak's repository, going on where a broken connection stopped, for as
+     * long as something comes; whether it is there now. What came stays for the task's next start.
+     */
+    private fun fetchAlone(file: RepoFile, gate: MeteredGate): Boolean {
+        val env = AlpineEnvironment.get(applicationContext)
+        val dir = File(env.cacheDir, RepoFile.CACHE_DIR)
+        val packed = File(dir, file.checksum)
+        val part = File(packed.path + ".part")
+        dir.listFiles()?.forEach { if (it != part && it != packed) it.delete() }
+        FlatpakTasks.log(getString(R.string.task_log_large_file), status = false)
+        var stuck = 0
+        while (!packed.isFile) {
+            val had = part.length()
+            try {
+                gate.await()
+                httpDownload(file.url, packed, RepoFile.MAX_BYTES) { done, total ->
+                    gate.await()
+                    FlatpakTasks.stepProgress(if (total > 0) done.toFloat() / total else 0f)
+                }
+            } catch (e: IOException) {
+                DebugLog.i { "Large file: $e" }
+                stuck = if (part.length() > had) 0 else stuck + 1
+                if (stuck >= NETWORK_TRIES || !gate.awaitNetwork(NETWORK_WAIT_MS)) return false
+                Thread.sleep(NETWORK_SETTLE_MS * (stuck + 1))
+            }
+        }
+        return try {
+            file.unpack(packed, File(env.flatpakDir, "repo")) { unpacked, mode ->
+                try {
+                    Os.chmod(unpacked.path, mode)
+                } catch (e: ErrnoException) {
+                    throw IOException(e)
+                }
+            }
+        } catch (e: IOException) {
+            // Flatpak downloads it as before.
+            DebugLog.i { "Large file: $e" }
+            false
+        } finally {
+            packed.delete()
         }
     }
 
@@ -1020,6 +1066,7 @@ class FlatpakTaskService : Service() {
         if (deleteData) {
             remove += File(AppData.root(ctx), appId)
             AppData.settings(ctx, appId).delete()
+            AppData.scrollFile(ctx, appId).delete()
             SavedSizes.removed(ctx, appId)
         }
         remove.forEach { AndroidTarFs.deleteTree(it) }
@@ -1030,21 +1077,26 @@ class FlatpakTaskService : Service() {
     /**
      * The task's notification: its name (or what it does now, [FlatpakTaskUi.phase]), the step or
      * status under it, and a progress bar that fills when the task can say how far it is (a
-     * download's percent, baselines and checks), moving without an end otherwise.
+     * download's percent, baselines and checks), moving without an end otherwise. While
+     * [cancelling], only what it does: nothing is left to press or to measure.
      */
-    private fun notification(task: FlatpakTask, title: String? = null, detail: String? = null, fraction: Float? = null, wait: MeteredWait? = null): Notification {
+    private fun notification(
+        task: FlatpakTask, title: String? = null, detail: String? = null, fraction: Float? = null, wait: MeteredWait? = null, cancelling: Boolean = false,
+    ): Notification {
         createChannel()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val cancel = PendingIntent.getService(
             this, 1, Intent(this, FlatpakTaskService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title ?: describe(this, task))
-            .apply { if (!detail.isNullOrBlank()) setContentText(detail) }
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        if (cancelling) return builder.build()
+        return builder
+            .apply { if (!detail.isNullOrBlank()) setContentText(detail) }
             .setProgress(PROGRESS_MAX, fraction?.let { (it * PROGRESS_MAX).toInt() } ?: 0, fraction == null)
             .apply {
                 if (wait == MeteredWait.ASK) {
@@ -1068,16 +1120,18 @@ class FlatpakTaskService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         FlatpakTasks.ui
             .filter { it.running == task }
-            .map { ui -> Shown(ui.phase ?: describe(this@FlatpakTaskService, task), ui.detail(this@FlatpakTaskService), ui.fraction?.let { (it * 100).toInt() }, ui.meteredWait) }
+            .map { ui ->
+                Shown(ui.phase ?: describe(this@FlatpakTaskService, task), ui.detail(this@FlatpakTaskService), ui.fraction?.let { (it * 100).toInt() }, ui.meteredWait, ui.cancelling)
+            }
             .distinctUntilChanged()
             .conflate()
-            .collect { (title, detail, percent, wait) ->
-                manager.notify(NOTIFICATION_ID, notification(task, title, detail, percent?.let { it / 100f }, wait))
+            .collect { (title, detail, percent, wait, cancelling) ->
+                manager.notify(NOTIFICATION_ID, notification(task, title, detail, percent?.let { it / 100f }, wait, cancelling))
                 delay(NOTIFICATION_INTERVAL_MS)
             }
     }
 
-    private data class Shown(val title: String, val detail: String?, val percent: Int?, val wait: MeteredWait?)
+    private data class Shown(val title: String, val detail: String?, val percent: Int?, val wait: MeteredWait?, val cancelling: Boolean)
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -1131,6 +1185,7 @@ class FlatpakTaskService : Service() {
         /** A command that failed on the connection, as Flatpak (libostree, libcurl) reports it: `While fetching <URL>: [6] Could not resolve hostname`. */
         private val CONNECTION_ERROR = Regex("While fetching \\S+: \\[\\d+]")
         private const val NETWORK_TRIES = 3
+        private const val DOWNLOAD_TRIES = 10
         /** For the next network's callbacks to come. */
         private const val NETWORK_SETTLE_MS = 2_000L
         private const val NETWORK_WAIT_MS = 60_000L
@@ -1188,9 +1243,11 @@ class FlatpakTaskService : Service() {
         /**
          * Runs [task] now, or queues it behind the running task or app ([FlatpakTasks.enqueue]); true
          * when it started now. It goes through the queue in either case, so it never jumps ahead of
-         * what already waits, or of a repair Flatdroid owes ([startNext]).
+         * what already waits, or of a repair Flatdroid owes ([startNext]). [byUser]: the user started
+         * it, so earlier failures count as seen ([Failures.userActed]).
          */
-        fun run(context: Context, task: FlatpakTask): Boolean {
+        fun run(context: Context, task: FlatpakTask, byUser: Boolean = true): Boolean {
+            if (byUser) Failures.userActed(tasksLeft = FlatpakTasks.ui.value.let { it.running != null || it.queue.isNotEmpty() })
             FlatpakTasks.enqueue(task)
             startNext(context)
             return FlatpakTasks.ui.value.running == task

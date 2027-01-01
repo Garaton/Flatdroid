@@ -53,11 +53,14 @@ import com.garathon.flatdroid.camera.AndroidCameras
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.flatpak.AppDetails
 import com.garathon.flatdroid.flatpak.FlatpakInstallation
+import com.garathon.flatdroid.flatpak.tasks.Failure
+import com.garathon.flatdroid.flatpak.tasks.Failures
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTask
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskService
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.flatpak.InstalledApp
 import com.garathon.flatdroid.flatpak.InstalledApps
+import com.garathon.flatdroid.flatpak.WebEngine
 import com.garathon.flatdroid.session.SessionController
 import com.garathon.flatdroid.shortcuts.ShortcutActivity
 import com.garathon.flatdroid.shortcuts.QuietLaunch
@@ -98,6 +101,7 @@ import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
 import com.garathon.flatdroid.ui.dialogs.PackagesDialog
 import com.garathon.flatdroid.ui.home.HomeScreen
 import com.garathon.flatdroid.ui.home.LaunchCover
+import com.garathon.flatdroid.ui.home.PreloadNewIcons
 import com.garathon.flatdroid.ui.home.InstallLinkDialog
 import com.garathon.flatdroid.ui.home.StatusBar
 import com.garathon.flatdroid.ui.browse.BrowseAppPager
@@ -111,6 +115,7 @@ import com.garathon.flatdroid.flatpak.catalog.Catalog
 import com.garathon.flatdroid.flatpak.catalog.CatalogImages
 import com.garathon.flatdroid.flatpak.catalog.CatalogState
 import com.garathon.flatdroid.ui.home.forgetIcons
+import com.garathon.flatdroid.util.image.IsolatedImages
 import com.garathon.flatdroid.util.DoneNotice
 import com.garathon.flatdroid.ui.home.rememberHomeListState
 import com.garathon.flatdroid.ui.dialogs.AlpineChangedDialog
@@ -143,6 +148,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
+import com.garathon.flatdroid.ui.theme.LocalReduceMotion
+import com.garathon.flatdroid.ui.theme.instantChange
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -248,9 +255,11 @@ class MainActivity : ComponentActivity() {
                         !setup.isComplete || setup.running -> AppStage.SETUP
                         else -> AppStage.MAIN
                     }
+                    val reduceMotion = LocalReduceMotion.current
                     AnimatedContent(
                         targetState = stage,
                         transitionSpec = {
+                            if (reduceMotion) return@AnimatedContent instantChange()
                             val shift = { width: Int -> width / 12 }
                             // Forward goes in from the right, back (a reset) from the left.
                             val forward = targetState.ordinal > initialState.ordinal
@@ -317,8 +326,10 @@ class MainActivity : ComponentActivity() {
         val applying by viewModel.applying.collectAsState()
         val settingsError by viewModel.settingsError.collectAsState()
         val apps by home.apps.collectAsState()
+        PreloadNewIcons(apps)
         val session by SessionController.ui.collectAsState()
         val task by FlatpakTasks.ui.collectAsState()
+        val failures by Failures.list.collectAsState()
         // The session's state is always read here (not in a short-circuited `||`): this body must
         // recompose whenever it changes, since the screens below are drawn in an AnimatedContent
         // whose lambda keeps what is computed here until this body runs again. Reading it only
@@ -346,7 +357,7 @@ class MainActivity : ComponentActivity() {
         // The viewer opened some other way (the notification's Open app): this window has nothing left to open.
         val viewerOpen by SessionController.viewerVisible.collectAsState()
         LaunchedEffect(viewerOpen) { if (viewerOpen) home.autoOpenApp = null }
-        // A relaunch (newer Electron's flags, or without /.flatpak-info) closes the viewer with the
+        // A relaunch (Electron's fallback flags, or without /.flatpak-info) closes the viewer with the
         // first process: the app it showed is opened again once it is back up.
         var viewedApp by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(sessionState, viewerOpen) {
@@ -364,7 +375,8 @@ class MainActivity : ComponentActivity() {
         val taskRunning = task.running != null
         // No task while an app runs, and no app while a task runs: a running app could take over
         // Alpine processes started after it ([AlpineCommands]).
-        val nameOf = { id: String -> apps?.firstOrNull { it.id == id }?.name ?: id }
+        val shellName = stringResource(R.string.alpine_shell)
+        val nameOf = { id: String -> apps?.firstOrNull { it.id == id }?.name ?: if (id == AlpineShell.ID) shellName else id }
         // Settings open with fresh drafts, wherever they are opened from (Home, or an app's page in the browser).
         val go = { target: Screen ->
             if (!screen.inSettings() && target.inSettings()) {
@@ -472,6 +484,8 @@ class MainActivity : ComponentActivity() {
             )
         }
         var log by rememberSaveable { mutableStateOf<LogKind?>(null) }
+        /** The failure whose log is open ([Failures]): its own output, kept with it. */
+        var failureLog by remember { mutableStateOf<Failure?>(null) }
         if (alpineInstallDialog) {
             AlpineInstallDialog(
                 onInstall = {
@@ -502,6 +516,10 @@ class MainActivity : ComponentActivity() {
                 LogDialog(getString(R.string.task_log_title), lines) { log = null }
             }
             null -> Unit
+        }
+        failureLog?.let { failure ->
+            val title = if (failure is Failure.Task) R.string.task_log_title else R.string.session_log_title
+            LogDialog(getString(title), failure.log) { failureLog = null }
         }
         // The questions a launch stops to ask: on whichever screen the launch began (Home's list or an app's page in the browser).
         (session.state as? SessionState.ElectronOffer)?.let { offer ->
@@ -605,17 +623,20 @@ class MainActivity : ComponentActivity() {
                 task, session, { FlatpakTaskService.describe(this@MainActivity, it) }, developerOptions,
                 onCancelTask = { FlatpakTaskService.cancel(this@MainActivity) }, onDismissTask = FlatpakTasks::dismiss, onTaskLog = { log = LogKind.TASK },
                 onDismissSession = SessionController::dismissMessage, onSessionLog = { log = LogKind.SESSION }, onClearQueue = FlatpakTasks::clearQueue,
+                failures = failures, onDismissFailure = Failures::dismiss, onFailureLog = { failureLog = it },
                 onUnqueue = FlatpakTasks::unqueue,
                 onUnqueueApp = FlatpakTasks::unqueueApp,
                 queuedName = { id -> apps?.firstOrNull { it.id == id }?.name ?: catalogIndex?.app(id)?.name ?: id },
             )
         }
-        // The browser was left: its pictures leave memory (those on disk stay for this run).
+        // The browser was left: its pictures leave memory (those on disk stay for this run), and
+        // the image helper ends now rather than after its idle time.
         val inBrowser = screen is Screen.Browse || screen is Screen.BrowseApp
         LaunchedEffect(inBrowser) {
             if (!inBrowser) {
                 withContext(Dispatchers.IO) { CatalogImages.release() }
                 forgetIcons(Catalog.iconsDir(this@MainActivity))
+                IsolatedImages.release()
             }
         }
         val storageTasks by StorageTasks.ui.collectAsState()
@@ -637,11 +658,13 @@ class MainActivity : ComponentActivity() {
         Column(modifier) {
         // Between levels (home, settings, the browser) the screen slides sideways; pages of one
         // level change inside their own screen.
+        val reduceMotion = LocalReduceMotion.current
         AnimatedContent(
             targetState = screen,
             modifier = Modifier.weight(1f),
             contentKey = { it.level },
             transitionSpec = {
+                if (reduceMotion) return@AnimatedContent instantChange()
                 val forward = targetState.level > initialState.level
                 // The settings screen is on the home screen's side: an app's from the left, the rest from the right.
                 val from = if (forward) targetState.side else -initialState.side
@@ -741,8 +764,8 @@ class MainActivity : ComponentActivity() {
                 // Again after every copy, export, import or reset.
                 LaunchedEffect(app.id, storageTasks.generation, savedSizes) { home.measureStorage(app.id) }
                 val appBusy = storageTasks.busyWith(app.id)
-                val showsWebContent by produceState(false, app.id) {
-                    value = withContext(Dispatchers.IO) { InstalledApps(this@MainActivity).showsWebContent(app.id) }
+                val webEngine by produceState<WebEngine?>(null, app.id) {
+                    value = withContext(Dispatchers.IO) { InstalledApps(this@MainActivity).webEngine(app.id) }
                 }
                 val details by produceState<AppDetails?>(null, app.id) {
                     value = withContext(Dispatchers.IO) { InstalledApps(this@MainActivity).details(app.id) }
@@ -759,7 +782,7 @@ class MainActivity : ComponentActivity() {
                         // An uninstall waits in the queue behind what runs (this app too).
                         canUninstall = true,
                         developerOptions = developerOptions,
-                        showsWebContent = showsWebContent,
+                        webEngine = webEngine,
                         hasCamera = remember { AndroidCameras.present(this@MainActivity) },
                         // Asks the camera service, so off the main thread; none until it answers.
                         cameraResolutions = produceState(emptyMap<Int, List<AndroidCameras.Resolution>>()) {
@@ -779,7 +802,17 @@ class MainActivity : ComponentActivity() {
                         onStorage = { action -> storage.storageAction(app.id, action) },
                         onOpenHome = { storage.openHomeInFiles(app.id) },
                         limitDevices = saved.security.limitDevices,
-                        onResetFlatdroidSettings = { store.delete(); go(target.parent ?: Screen.Home) },
+                        externalViewer = saved.externalViewer,
+                        onResetFlatdroidSettings = {
+                            // The app's use and what the launcher learned stay: they aren't settings.
+                            lifecycleScope.launch {
+                                val failure = withContext(Dispatchers.IO) {
+                                    try { store.reset(); AppData.scrollFile(this@MainActivity, app.id).delete(); null } catch (e: IOException) { e }
+                                }
+                                if (failure == null) go(target.parent ?: Screen.Home)
+                                else Toast.makeText(this@MainActivity, getString(R.string.storage_failed, failure.message ?: failure.toString()), Toast.LENGTH_LONG).show()
+                            }
+                        },
                         canOpenTerminal = !sessionBusy && !taskRunning,
                         onOpenTerminal = { go(Screen.Home); continueLaunch(PendingLaunch(app.id, prepareElectron = false, shell = true)) },
                     ),
@@ -788,18 +821,8 @@ class MainActivity : ComponentActivity() {
                         lifecycleScope.launch {
                             val failure = withContext(Dispatchers.IO) {
                                 try {
-                                    // Keep what the launcher manages: last opened, the Electron flags, /.flatpak-info and what the camera was seen used through.
                                     store.update { old ->
-                                        new.copy(
-                                            lastOpened = old.lastOpened,
-                                            launches = old.launches,
-                                            usedMillis = old.usedMillis,
-                                            newerElectronFlags = old.newerElectronFlags,
-                                            cameraPortalSeen = old.cameraPortalSeen,
-                                            cameraDeviceUsed = old.cameraDeviceUsed,
-                                            withoutFlatpakInfo = old.withoutFlatpakInfo,
-                                            wholeDev = if (developerOptions) new.wholeDev else old.wholeDev,
-                                        )
+                                        new.withLauncherState(old).copy(wholeDev = if (developerOptions) new.wholeDev else old.wholeDev)
                                     }
                                     null
                                 } catch (e: IOException) {
@@ -843,11 +866,11 @@ class MainActivity : ComponentActivity() {
                         go(Screen.BrowseApp(id))
                     },
                     onBack = { go(Screen.Browse) },
-                ) { id, onScreen, onTitle ->
+                ) { id, nearby, onTitle ->
                     val entry = catalogIndex?.app(id)
                     BrowseAppScreen(
                         appId = id,
-                        onScreen = onScreen,
+                        nearby = nearby,
                         app = entry,
                         index = catalogIndex,
                         catalogLoading = catalog is CatalogState.Loading || catalog is CatalogState.Idle,
@@ -1067,6 +1090,16 @@ class MainActivity : ComponentActivity() {
             val message = if (ExternalViewer.installed(this).isEmpty()) R.string.session_no_viewer else R.string.session_choose_viewer
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        FlatpakTasks.barShown(true)
+    }
+
+    override fun onStop() {
+        FlatpakTasks.barShown(false)
+        super.onStop()
     }
 
     override fun onResume() {

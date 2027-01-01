@@ -45,6 +45,9 @@ class LineBuffer(
         changed.trySend(Unit)
     }
 
+    /** The lines now, with those not yet in [lines]. */
+    fun snapshot(): List<String> = synchronized(buffer) { buffer.toList() }
+
     /** Empties the buffer, at once. */
     fun clear() {
         synchronized(buffer) { buffer.clear() }

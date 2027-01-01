@@ -30,4 +30,11 @@ class FolderDocumentsTest {
         assertNull(of("$homes/org.xfce.mousepad/home/../../x"))
         assertNull(of("/storage/emulated/01/x"))
     }
+
+    @Test
+    fun eachProviderHasTheRootItsFoldersAreIn() {
+        assertEquals("primary", FolderDocuments.rootOf(FolderDocuments.EXTERNAL_STORAGE_AUTHORITY))
+        assertEquals(HomeDocuments.ROOT, FolderDocuments.rootOf(HomesProvider.AUTHORITY))
+        assertNull(FolderDocuments.rootOf("com.example.other"))
+    }
 }

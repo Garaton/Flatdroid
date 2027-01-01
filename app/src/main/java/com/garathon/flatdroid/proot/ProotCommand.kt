@@ -19,6 +19,8 @@ data class ProotPaths(
     val fdshm: String,
     /** nativeLibraryDir/libfdv4l2.so ([Fdv4l2]). */
     val fdv4l2: String,
+    /** nativeLibraryDir/libfduevent.so ([Fdv4l2.UEVENT_LIBRARY]). */
+    val fduevent: String,
     /** nativeLibraryDir/libfdstatx.so ([Fdstatx]), preloaded into Alpine's commands; null where the kernel doesn't need it. */
     val fdstatx: String? = null,
     /** link2symlink's backing files, where Flatpak's hard links end up; null for the rootfs's `.l2s`. An Alpine program has its own. */
@@ -31,7 +33,7 @@ data class ProotPaths(
     fun withL2sDir(dir: String) = copy(ownL2sDir = dir)
 
     init {
-        for (path in listOfNotNull(proot, loader, tmpDir, rootfs, fdsec, fdshm, fdv4l2, fdstatx, ownL2sDir)) {
+        for (path in listOfNotNull(proot, loader, tmpDir, rootfs, fdsec, fdshm, fdv4l2, fduevent, fdstatx, ownL2sDir)) {
             require(path.startsWith("/") && ':' !in path) { "Unusable path: $path" }
         }
     }
@@ -93,7 +95,7 @@ data class FlatpakBinds(
     val appFiles: String,
     /** The folder bound to /etc instead of the runtime's `etc` (an Alpine program's: Alpine's own); null for the runtime's. */
     val etcFiles: String? = null,
-    /** Generated files over the runtime's: name in /etc to host file. */
+    /** Generated files over the runtime's: path in /etc (`fltk/fltk.org/fltk.prefs`) to host file. */
     val etc: Map<String, String>,
     /** Installed extensions: host directory to guest path (under /usr or /app). */
     val extensions: List<Pair<String, String>> = emptyList(),
@@ -130,8 +132,8 @@ data class FlatpakBinds(
      * library is bound beside fdsec. Empty for none.
      */
     val cameraBinds: List<Pair<String, String>> = emptyList(),
-    /** The library bound beside fdsec without cameras too: an Alpine program's ([Fdv4l2], its device event socket). */
-    val fdv4l2: Boolean = false,
+    /** Without cameras, the device event socket's stand-in bound beside fdsec ([Fdv4l2.UEVENT_LIBRARY]). */
+    val eventSocket: Boolean = false,
 ) {
     init {
         val hosts = listOfNotNull(root, runtimeFiles, appFiles, etcFiles, tmp, shm, x11Sockets, pulseSockets, waylandSockets, home, emptyDir) +
@@ -140,7 +142,7 @@ data class FlatpakBinds(
         for (path in hosts) require(path.startsWith("/") && ':' !in path) { "Unusable host path: $path" }
         val guests = extensions.map { it.second } + appDirs.map { it.second } + privateFiles.map { it.second } + extra.map { it.second }
         for (path in guests) require(path.startsWith("/") && ':' !in path) { "Unusable guest path: $path" }
-        for (name in etc.keys) require(name.isNotEmpty() && '/' !in name && ':' !in name && name != "..") { "Unusable /etc name: $name" }
+        for (name in etc.keys) require(':' !in name && name.split('/').all { it.isNotEmpty() && it != "." && it != ".." }) { "Unusable /etc name: $name" }
         require(dev.all(DevNodes::isAllowed)) { "Unusable /dev path: $dev" }
         require(sys.orEmpty().all { it.startsWith("/sys/") && ':' !in it && ".." !in it.split('/') }) { "Unusable /sys path: $sys" }
         require(hiddenProc.all { HIDDEN_PROC.matches(it) }) { "Unusable /proc path: $hiddenProc" }
@@ -369,7 +371,11 @@ object ProotCommand {
         for ((host, guest) in binds.privateFiles) argv += "--bind=$host:$guest"
         for ((host, guest) in binds.extra) argv += "--bind=$host:$guest"
         for ((host, guest) in binds.cameraBinds) argv += "--bind=$host:$guest"
-        if (binds.cameraBinds.isNotEmpty() || binds.fdv4l2) argv += "--bind=${paths.fdv4l2}:${Fdv4l2.APP_PATH}"
+        if (binds.cameraBinds.isNotEmpty()) {
+            argv += "--bind=${paths.fdv4l2}:${Fdv4l2.APP_PATH}"
+        } else if (binds.eventSocket) {
+            argv += "--bind=${paths.fduevent}:${Fdv4l2.UEVENT_APP_PATH}"
+        }
         argv += "--bind=${paths.fdsec}:${Fdsec.APP_PATH}"
         argv += Fdsec.wrap(Fdsec.APP_PATH, filter, listOf("/usr/bin/env") + environment.map { (key, value) -> "$key=$value" } + command, tty)
 

@@ -137,6 +137,13 @@ class TileFrames(private val size: Int = SIZE) : FrameDrawer {
         return true
     }
 
+    override fun pixels(fb: Framebuffer, out: ByteArray): Boolean {
+        val row = fb.width * 4
+        if (out.size < row * fb.height) return false
+        for (y in 0 until fb.height) System.arraycopy(fb.pixels, y * fb.stride, out, y * row, row)
+        return true
+    }
+
     companion object {
         /** Measured best at 50, 75 and 100% Resolution; smaller tiles cost more to draw than they save. */
         const val SIZE = 192

@@ -251,7 +251,7 @@ object SavedSizes {
                     "flatpak" to flatpak,
                     "home" to StorageSizes.of(AppData.privateHome(context, appId), stop),
                     "settings" to AppFiles.dirs(File(AppData.root(context), appId), appId).sumOf { StorageSizes.of(it, stop) } +
-                        StorageSizes.of(AppData.settingsFile(context, appId)),
+                        StorageSizes.of(AppData.settingsFile(context, appId)) + StorageSizes.of(AppData.scrollFile(context, appId)),
                 )
             }
         } ?: return null
@@ -473,7 +473,10 @@ object SavedSizes {
     fun appIds(context: Context): Set<String> =
         installedIds(context) +
             AppData.root(context).list().orEmpty().filter(InstalledApps::isValidId) +
-            AppData.settingsDir(context).list().orEmpty().mapNotNull(SettingsBackup::appId)
+            AppData.settingsDir(context).list().orEmpty().mapNotNull { SettingsBackup.appId(it) ?: scrollFileAppId(it) }
+
+    /** The app ID of a scroll speeds file's name ([AppData.scrollFile]), or null. */
+    private fun scrollFileAppId(name: String): String? = name.takeIf { it.endsWith(".scroll") }?.removeSuffix(".scroll")?.takeIf(InstalledApps::isValidId)
 
     private fun measureLater(context: Context, names: Collection<String>) {
         val appContext = context.applicationContext

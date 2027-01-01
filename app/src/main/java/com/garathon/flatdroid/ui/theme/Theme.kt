@@ -7,28 +7,16 @@ import androidx.compose.ui.graphics.toArgb
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import com.garathon.flatdroid.settings.InterfaceTheme
 import com.garathon.flatdroid.settings.LiveSettings
 import androidx.compose.ui.platform.LocalContext
-
-private val DarkColorScheme = darkColorScheme(
-    primary = Green80,
-    secondary = GreenGrey80,
-    tertiary = Yellow80,
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary = Green40,
-    secondary = GreenGrey40,
-    tertiary = Yellow40,
-)
 
 @Composable
 fun FlatdroidTheme(
@@ -67,10 +55,18 @@ fun FlatdroidTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = FlatdroidShapes,
-        content = content
-    )
+    val reduceMotion = LiveSettings.user.collectAsState().value?.reduceMotion == true
+    val overscroll = LocalOverscrollFactory.current
+    CompositionLocalProvider(
+        LocalReduceMotion provides reduceMotion,
+        // Dragged past its end, a list doesn't stretch.
+        LocalOverscrollFactory provides if (reduceMotion) null else overscroll,
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = FlatdroidShapes,
+            content = content
+        )
+    }
 }

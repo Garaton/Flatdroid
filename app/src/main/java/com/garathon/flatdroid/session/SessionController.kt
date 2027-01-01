@@ -1,10 +1,12 @@
 package com.garathon.flatdroid.session
 
 import com.garathon.flatdroid.flatpak.integrity.IntegrityGuard
+import com.garathon.flatdroid.flatpak.tasks.Failures
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.setup.PackageGroup
 import com.garathon.flatdroid.session.helpers.WaylandVnc
+import com.garathon.flatdroid.settings.UserSettings
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.LineBuffer
 import com.garathon.flatdroid.util.appScope
@@ -41,6 +43,13 @@ sealed interface SessionState {
         val shareClipboard: Boolean = true,
         /** What the Wayland output refreshes at, per second; null to leave it. */
         val outputRefresh: Int? = null,
+        /**
+         * Up to how many frames a second the display sends: the viewer asks Android for a refresh
+         * that fast ([com.garathon.flatdroid.viewer.DisplayRefresh]).
+         */
+        val frameRate: Int = UserSettings.DEFAULT_FRAME_RATE,
+        /** An X11 app on Xwayland: the viewer makes its child windows small ([com.garathon.flatdroid.launcher.LaunchPlan.xwaylandApp]). */
+        val maximizeNewWindows: Boolean = false,
         /** No window is open and the app was paused for it ([HiddenPause.windows]): the user may let it go on or stop it. */
         val noWindow: Boolean = false,
         /** [noWindow], and no window was ever open: the app never started one. */
@@ -51,9 +60,10 @@ sealed interface SessionState {
     data class Stopping(val appId: String) : SessionState
     /**
      * The app ships Electron [version] for [fromArch]; the user is asked before Flatdroid
-     * downloads one for this device. [problem] is set when a swap can't work.
+     * downloads one for this device. [problem] is set when a swap can't work. [changed]: the file
+     * check removed the earlier swap, whose files had changed.
      */
-    data class ElectronOffer(val appId: String, val version: String?, val fromArch: String, val problem: String?) : SessionState, Question
+    data class ElectronOffer(val appId: String, val version: String?, val fromArch: String, val problem: String?, val changed: Boolean = false) : SessionState, Question
     /**
      * The app's session needs [group] in Alpine, which isn't there yet; the user is asked before
      * Flatdroid downloads it. [shell]: for the app's terminal
@@ -87,10 +97,8 @@ sealed interface SessionState {
 
 data class SessionUi(
     val state: SessionState = SessionState.Idle,
-    /** How the last session ended, or why it couldn't start. */
+    /** How the last session ended, when it didn't fail (a failure is in [com.garathon.flatdroid.flatpak.tasks.Failures]). */
     val message: String? = null,
-    /** [message] is an error. */
-    val failed: Boolean = false,
     /** What the running app uses and waits for the user's answer about ([UseQuestion]). */
     val asks: Set<Sensor> = emptySet(),
 )
@@ -112,7 +120,7 @@ object SessionController {
     fun starting(appId: String, detail: String, clearLog: Boolean = false, skippable: Boolean = false, fraction: Float? = null) {
         FlatpakTasks.dismiss()
         if (clearLog) logBuffer.clear()
-        _ui.update { it.copy(state = SessionState.Starting(appId, detail, skippable, fraction), message = null, failed = false) }
+        _ui.update { it.copy(state = SessionState.Starting(appId, detail, skippable, fraction), message = null) }
     }
 
     /** Set while the file check runs; the Skip button calls [skipFileCheck]. */
@@ -169,12 +177,17 @@ object SessionController {
     fun preparing(appId: String, detail: String, fraction: Float?) =
         _ui.update { it.copy(state = SessionState.Preparing(appId, detail, fraction), message = null) }
 
-    /** Back to idle, with [message] describing the outcome (null for a plain stop). */
+    /**
+     * Back to idle, with [message] describing the outcome (null for a plain stop). A failure goes
+     * to [Failures], with the app's output so far.
+     */
     fun ended(message: String?, failed: Boolean = false) {
         ViewerConnection.closeOnMain()
         message?.let { DebugLog.i { "Session: $it" } }
         _keepScreenOn.value = false
-        _ui.update { it.copy(state = SessionState.Idle, message = message, failed = failed && message != null, asks = emptySet()) }
+        val held = failed && message != null
+        if (held) Failures.sessionFailed(message, logBuffer.snapshot())
+        _ui.update { it.copy(state = SessionState.Idle, message = message.takeUnless { held }, asks = emptySet()) }
     }
 
     /** The running app waits for the user's answer about [sensor] ([on]), or no longer does. */
@@ -191,7 +204,7 @@ object SessionController {
         if (answer == null) ask(sensor, false) else answer(allow)
     }
 
-    fun dismissMessage() = _ui.update { it.copy(message = null, failed = false) }
+    fun dismissMessage() = _ui.update { it.copy(message = null) }
 
     fun log(line: String) {
         DebugLog.i(line)

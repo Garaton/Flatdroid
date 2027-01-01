@@ -24,7 +24,7 @@ object AndroidAppearance {
         configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     /** Android 12 and later: the system's accent, from the wallpaper or the user's pick. */
-    private fun accent(context: Context): Int? {
+    fun accent(context: Context): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return runCatching { context.getColor(android.R.color.system_accent1_500) and 0xFFFFFF }.getOrNull()
     }

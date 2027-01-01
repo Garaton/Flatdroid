@@ -2,9 +2,6 @@ package com.garathon.flatdroid.ui.home
 
 import com.garathon.flatdroid.flatpak.InstalledApp
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeListTest {
@@ -45,21 +42,5 @@ class HomeListTest {
     fun aNewlyInstalledAppStartsAtTheTop() {
         val installed = apps + InstalledApp("d.D", "Delta", null, null, installed = 300L)
         assertEquals(listOf("Delta", "Gamma", "Alpha", "beta"), homeListSpec.apply(installed, homeListSpec.newQuery()).map { it.name })
-    }
-
-    @Test
-    fun iconCacheKeysFollowThePathTimeAndSize() {
-        val key = IconCache.key("/a/b.svg", 10, 20)
-        assertEquals(key, IconCache.key("/a/b.svg", 10, 20))
-        assertNotEquals(key, IconCache.key("/a/b.svg", 11, 20))
-        assertNotEquals(key, IconCache.key("/a/c.svg", 10, 20))
-        assertEquals(40, key.length)
-    }
-
-    @Test
-    fun onlySvgsAndBigPicturesAreCached() {
-        assertTrue(IconCache.shouldCache("/x/icon.svg", 10))
-        assertTrue(IconCache.shouldCache("/x/icon.png", IconCache.MIN_RASTER_BYTES))
-        assertFalse(IconCache.shouldCache("/x/icon.png", 4_000))
     }
 }

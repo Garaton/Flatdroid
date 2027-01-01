@@ -26,7 +26,12 @@ import kotlinx.coroutines.launch
  * that hasn't opened its first window yet keeps running until the question comes (two minutes). Where
  * nobody counts the windows (the viewer never connected), that time passes before the hidden pause.
  *
- * The pause is [ProotFreeze]'s. The sound player stops reading meanwhile ([AudioPlayer.paused]).
+ * The pause is [ProotFreeze]'s: the app first, then, while the viewer is hidden, the session's
+ * helpers (PulseAudio, the compositor, the bus), which only serve the app and would otherwise keep
+ * working for it (PulseAudio kept a stopped game's sound stream going at 6.7% of a core). The
+ * helpers go on as soon as the viewer is shown (it talks to the compositor, also while the app
+ * stays stopped for having no window) and before the app does. The sound player stops reading
+ * meanwhile ([AudioPlayer.paused]).
  */
 object HiddenPause {
     /** How long the viewer stays hidden before the app is paused: switching to another app and back for a moment doesn't pause it. */
@@ -34,6 +39,8 @@ object HiddenPause {
 
     private class Session(
         val prootPid: Int,
+        /** The helpers' proot, stopped after the app and let go on before it; null without helpers. */
+        val helpersPid: Int?,
         val player: AudioPlayer?,
         val pauseWhenHidden: Boolean,
         val wait: NoWindowWait,
@@ -41,7 +48,9 @@ object HiddenPause {
     )
 
     private var session: Session? = null
-    private var shown = false
+    @Volatile private var shown = false
+    /** The helpers are stopped too (only while the app is and the viewer is hidden). */
+    private var helpersStopped = false
     /** The app's processes are stopped (for either reason). */
     private var stopped = false
     /** The viewer has been hidden for [GRACE_MS]. */
@@ -64,8 +73,8 @@ object HiddenPause {
      * Not on the main thread.
      */
     @Synchronized
-    fun attach(prootPid: Int, player: AudioPlayer?, pauseWhenHidden: Boolean, onPaused: ((Boolean) -> Unit)? = null) {
-        session = Session(prootPid, player, pauseWhenHidden, NoWindowWait(SystemClock.elapsedRealtime()), onPaused)
+    fun attach(prootPid: Int, helpersPid: Int?, player: AudioPlayer?, pauseWhenHidden: Boolean, onPaused: ((Boolean) -> Unit)? = null) {
+        session = Session(prootPid, helpersPid, player, pauseWhenHidden, NoWindowWait(SystemClock.elapsedRealtime()), onPaused)
         stopped = false
         hiddenStop = false
         noWindowStop = false
@@ -111,6 +120,7 @@ object HiddenPause {
         shown = visible
         val now = session ?: return
         if (visible) {
+            helpersGo(now)
             waiting?.cancel()
             waiting = null
             if (hiddenStop) {
@@ -226,16 +236,22 @@ object HiddenPause {
             }
         }
         val traced = ProotFreeze.stop(now.prootPid) ?: return
+        val helpers = if (shown) null else now.helpersPid?.let(ProotFreeze::stop)
         synchronized(this) {
             if (session !== now) {
                 // Ended meanwhile (or another app started): this one's processes aren't kept stopped.
+                if (helpers != null) now.helpersPid?.let(ProotFreeze::go)
                 ProotFreeze.go(now.prootPid)
                 return
+            }
+            if (helpers != null) {
+                // Shown meanwhile: the viewer needs the compositor.
+                if (shown) now.helpersPid?.let(ProotFreeze::go) else helpersStopped = true
             }
             stopped = true
             now.player?.paused = true
             now.onPaused?.invoke(true)
-            DebugLog.i { "Paused: the app is stopped ($traced processes)" }
+            DebugLog.i { "Paused: the app is stopped ($traced processes)" + (if (helpersStopped) ", and its helpers ($helpers)" else "") }
             if (wanted()) then()
             settle(now)
         }
@@ -245,8 +261,15 @@ object HiddenPause {
         if (!stopped) return
         stopped = false
         now.player?.paused = false
+        helpersGo(now)
         ProotFreeze.go(now.prootPid)
         now.onPaused?.invoke(false)
         DebugLog.i("Shown: the app goes on")
+    }
+
+    private fun helpersGo(now: Session) {
+        if (!helpersStopped) return
+        helpersStopped = false
+        now.helpersPid?.let(ProotFreeze::go)
     }
 }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import java.io.Closeable
 import java.io.File
 
@@ -46,9 +47,13 @@ class SessionPortal private constructor(
     /** The app asked for the camera portal, which this session doesn't run ([Portal]); null: not watched. */
     cameraAsked: (() -> Unit)? = null,
     private val hostCommands: HostCommandBus? = null,
+    /** Makes GTK 3's theme in an accent color and returns its name ([com.garathon.flatdroid.session.GtkThemeFiles]). */
+    private val gtkTheme: (Int?) -> String? = { null },
 ) : Closeable {
-    @Volatile private var appearance = AndroidAppearance.of(context, user)
+    @Volatile private var appearance = appearanceNow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** One at a time and in order: a new accent's theme is written first. */
+    private val appearanceScope = scope + Dispatchers.Default.limitedParallelism(1)
     private var configCallback: ComponentCallbacks? = null
     private var contrastListener: UiModeManager.ContrastChangeListener? = null
     private val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -70,7 +75,7 @@ class SessionPortal private constructor(
 
     /**
      * Follows what the appearance comes from: Android's configuration (dark mode, and the accent
-     * after a wallpaper change (verify)), its contrast (Android 14 and later), and Flatdroid's
+     * after a wallpaper or palette change), its contrast (Android 14 and later), and Flatdroid's
      * settings (Theme for apps, Reduce motion).
      */
     private fun watchAppearance() {
@@ -98,15 +103,19 @@ class SessionPortal private constructor(
         }
     }
 
+    private fun appearanceNow(configuration: Configuration = context.resources.configuration): Appearance =
+        AndroidAppearance.of(context, user, configuration).let { it.copy(gtkTheme = gtkTheme(it.accent)) }
+
     /** Sends each setting that changed as `SettingChanged`. */
-    @Synchronized
     private fun appearanceChanged(configuration: Configuration = context.resources.configuration) {
-        val next = AndroidAppearance.of(context, user, configuration)
-        val changes = appearance.changes(next)
-        appearance = next
-        for ((key, value) in changes) {
-            DebugLog.i { "Bus: SettingChanged $key $value" }
-            client?.send(portal.settingChanged(Portal.APPEARANCE, key, value))
+        appearanceScope.launch {
+            val next = appearanceNow(configuration)
+            val changes = appearance.changes(next)
+            appearance = next
+            for ((namespace, key, value) in changes) {
+                DebugLog.i { "Bus: SettingChanged $key $value" }
+                client?.send(portal.settingChanged(namespace, key, value))
+            }
         }
     }
 
@@ -191,9 +200,9 @@ class SessionPortal private constructor(
             context: Context, socket: File, role: Portal.Role, appNetwork: Boolean, user: UserSettings?,
             hostPath: (String) -> String?, keepScreenOn: (Boolean) -> Unit, log: (String) -> Unit,
             cameraAsked: (() -> Unit)? = null, appId: String = "", notify: Boolean = false,
-            hostCommands: HostCommandBus? = null,
+            hostCommands: HostCommandBus? = null, gtkTheme: (Int?) -> String? = { null },
         ): SessionPortal? {
-            val session = SessionPortal(context, appId, notify, role, appNetwork, user, hostPath, keepScreenOn, log, cameraAsked, hostCommands)
+            val session = SessionPortal(context, appId, notify, role, appNetwork, user, hostPath, keepScreenOn, log, cameraAsked, hostCommands, gtkTheme)
             val client = BusClient.open(socket, session.portal.names, session.portal::handle, log) ?: return null
             session.client = client
             hostCommands?.send = { client.send(it) }

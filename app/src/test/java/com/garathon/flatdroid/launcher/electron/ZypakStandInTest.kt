@@ -14,7 +14,7 @@ class ZypakStandInTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val script by lazy {
-        File(tmp.root, "zypak").apply { writeText(Electron.zypakStandIn(listOf("--no-sandbox", "--ozone-platform=x11"), nodeFlags = listOf("--no-sandbox", "--in-process-gpu"))); setExecutable(true) }
+        File(tmp.root, "zypak").apply { writeText(Electron.zypakStandIn(listOf("--no-sandbox", "--ozone-platform=x11"))); setExecutable(true) }
     }
     /** Prints its arguments, one a line, standing in for the Electron binary. */
     private val binary by lazy { File(tmp.root, "electron").apply { writeText("#!/bin/sh\nprintf '%s\\n' \"\$@\"\n"); setExecutable(true) } }
@@ -38,7 +38,7 @@ class ZypakStandInTest {
     fun electronAsNodeGetsTheFlagsAfterItsScript() {
         val node = mapOf("ELECTRON_RUN_AS_NODE" to "1")
         assertEquals(
-            0 to "--inspect\n/app/cli.js\n--no-sandbox\n--in-process-gpu\n--extensions-dir\n/x\nfile\n",
+            0 to "--inspect\n/app/cli.js\n--no-sandbox\n--ozone-platform=x11\n--extensions-dir\n/x\nfile\n",
             run("zypak-helper", "host", "-", binary.path, "--inspect", "/app/cli.js", "--extensions-dir", "/x", "file", env = node),
         )
         // Node's prompt: no script, no flags.

@@ -9,10 +9,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,10 @@ import com.garathon.flatdroid.ui.common.LocalDeveloperOptions
 import com.garathon.flatdroid.ui.common.aboveKeyboard
 import com.garathon.flatdroid.ui.theme.Spacing
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.theme.motion
+import com.garathon.flatdroid.ui.theme.LocalReduceMotion
+import com.garathon.flatdroid.ui.theme.instantChange
+import androidx.compose.animation.core.spring
 
 /** A page of a settings screen: its icon in the rail, and its title (the rail has no text, the page shows it). */
 interface SettingsPage {
@@ -84,11 +89,12 @@ fun <P : SettingsPage> SettingsShell(
 ) {
     val focus = LocalFocusManager.current
     LaunchedEffect(dimmed) { if (dimmed) focus.clearFocus() }
-    val dim by animateFloatAsState(if (dimmed) 0.5f else 1f, label = "dim")
+    val dim by animateFloatAsState(if (dimmed) 0.5f else 1f, motion(spring()), label = "dim")
     // The keyboard takes the room under the page, so the page scrolls to what it covers. The navigation bar's
     // share of it is already padded by the screen.
     Column(modifier.fillMaxSize().aboveKeyboard()) {
         topBar()
+        HorizontalDivider()
         error?.let {
             SelectionContainer {
                 Text(
@@ -101,11 +107,15 @@ fun <P : SettingsPage> SettingsShell(
         Row(Modifier.weight(1f).fillMaxWidth()) {
             SettingsRail(pages, selected, onSelect)
             val shift = with(LocalDensity.current) { PAGE_SHIFT.roundToPx() }
+            val reduceMotion = LocalReduceMotion.current
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 AnimatedContent(
                     targetState = selected,
                     modifier = Modifier.fillMaxSize().alpha(dim),
-                    transitionSpec = { pageTransition(pages.indexOf(targetState) > pages.indexOf(initialState), shift) },
+                    transitionSpec = {
+                        if (reduceMotion) instantChange()
+                        else pageTransition(pages.indexOf(targetState) > pages.indexOf(initialState), shift)
+                    },
                     label = "settings page",
                 ) { page -> CompositionLocalProvider(LocalDeveloperOptions provides developerOptions) { content(page) } }
                 // Everything on the page, whatever it is made of, looks and acts the same while applying.
@@ -122,12 +132,11 @@ private fun pageTransition(down: Boolean, shift: Int) =
     (fadeIn(tween(PAGE_MILLIS, delayMillis = 60)) + slideInVertically(tween(PAGE_MILLIS)) { if (down) shift else -shift }) togetherWith
         (fadeOut(tween(90)) + slideOutVertically(tween(PAGE_MILLIS)) { if (down) -shift else shift })
 
-/** Icons only; scrolls when the pages don't fit (a phone held sideways). */
+/** Icons only, on the screen's background; scrolls when the pages don't fit (a phone held sideways). */
 @Composable
 private fun <P : SettingsPage> SettingsRail(pages: List<P>, selected: P, onSelect: (P) -> Unit) {
     Column(
         modifier = Modifier.width(RAIL_WIDTH).fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
             .verticalScroll(rememberScrollState())
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -136,8 +145,12 @@ private fun <P : SettingsPage> SettingsRail(pages: List<P>, selected: P, onSelec
         for (page in pages) {
             val isSelected = page == selected
             Box(
+                // Outlined as the settings cards are; the selected page filled instead.
                 modifier = Modifier.size(RAIL_ITEM).clip(CircleShape)
-                    .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                    .then(
+                        if (isSelected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
+                        else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                    )
                     .selectable(isSelected, role = Role.Tab, onClick = { onSelect(page) }),
                 contentAlignment = Alignment.Center,
             ) {

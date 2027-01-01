@@ -95,7 +95,7 @@ class HostRuns(private val paths: ProotPaths, private val log: (String) -> Unit)
             ) { line ->
                 ProotExit.signalOf(line)?.let { signal.compareAndSet(0, it) }
                 log("[host] $line")
-            }
+            }.also { it.runsApp = true }
         } catch (e: Exception) {
             log("[flatdroid] a host command could not start: $e")
             null

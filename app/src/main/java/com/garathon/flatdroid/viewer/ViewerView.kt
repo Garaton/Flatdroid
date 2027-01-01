@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.viewer
 
+import android.net.Uri
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -25,26 +26,28 @@ import android.view.ViewConfiguration
 import android.widget.OverScroller
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import com.garathon.flatdroid.settings.Resolution
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.debug.DebugMeter
 import com.garathon.flatdroid.viewer.frames.FrameDrawer
+import com.garathon.flatdroid.viewer.input.FieldSync
 import com.garathon.flatdroid.viewer.input.KeyInput
+import com.garathon.flatdroid.viewer.input.KeyPresses
 import com.garathon.flatdroid.viewer.input.Keysyms
 import com.garathon.flatdroid.viewer.input.MAX_TYPED
 import com.garathon.flatdroid.viewer.input.PointerOutput
-import com.garathon.flatdroid.viewer.input.ScrollMeter
-import com.garathon.flatdroid.viewer.input.ScrollSpeed
+import com.garathon.flatdroid.viewer.input.TextBridge
+import com.garathon.flatdroid.viewer.input.TextField
 import com.garathon.flatdroid.viewer.input.TouchGestures
 import com.garathon.flatdroid.viewer.input.ViewerKeys
 import com.garathon.flatdroid.viewer.protocol.Rfb
-import com.garathon.flatdroid.viewer.protocol.RfbClient
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
+import com.garathon.flatdroid.viewer.protocol.Display
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
+import com.garathon.flatdroid.settings.LiveSettings
 
 /**
  * The session's screen: the framebuffer ([FrameDrawer]) drawn fitted to the view (black bars around it), with
@@ -57,13 +60,29 @@ import kotlin.math.roundToInt
 class ViewerView(context: Context, private val connection: ViewerConnection) : View(context), ViewerSink, PointerOutput {
     var onClosed: ((String?) -> Unit)? = null
     /** Key presses, with the extra keys row's latched Ctrl and Alt. */
-    val keys = ViewerKeys(connection::key, connection::typed)
+    val keys: ViewerKeys = ViewerKeys(
+        { down, keysym ->
+            keyToApp(down, keysym)
+            keyAsTyped(down, keysym)
+        },
+        { down, keysym ->
+            keyToApp(down, keysym)
+            connection.typed(down, keysym)
+        },
+    )
+
+    /** A hardware key's character has its Shift in it already. The extra keys row's Shift still applies to the key. */
+    private fun keyAsTyped(down: Boolean, keysym: Int) = connection.key(down, keysym, asTyped = !keys.modifiersOn)
+
     /** Keysyms sent for keys held down, by key code: the release sends the same one. */
     private val heldKeys = HashMap<Int, Int>()
     /** Modifiers pressed for a key whose event only said they were on, by key code: released with it. */
     private val addedModifiers = HashMap<Int, List<Int>>()
     var onClipboard: ((String) -> Unit)? = null
     var onClipboardRequested: (() -> String?)? = null
+    var onImageCopied: ((Uri?) -> Unit)? = null
+    var onImageRequested: (() -> Uri?)? = null
+    var onBeforePaste: (() -> Unit)? = null
     /** A keyboard committed more text than is typed as keys ([MAX_TYPED]). */
     var onLongText: ((String) -> Unit)? = null
     /** Three fingers tapped (the soft keyboard opens or closes). */
@@ -92,7 +111,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     var followPercent: Int? = null
     /**
      * With [followPercent], the screen follows only the part of the view above the keyboard and the
-     * extra keys (a terminal app, used through the keyboard): it gets smaller instead of being panned.
+     * extra keys (a terminal app, used through the keyboard): it gets smaller instead of being panned,
+     * once the keyboard is in place, and stays at the top meanwhile.
      */
     var fitAboveCover = false
     /** The size last asked of the server, so a refused one isn't asked again. */
@@ -176,9 +196,17 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         }
     }
 
-    /** Moves the frame back to [to], smoothly. */
+    /** Moves the frame back to [to], smoothly (at once with reduce motion). */
     private fun placeBack(to: Placement) {
         if (zoom == to.zoom && offsetX == to.x && offsetY == to.y) return
+        if (LiveSettings.user.value?.reduceMotion == true) {
+            moved = to.moved
+            zoom = to.zoom
+            offsetX = to.x
+            offsetY = to.y
+            layoutFrame()
+            return reportVisible()
+        }
         val fromZoom = zoom
         val fromX = offsetX
         val fromY = offsetY
@@ -216,21 +244,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private val config = ViewConfiguration.get(context)
     private val gestures = TouchGestures(this, config.scaledTouchSlop.toFloat(), ViewerConnection.WHEEL_NOTCH)
 
-    /** The connection's client, from the last frame: a scroll measurement reads its framebuffer. */
-    private var client: RfbClient? = null
-    /**
-     * While an app's scroll speed down or across is still being learnt
-     * ([ViewerConnection.measuringScroll]), a drag is measured that way ([Measure]). The drag
-     * itself is never held back for it, and frames in between aren't read.
-     */
-    private val measureDown = Measure(across = false)
-    private val measureAcross = Measure(across = true)
-    /** When the last frame came, while measuring. */
-    private var lastFrameAt = 0L
-    private val measured = Runnable {
-        measureDown.finish()
-        measureAcross.finish()
-    }
+    /** The connection's client, from the last frame. */
+    private var client: Display? = null
     private val hold = Runnable { gestures.holdRecognised() }
 
     /** A drag let go with speed goes on, slowing down as Android's lists do. */
@@ -308,7 +323,10 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
             pinching = false
             reportVisible()
         }
-    })
+    }).apply {
+        // Only a pinch zooms: a double tap and drag is the app's (a selection by words).
+        isQuickScaleEnabled = false
+    }
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -318,7 +336,9 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     // ---- Frames
 
-    override fun frame(client: RfbClient, frames: FrameDrawer) {
+    override fun frame(client: Display, frames: FrameDrawer) {
+        // Connected, but without a picture yet: its stand-in has no pixels to draw.
+        if (!client.hasSize) return
         this.client = client
         if (frames !== this.frames) {
             this.frames?.useSurface(null)
@@ -329,7 +349,6 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         var copied: Boolean
         synchronized(client.frameLock) {
             val fb = client.framebuffer
-            if (measureDown.measuring || measureAcross.measuring) lastFrameAt = SystemClock.uptimeMillis()
             copyMeter.step(0)
             if (fb.width != frameWidth || fb.height != frameHeight) {
                 moved = false
@@ -372,95 +391,12 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         if (!onSurface) invalidate()
     }
 
-    /** Places the frame on the surface as [matrix] says. Under [RfbClient.frameLock]. */
+    /** Places the frame on the surface as [matrix] says. Under [Display.frameLock]. */
     private fun showFrame() {
         if (frameWidth == 0) return
         destination.set(0f, 0f, frameWidth.toFloat(), frameHeight.toFloat())
         matrix.mapRect(destination)
         frames?.show(destination)
-    }
-
-    /**
-     * A drag's scroll one way ([across] or down), measured: the frame before its first notch that
-     * way against the frame once the content has settled, [SCROLL_SETTLE_MS] after the last notch
-     * ([ScrollMeter], of rows down, of columns across).
-     */
-    private inner class Measure(private val across: Boolean) {
-        var measuring = false
-            private set
-        private var notches = 0
-        private var lastNotchAt = 0L
-        private var lines = 0
-        private var before = IntArray(0)
-        private var after = IntArray(0)
-
-        /** [count] notches sent this way (signed): the first starts measuring, from the frame as it is now. */
-        fun sent(count: Int) {
-            if (count == 0 || !(measuring || connection.measuringScroll(across))) return
-            if (!measuring) start()
-            if (!measuring) return
-            notches += count
-            lastNotchAt = SystemClock.uptimeMillis()
-            removeCallbacks(measured)
-            postDelayed(measured, SCROLL_SETTLE_MS)
-        }
-
-        private fun start() {
-            val client = client ?: return
-            synchronized(client.frameLock) {
-                val fb = client.framebuffer
-                if (fb.width != frameWidth || fb.height != frameHeight) return
-                val count = if (across) fb.width else fb.height
-                if (before.size != count * ScrollMeter.BANDS) {
-                    before = IntArray(count * ScrollMeter.BANDS)
-                    after = IntArray(count * ScrollMeter.BANDS)
-                }
-                if (frames?.profile(fb, before, across) != true) return
-                lines = count
-            }
-            notches = 0
-            if (!measureDown.measuring && !measureAcross.measuring) lastFrameAt = SystemClock.uptimeMillis()
-            measuring = true
-        }
-
-        /**
-         * The content has settled after a measured drag: how far it moved over the notches sent
-         * adjusts the app's speed. A drag that couldn't scroll (the end of the page, nothing
-         * scrollable there, a blank page), or scrolled further than a frame can show, teaches nothing.
-         */
-        fun finish() {
-            if (!measuring) return
-            val client = client ?: return
-            val read = synchronized(client.frameLock) {
-                val fb = client.framebuffer
-                if ((if (across) fb.width else fb.height) != lines || fb.width != frameWidth || fb.height != frameHeight) null else frames?.profile(fb, after, across)
-            }
-            if (read == false) return run { postDelayed(measured, PROFILE_RETRY_MS) } // an update is being read
-            measuring = false
-            val count = abs(notches)
-            val way = if (across) "across" else "down"
-            val skipped = when {
-                read == null -> "the frame was resized"
-                count < ScrollMeter.MIN_NOTCHES -> null
-                // Notches went on after the frames had stopped: the content had reached its end.
-                lastNotchAt - lastFrameAt > EDGE_MS -> "the content stopped before the notches"
-                !ScrollMeter.changed(before, after, lines) -> "nothing moved"
-                ScrollMeter.blank(before, after, lines) -> "nothing to follow (a blank page)"
-                else -> ""
-            }
-            if (skipped != "") return run { skipped?.let { DebugLog.i { "Viewer: scroll $way not measured: $it" } } }
-            val typical = connection.typicalUnit
-            val min = ceil(count * typical / ScrollSpeed.PLAUSIBLE).toInt()
-            val max = floor(count * typical * ScrollSpeed.PLAUSIBLE).toInt()
-            if (min > lines * ScrollMeter.MAX_MOVE) return DebugLog.i { "Viewer: scroll $way not measured: moved too far to compare" }
-            val t0 = System.nanoTime()
-            val moved = ScrollMeter.shift(before, after, lines, notches > 0, min, max)
-            val tookMs = (System.nanoTime() - t0) / 1_000_000
-            val unit = moved?.let { abs(it).toFloat() / count }
-            val result = connection.scrollMeasured(across, unit)
-            DebugLog.i { "Viewer: scroll $way of $count units measured ${unit?.let { "%.1f px a unit".format(java.util.Locale.ROOT, it) } ?: "nothing recognisable"} in $tookMs ms: $result" }
-            setScrollSteps()
-        }
     }
 
     /** The finger travel per scroll unit, down and across, at the current zoom: the content follows the finger. */
@@ -494,6 +430,23 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     override fun clipboardText(): String? = onClipboardRequested?.invoke()
+
+    override fun clipboardImage(uri: Uri?) {
+        onImageCopied?.invoke(uri)
+    }
+
+    override fun clipboardImageUri(): Uri? = onImageRequested?.invoke()
+
+    override fun beforePaste() {
+        onBeforePaste?.invoke()
+    }
+
+    override fun scrollSpeedChanged() = setScrollSteps()
+
+    override fun scrollCorrected(across: Boolean) {
+        setScrollSteps()
+        gestures.correct(connection.scrollUnit(across) * scale(), across)
+    }
 
     override fun zoomTo(zoom: Float) {
         if (frameWidth == 0) return
@@ -566,7 +519,9 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         offsetY = when {
             h > height -> offsetY.coerceIn(room - h, 0f)
             moved -> offsetY.coerceIn(min(0f, room - h), height - h)
-            zoom < 1f || fitAboveCover -> (room - h) / 2
+            // A terminal stays at the top while the keyboard slides over it, then gets smaller.
+            fitAboveCover -> 0f
+            zoom < 1f -> (room - h) / 2
             else -> (height - h) / 2
         }
         // Unscaled, on whole pixels: half a pixel off (a frame one pixel narrower than the view, centred)
@@ -643,22 +598,38 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!hasFocus()) requestFocus()
-                // A touch stops a fling, as in Android's lists; a scroll in steps goes on without a stop.
+                // A touch stops a fling, as in Android's lists; a scroll in steps goes on without a stop,
+                // unless the touch is away from where it went: a Wayland app goes on scrolling the view
+                // a scroll started in (one pane of two), so it ends first.
                 stopFling()
+                if (stepScrollOpen && hypot(event.x - stepScrollX, event.y - stepScrollY) > NEW_SCROLL_DP * resources.displayMetrics.density) {
+                    stepScrollStop.run()
+                }
                 removeCallbacks(stepScrollStop)
+                connection.touchStarted()
+                removeCallbacks(hoverAfterScroll)
                 stopPanFling()
                 stopPlacing()
                 (velocity ?: VelocityTracker.obtain().also { velocity = it }).clear()
                 velocity?.addMovement(event)
-                // A notch's worth of the framebuffer, at the current zoom: the content follows the finger.
+                // A notch's worth of the framebuffer, at the current zoom, at the speed for the frame as it
+                // is now (a rotation since the last touch): the content follows the finger.
+                connection.prepareScroll()
                 setScrollSteps()
-                gestures.down(event.x, event.y)
+                // Only a Wayland app's steps: moves apart from them keep it scrolling. Wheel notches
+                // come with the pointer's place in the same event, and a move between them ends
+                // Gecko's scroll; X11 apps on Xwayland drop steps after moves.
+                gestures.pointerFollowsScroll = connection.pointerFollowsScroll
+                touchAfterTap = followsTap(event.eventTime, event.x, event.y)
+                gestures.down(event.x, event.y, touchAfterTap)
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 removeCallbacks(hold)
                 stopFling()
+                if (stepScrollOpen) endStepScroll()
                 gestures.cancel()
+                connection.scrollShiftEnd()
                 threeFingerTap = event.pointerCount == 3 && event.eventTime - event.downTime < THREE_FINGER_TAP_MS
                 if (threeFingerTap) {
                     threeFingerTime = event.eventTime
@@ -701,7 +672,9 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 removeCallbacks(hold)
                 stopFling()
                 stopPanFling()
+                if (stepScrollOpen) endStepScroll()
                 gestures.cancel()
+                connection.scrollShiftEnd()
                 endTwoFingers()
                 threeFingerTap = false
             }
@@ -720,6 +693,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         flingFromX = event.x
         flingFromY = event.y
         flinger.fling(0, 0, vx.roundToInt(), vy.roundToInt(), Int.MIN_VALUE, Int.MAX_VALUE, Int.MIN_VALUE, Int.MAX_VALUE)
+        connection.scrollFlung()
         postOnAnimation(flingStep)
     }
 
@@ -727,15 +701,28 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * A scroll in steps ended: the app is told it stopped only [STEP_STOP_DELAY_MS] later. Told at
      * once, toolkits that scroll on by themselves after a touchpad lifts (GTK 4) would glide on
      * from the last steps' speed, past where the finger left the content. A new touch meanwhile
-     * takes the stop back.
+     * takes the stop back. Then the pointer goes to where the finger lifted ([TouchGestures.scrollEnded]).
      */
     private fun endStepScroll() {
-        if (!connection.scrollsInSteps) return
+        connection.scrollShiftEnd()
+        if (!connection.scrollsInSteps) return gestures.scrollEnded()
         removeCallbacks(stepScrollStop)
         postDelayed(stepScrollStop, STEP_STOP_DELAY_MS)
     }
 
-    private val stepScrollStop = Runnable { connection.scrollEnd() }
+    /** A scroll in steps was sent and not told stopped yet, where its steps went ([TouchGestures]' anchor, view pixels). */
+    private var stepScrollOpen = false
+    private var stepScrollX = 0f
+    private var stepScrollY = 0f
+
+    private val stepScrollStop = Runnable {
+        stepScrollOpen = false
+        connection.scrollEnd()
+        // A moment later: an app still ending its scroll ignored a move sent with the stop.
+        postDelayed(hoverAfterScroll, HOVER_AFTER_STOP_MS)
+    }
+
+    private val hoverAfterScroll = Runnable { gestures.scrollEnded() }
 
     private fun stopFling() {
         // A fling in steps cut short: the app is told the scroll stopped.
@@ -782,6 +769,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         addedModifiers.values.flatten().forEach(keys::up)
         addedModifiers.clear()
         keys.releaseAll()
+        connection.scrollShiftEnd()
     }
 
     override fun onDetachedFromWindow() {
@@ -806,9 +794,81 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     private fun pointer(buttons: Int, x: Float, y: Float) {
+        hoverX = -1
+        // The bits above the buttons are wheel notches, which move no cursor.
+        if (buttons and BUTTONS_MASK != 0 && appButtons and BUTTONS_MASK == 0) pressToApp(tap = true)
+        appButtons = buttons
         flushRelease()
         val (rx, ry) = remote(x, y)
         connection.pointer(buttons, rx, ry)
+    }
+
+    /**
+     * Something may be selected in the app (a hold or drag, a double tap, a mouse, keys with a
+     * modifier), which GTK 3 doesn't tell: the cursor isn't asked for ([askCursor]), and the
+     * keyboard offers nothing. Over once the keyboard edits, which replaces a selection anyway.
+     */
+    private var selectionPossible = false
+    /** A modifier goes with the next click: one on the extra keys row, or a hardware keyboard's. */
+    private val modifiersOn: Boolean get() = keys.modifiersOn || keyPresses.modifierDown
+    /** When the last tap was let go ([click]), and where (in the view) it went. */
+    private var lastTapAt = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+    /** The touch going on is a double or triple tap's later one ([followsTap]). */
+    private var touchAfterTap = false
+
+    /**
+     * A touch down at [downAt] at ([x], [y]) follows the last tap as Android's double taps do: 40 ms
+     * to the system's double tap timeout (300 ms) after it was let go, within its double tap slop
+     * (100 dp). Not with a modifier key held (a Ctrl-click is one click).
+     */
+    private fun followsTap(downAt: Long, x: Float, y: Float): Boolean {
+        val gap = downAt - lastTapAt
+        return !modifiersOn && gap >= DOUBLE_TAP_MIN_MS && gap <= ViewConfiguration.getDoubleTapTimeout() &&
+            hypot(x - lastTapX, y - lastTapY) <= ViewConfiguration.get(context).scaledDoubleTapSlop
+    }
+    /**
+     * After a lone tap, the keyboard asks the app where its cursor went ([TextBridge.askCursor]),
+     * unless it did as the app took the tap. A tap in the text let go of any selection, one on a
+     * button or menu didn't.
+     */
+    private val askCursor = Runnable {
+        if (selectionPossible && bridge?.tookPress == false) return@Runnable
+        selectionPossible = false
+        bridge?.askCursor()
+    }
+    /** What the next press in the app may do ([pressToApp]): a hold, drag or mouse may select. */
+    private var nextPress = FieldSync.Press.SELECT
+
+    /** Buttons held in the app by touch: [pressToApp] once when the first goes down. */
+    private var appButtons = 0
+
+    /**
+     * A button or key goes down in the app: what the keyboard composes is typed first
+     * ([TextBridge.letGo]), and a pending [askCursor] waits for the next tap.
+     */
+    private fun pressToApp(tap: Boolean) {
+        removeCallbacks(askCursor)
+        bridge?.letGo(tap, nextPress)
+    }
+
+    private val keyPresses = KeyPresses()
+
+    /** A key goes [down] in the app ([pressToApp]) or up; with a modifier it may select. */
+    private fun keyToApp(down: Boolean, keysym: Int) {
+        val press = keyPresses.key(down, keysym)
+        if (!down) return
+        selectionPossible = press == FieldSync.Press.SELECT
+        nextPress = press
+        pressToApp(tap = false)
+        nextPress = FieldSync.Press.SELECT
+    }
+
+    /** The keyboard's edits to the app's text field: any but asking for the cursor replaces a selection. */
+    private fun editText(deleteBefore: Int, deleteAfter: Int, commit: String?, preedit: String?) {
+        if (commit != "" || deleteBefore > 0 || deleteAfter > 0 || !preedit.isNullOrEmpty()) selectionPossible = false
+        connection.editText(deleteBefore, deleteAfter, commit, preedit)
     }
 
     /** A tap's release still to be sent ([click]). */
@@ -828,13 +888,35 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
      * second (an old game's menus) missed a press that was already over. Any input meanwhile sends
      * the release first ([flushRelease]).
      */
-    override fun click(button: Int, x: Float, y: Float) {
+    override fun click(button: Int, tapX: Float, tapY: Float) {
+        val now = SystemClock.uptimeMillis()
+        // The second or third tap of a double or triple tap selects in most apps.
+        val again = button == 0 && touchAfterTap
+        val lone = button == 0 && !again && !modifiersOn
+        // A finger's second tap lands apart from its first, further than apps let a double click's
+        // clicks lie (GTK and Qt: 5 pixels): it goes where the first went, as Android's double tap does.
+        val x = if (again) lastTapX else tapX
+        val y = if (again) lastTapY else tapY
+        lastTapAt = now
+        lastTapX = x
+        lastTapY = y
+        // A selection there before stays until the button is let go: the app is asked only after.
+        val selectedBefore = selectionPossible || bridge?.selected == true
+        // An app that told the selection tells what the tap makes of it.
+        if (bridge?.selected == true) selectionPossible = false
+        if (!lone) selectionPossible = true
+        nextPress = if (!lone) FieldSync.Press.SELECT else if (selectedBefore) FieldSync.Press.MOVE_LATER else FieldSync.Press.MOVE
         touch(0, x, y)
         touch(1 shl button, x, y)
+        nextPress = FieldSync.Press.SELECT
         val delay = ViewerDebug.clickReleaseMs(context.cacheDir) ?: CLICK_RELEASE_MS
+        if (lone) postDelayed(askCursor, delay + if (selectedBefore) ASK_AFTER_SELECTION_MS else ASK_CURSOR_MS)
         val (rx, ry) = remote(x, y)
         val here = steering
-        val release = Runnable { if (here) connection.pointerBy(0, 0, 0, frameWidth, frameHeight) else connection.pointer(0, rx, ry) }
+        val release = Runnable {
+            appButtons = 0
+            if (here) connection.pointerBy(0, 0, 0, frameWidth, frameHeight) else connection.pointer(0, rx, ry)
+        }
         if (delay == 0L) {
             release.run()
         } else {
@@ -844,6 +926,16 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     override fun press(button: Int, x: Float, y: Float) {
+        // A hold or a drag: it may select.
+        selectionPossible = true
+        if (touchAfterTap) {
+            // A double tap held or dragged: the app's double click, where the first tap went. No triple after it.
+            touchAfterTap = false
+            lastTapAt = 0L
+            touch(0, lastTapX, lastTapY)
+            mouseButtons = 1 shl button
+            return touch(mouseButtons, lastTapX, lastTapY)
+        }
         touch(0, x, y)
         mouseButtons = 1 shl button
         touch(mouseButtons, x, y)
@@ -859,13 +951,23 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     /**
      * The app's pointer is hidden ([pointerHidden]), as a game's is while it steers by it: a finger's
      * drag moves it by its travel ([look]) instead of scrolling, and taps and holds act where it is,
-     * so a tap doesn't swing the view to the finger.
+     * so a tap doesn't swing the view to the finger. Not while a text field is focused: editors hide
+     * the pointer while typing, and a tap there places the cursor.
      */
     private var steering = false
+    /** The app hid its pointer ([pointerHidden]). */
+    private var pointerHiddenByApp = false
+
+    private fun updateSteering() {
+        steering = pointerHiddenByApp && textField == null
+        gestures.steering = steering
+    }
 
     /** A touch gesture's pointer at [x], [y], or where the pointer is while [steering]. */
     private fun touch(buttons: Int, x: Float, y: Float) {
         if (!steering) return pointer(buttons, x, y)
+        if (buttons != 0 && appButtons == 0) pressToApp(tap = true)
+        appButtons = buttons
         flushRelease()
         connection.pointerBy(buttons, 0, 0, frameWidth, frameHeight)
     }
@@ -887,17 +989,44 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     }
 
     override fun scroll(x: Float, y: Float, down: Int, right: Int) {
+        // The pointer goes where the scroll is: the next hover moves it again.
+        hoverX = -1
         flushRelease()
-        measureDown.sent(down)
-        measureAcross.sent(right)
+        connection.scrollSent(down, right)
         if (connection.scrollsInSteps) {
+            stepScrollOpen = true
+            stepScrollX = x
+            stepScrollY = y
             val (rx, ry) = remote(x, y)
-            return connection.scrollSteps(rx, ry, down, right)
+            if (!connection.sidewaysByShift) return connection.scrollSteps(rx, ry, down, right)
+            // Xwayland makes the steps wheel notches: sideways ones are Shift and steps down, after those down.
+            if (down != 0) {
+                connection.scrollShift(sideways = false)
+                connection.scrollSteps(rx, ry, down, 0)
+            }
+            if (right != 0) {
+                connection.scrollShift(sideways = true)
+                connection.scrollSteps(rx, ry, right, 0)
+            }
+            return
         }
         // A diagonal drag's notches along its way, not all down and then all across.
         for (vertical in TouchGestures.interleave(down, right)) {
-            wheel(x, y, if (vertical) (if (down > 0) WHEEL_DOWN else WHEEL_UP) else (if (right > 0) WHEEL_RIGHT else WHEEL_LEFT), 1)
+            if (vertical) notch(x, y, down > 0, sideways = false) else notch(x, y, right > 0, sideways = true)
         }
+    }
+
+    /**
+     * A wheel notch: down or right if [forward]. Sideways for an app that scrolls so only by Shift
+     * ([ViewerConnection.sidewaysByShift]), it is Shift and a vertical notch, and Shift is up for
+     * its vertical ones, until the scroll ends ([ViewerConnection.scrollShiftEnd]).
+     */
+    private fun notch(x: Float, y: Float, forward: Boolean, sideways: Boolean) {
+        if (connection.sidewaysByShift) {
+            connection.scrollShift(sideways)
+            return wheel(x, y, if (forward) WHEEL_DOWN else WHEEL_UP, 1)
+        }
+        wheel(x, y, if (sideways) (if (forward) WHEEL_RIGHT else WHEEL_LEFT) else (if (forward) WHEEL_DOWN else WHEEL_UP), 1)
     }
 
     private fun wheel(x: Float, y: Float, bit: Int, notches: Int) {
@@ -911,17 +1040,104 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
+    /** Where the last [hover] put the pointer, in the framebuffer (-1: elsewhere since): a still finger sends nothing more. */
+    private var hoverX = -1
+    private var hoverY = -1
+
+    override fun hover(x: Float, y: Float) {
+        hoverTo(x, y)
+    }
+
+    /** [hover]; true if the pointer was sent somewhere new. */
+    private fun hoverTo(x: Float, y: Float): Boolean {
+        if (steering) return false
+        val (rx, ry) = remote(x, y)
+        if (rx == hoverX && ry == hoverY) return false
+        hoverX = rx; hoverY = ry
+        flushRelease()
+        connection.pointer(mouseButtons, rx, ry)
+        return true
+    }
+
     // ---- Keyboard
 
     override fun onCheckIsTextEditor() = true
 
+    /** The app's focused text field, as the compositor tells it; null for none, or an app that doesn't say. */
+    private var textField: TextField? = null
+    /** The keyboard's connection to [textField], while it has one. */
+    private var bridge: TextBridge? = null
+
+    /** Whether the keyboard was last started for keys because a modifier was on. */
+    private var keysForModifiers = false
+    /**
+     * Keys with a modifier may have changed the field in a way the app doesn't report (GTK 3
+     * reports no selection, so a Ctrl+A goes unseen): the keyboard starts without its text, until
+     * the app tells it again.
+     */
+    private var fieldUnsure = false
+
+    init {
+        // A latched or held Ctrl, Alt or Shift needs keys, not text: the keyboard is switched over.
+        keys.onModifiersChanged = {
+            if (keys.modifiersOn != keysForModifiers && textField?.inputType != null) {
+                if (!keys.modifiersOn) fieldUnsure = true
+                restartKeyboard()
+            }
+        }
+    }
+
+    /**
+     * The keyboard works on the app's text field ([TextBridge]) when the app tells which one it is
+     * and that it takes words (not a terminal); it presses keys otherwise ([KeyInput]).
+     */
+    override fun textField(field: TextField?) {
+        val before = textField?.inputType
+        if ((field == null) != (textField == null) || field?.inputType != before) {
+            DebugLog.i { "Viewer: ${if (field == null) "no text field" else "a text field (purpose ${field.purpose}, hint ${field.hint})"}" }
+        }
+        textField = field
+        updateSteering()
+        if (field != null) fieldUnsure = false
+        if (field?.inputType != before) return restartKeyboard()
+        if (field != null) bridge?.appChanged(field)
+    }
+
+    private fun restartKeyboard() {
+        context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+    }
+
+    /** The keyboard uses [connection], perhaps not the last one made ([TextBridge.use]): it is the view's from now on. */
+    private fun used(connection: TextBridge): TextBridge? =
+        bridge?.takeIf { it !== connection && !it.used }?.also { bridge = connection }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_ENTER_ACTION or EditorInfo.IME_ACTION_NONE
+        val field = textField
+        val type = field?.inputType
+        keysForModifiers = keys.modifiersOn
+        if (field != null && type != null && !keys.modifiersOn) {
+            // While the place of the cursor isn't known, the keyboard offers nothing, and doesn't
+            // take an empty copy for the start of a sentence.
+            val waiting = bridge?.waiting == true
+            val known = if (fieldUnsure || waiting) TextField(hint = field.hint, purpose = field.purpose, textKnown = field.textKnown) else field
+            outAttrs.inputType = if (waiting) (type or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES.inv() else type
+            // A hidden field's text isn't learnt by the keyboard.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && TextField.isHidden(field.hint, field.purpose)) {
+                outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+            return TextBridge(this, keys, known, ::editText, bridge, ::used) { onLongText?.invoke(it) }.also {
+                bridge = it
+                outAttrs.initialSelStart = it.selectionStart
+                outAttrs.initialSelEnd = it.selectionEnd
+            }
+        }
+        bridge = null
         // Visible-password text: most keyboards then offer no suggestions or autocorrection,
         // which would otherwise retype words the app already received.
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            EditorInfo.IME_FLAG_NO_ENTER_ACTION or EditorInfo.IME_ACTION_NONE
         return KeyInput(this, keys) { onLongText?.invoke(it) }
     }
 
@@ -988,7 +1204,13 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     private fun mouse(event: MotionEvent): Boolean {
         mouseInUse = true
+        if (event.buttonState != 0) selectionPossible = true
         mouseButtons = buttons(event.buttonState)
+        // An app that holds the pointer gets only relative moves, which a captured mouse gives. With
+        // an X server's frames its own move of the hidden pointer says so; labwc tells nothing of it
+        // (a locked pointer doesn't move), so there the mouse moving is enough. An app that only hid
+        // its pointer shows it again when the mouse moves, and that lets the capture go.
+        if (steering && connection.locksOnHiddenPointer) pointerLock(true)
         pointer(mouseButtons, event.x, event.y)
         return true
     }
@@ -1000,13 +1222,14 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     private var capturedRestY = 0f
 
     /**
-     * While the app steers by the mouse (its pointer hidden, and moved back by the app itself):
+     * While the app steers by the mouse (its pointer hidden, and moved back by the app itself, or
+     * on Wayland the mouse moved while it is hidden, [mouse]):
      * Android's pointer capture (Android 8 and later) has a mouse give movements without an edge.
      * Released when the app shows its pointer again, and by Android when Flatdroid loses focus.
      */
     override fun pointerHidden(hidden: Boolean) {
-        steering = hidden
-        gestures.steering = hidden
+        pointerHiddenByApp = hidden
+        updateSteering()
     }
 
     override fun pointerLock(locked: Boolean) {
@@ -1067,7 +1290,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 wheelUp -= v
                 wheelRight -= h
                 wheel(event.x, event.y, if (v > 0) WHEEL_UP else WHEEL_DOWN, kotlin.math.abs(v))
-                wheel(event.x, event.y, if (h > 0) WHEEL_RIGHT else WHEEL_LEFT, kotlin.math.abs(h))
+                repeat(kotlin.math.abs(h)) { notch(event.x, event.y, h > 0, sideways = true) }
+                connection.scrollShiftEnd()
             }
             else -> return super.onGenericMotionEvent(event)
         }
@@ -1076,19 +1300,28 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     companion object {
         private const val MAX_ZOOM = 8f
+        /** RFB's left, middle and right button. */
+        private const val BUTTONS_MASK = 7
         /**
          * How long a tap holds the button ([click]). Minecraft 1.0's world list at 3 frames/s on a
          * Cortex-A53 took 100 ms in every try, 75 ms in most, 50 ms and less rarely.
          */
         private const val CLICK_RELEASE_MS = 100L
-        /** After the last notch, how long the content may still move (apps that scroll smoothly animate it). */
-        private const val SCROLL_SETTLE_MS = 600L
-        /** Notches sent this long after the content last moved: it had reached its end. */
-        private const val EDGE_MS = 200L
-        /** A settled frame being updated is read again this much later. */
-        private const val PROFILE_RETRY_MS = 50L
+        /** A double tap's second touch at least this long after the first was let go (Android's hidden minimum). */
+        private const val DOUBLE_TAP_MIN_MS = 40L
+        /**
+         * How long after a lone tap's release the app is asked where its cursor went, if it didn't
+         * tell as it took the tap (GTK 3 does, and is asked then).
+         */
+        private const val ASK_CURSOR_MS = 150L
+        /** The same after a selection: past a double tap's second tap, which would select again. */
+        private const val ASK_AFTER_SELECTION_MS = 450L
         /** Longer than GTK 4 looks back for a touchpad's speed when it lifts (150 ms). */
         private const val STEP_STOP_DELAY_MS = 250L
+        /** A touch this far (dp) from where a scroll in steps went ends that scroll first, as a finger's width does. */
+        private const val NEW_SCROLL_DP = 48f
+        /** How long after a scroll's stop the pointer goes to where the finger lifted ([TouchGestures.scrollEnded]). */
+        private const val HOVER_AFTER_STOP_MS = 50L
         /** The keyboard has stopped moving when the covered height stays this long. */
         private const val COVER_SETTLE_MS = 150L
         /** The frame's way back to where it lay, once the keyboard has closed. */

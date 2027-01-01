@@ -2,12 +2,12 @@
     <string name="app_name">Flatdroid</string>
 
     <string name="setup_title">Set up Flatdroid</string>
-    <string name="setup_intro">Flatdroid downloads Alpine Linux, then installs Flatpak, the display servers (Wayland\'s labwc, and Xvnc and Openbox for X11) and PulseAudio into it. Press Start when you are ready.</string>
+    <string name="setup_intro">Flatdroid downloads Alpine Linux, and from there it installs everything else that is needed. These installations come from Alpine, not Flatdroid. Press Start when you are ready.</string>
     <string name="setup_title_running">Setting up Flatdroid</string>
     <string name="setup_screen_count">Part %1$d of %2$d</string>
     <string name="setup_steps_done" tools:ignore="PluralsCandidate">%1$d of %2$d steps done</string>
     <string name="setup_running_note">Setup continues in the background, and you will be given a notification when it\'s complete.</string>
-    <string name="setup_estimate">Setup downloads Alpine Linux and its packages. It needs about 600 MB of free storage.</string>
+    <string name="setup_estimate">Setup downloads Alpine Linux and its packages, which needs 540 MB of free storage and settles to about 400 MB.</string>
     <string name="setup_start">Start setup</string>
     <string name="setup_resume">Resume setup</string>
     <string name="setup_retry">Retry</string>
@@ -87,17 +87,13 @@
     <string name="settings_logline">Install, update, and launch Flatpaks on Android.</string>
     <string name="overview_time_used">Time in apps</string>
     <string name="overview_launches">Launches</string>
+    <string name="app_overview_time_used">Time used</string>
     <string name="overview_most_used">Most used</string>
     <string name="duration_minutes">%1$d min</string>
     <string name="duration_hours_minutes">%1$d h %2$d min</string>
     <string name="duration_days_hours">%1$d d %2$d h</string>
-    <string name="app_overview_used">Used</string>
-    <plurals name="app_overview_used_value">
-        <item quantity="one">%1$s, opened %2$d time</item>
-        <item quantity="other">%1$s, opened %2$d times</item>
-    </plurals>
-    <string name="app_overview_not_used">Not used yet</string>
     <string name="app_overview_details">Details</string>
+    <string name="app_detail_version">Version</string>
     <string name="app_detail_runtime">Runtime</string>
     <string name="app_detail_display">Display</string>
     <string name="app_detail_installed">Installed</string>
@@ -122,9 +118,10 @@
     <string name="storage_part_runtimes">Runtimes</string>
     <string name="storage_part_apps">Apps</string>
     <string name="storage_part_app_data">App data</string>
-    <string name="app_settings_xwayland">Xwayland</string>
-    <string name="app_settings_xwayland_hint">Offers X11 through Xwayland while the app runs on Wayland. Useful for apps which start X11 children. Runs worse than Force X11.</string>
-    <string name="app_settings_xwayland_x11_hint">Runs the app in a Wayland session through Xwayland instead of Xvnc. Uses more memory and the Interface size is not available.</string>
+    <string name="app_settings_xwayland">Offer X11</string>
+    <string name="app_settings_xwayland_hint" formatted="false">Offers X11 through Xwayland while the app runs on Wayland, for apps that start X11 programs. Their windows look blurry at an Interface size other than 100%.</string>
+    <string name="app_settings_standalone_x">Standalone X server</string>
+    <string name="app_settings_standalone_x_hint">Runs the app on its own X server (Xvnc) instead of Xwayland, which may help an app that still misbehaves on X11. Uses more CPU.</string>
     <string name="app_settings_terminal">Terminal</string>
     <string name="app_settings_terminal_hint">Shell access to the app home under the same permissions as the app.</string>
     <string name="app_settings_open_terminal">Open app shell</string>
@@ -199,7 +196,6 @@
     <string name="settings_languages">Only download translations for my languages (%1$s)</string>
     <string name="settings_languages_hint">Flatpak skips translations for other languages when it installs and updates apps, saving space.</string>
     <string name="settings_save">Save</string>
-    <string name="back">Back</string>
     <string name="settings_failed">Could not apply the settings: %1$s</string>
     <string name="settings_open">Settings</string>
     <string name="settings_section_danger">Danger zone</string>
@@ -364,6 +360,10 @@
     <string name="task_queue_title">Waiting tasks</string>
     <string name="task_queue_remove">Remove from the queue</string>
     <string name="task_queue_clear_all">Remove all</string>
+    <string name="task_failed_count">%1$d failed</string>
+    <string name="task_failures_title">Failed</string>
+    <string name="task_list_title">Tasks</string>
+    <string name="task_waiting_header">Waiting</string>
     <string name="queued_install">Install %1$s</string>
     <string name="queued_uninstall">Uninstall %1$s</string>
     <string name="queued_alpine_install">Add Alpine packages: %1$s</string>
@@ -393,6 +393,8 @@
     <string name="task_log_title">Flatpak output</string>
     <string name="task_step">%1$s %2$d of %3$d: %4$s</string>
     <string name="task_step_deploying">%1$s %2$d of %3$d: %4$s. Unpacking, this may take a few minutes</string>
+    <string name="task_step_unnamed">%1$s %2$d of %3$d</string>
+    <string name="task_step_deploying_unnamed">%1$s %2$d of %3$d. Unpacking, this may take a few minutes</string>
     <string name="task_finishing">Cleaning up old files, this may take a few minutes</string>
     <string name="task_removing_unused">Removing unused runtimes</string>
     <string name="task_updating_alpine">Updating Alpine\'s packages</string>
@@ -429,24 +431,39 @@
     <string name="task_log_baselines_at_launch">Baselines not recorded yet are recorded when each app next starts.</string>
     <string name="task_log_retrying">Trying again after the repair</string>
     <string name="task_log_network_retry">The network changed: trying again</string>
+    <string name="task_log_large_file">Going on with the file the connection broke on</string>
     <plurals name="task_log_removed_broken">
         <item quantity="one">(removed %1$d file whose content was gone)</item>
         <item quantity="other">(removed %1$d files whose content was gone)</item>
     </plurals>
     <string name="log_top">Top</string>
     <string name="log_bottom">Bottom</string>
+    <string name="log_copy_all">Copy all</string>
+    <string name="log_save">Save log</string>
+    <string name="log_save_failed">The log couldn\'t be saved.</string>
+    <plurals name="log_hidden_lines">
+        <item quantity="one">%d earlier line not shown</item>
+        <item quantity="other">%d earlier lines not shown</item>
+    </plurals>
     <string name="settings_viewer">Show apps in</string>
     <string name="settings_viewer_hint">The chosen VNC viewer for interacting with Flatpaks. Flatdroid\'s viewer is recommended due to its better security, resource usage, and compatibility with Flatdroid\'s features. However, external VNC viewer apps are supported.</string>
     <string name="settings_viewer_flatdroid">Flatdroid\'s viewer</string>
+    <string name="settings_viewer_external_x11">X11 apps then run on a standalone X server, which uses less CPU with an external viewer than Xwayland.</string>
     <string name="settings_viewer_external_warning">WARNING: The display is reachable on localhost:%1$d of this phone, so any app can try to connect. While Flatdroid\'s viewer uses an unreachable private socket.</string>
     <string name="settings_viewer_none">None chosen</string>
     <string name="settings_viewer_missing">%1$s (not installed)</string>
-    <string name="settings_frame_rate_60">60 FPS mode</string>
-    <string name="settings_frame_rate_60_hint">Changes the default 30 FPS to 60 FPS, significantly increases CPU usage.</string>
-    <string name="settings_custom_frame_rate">Frame rate</string>
-    <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides any other FPS setting. Clear this field to go back to 30/60 FPS.</string>
-    <string name="settings_uncapped_frame_rate">Uncapped frame rate</string>
-    <string name="settings_uncapped_frame_rate_hint">As many frames as the display can send.</string>
+    <string name="settings_frame_rate">Frame rate</string>
+    <string name="settings_frame_rate_hint">Up to how many frames a second apps show. More is smoother but significantly increases CPU usage.</string>
+    <string name="settings_custom_frame_rate">Custom frame rate</string>
+    <string name="settings_custom_frame_rate_hint">%1$d to %2$d. Overrides the frame rate above, even past the screen\'s refresh rate. Clear this field to go back to it.</string>
+    <string name="settings_profiler">Profiler</string>
+    <string name="settings_profiler_hint">Adds a button to the viewer\'s bar that shows updates a second, then the CPU and memory of the app and its helpers. Reading them costs some CPU while shown.</string>
+    <string name="viewer_profiler">Profiler</string>
+    <string name="profiler_updates">%1$d updates/s, %2$d shown/s</string>
+    <string name="profiler_app">App</string>
+    <string name="profiler_helpers">Helpers</string>
+    <string name="profiler_flatdroid">Flatdroid</string>
+    <string name="profiler_unreadable">unreadable</string>
     <string name="settings_gpu_runtimes">Install GPU runtimes</string>
     <string name="settings_gpu_runtimes_hint">Lets Flatpak install vendor GPU and video decoding runtimes (NVIDIA, VAAPI) with apps. Flatdroid renders in software and doesn\'t use them, off saves space. Turning this off removes these runtimes.</string>
     <string name="developer_setting">Developer setting</string>
@@ -457,7 +474,7 @@
     <string name="settings_audio_latency">Audio latency (ms)</string>
     <string name="settings_audio_latency_hint">%1$d to %2$d; clear the field for the default %3$d ms. Lower is more responsive but can crackle.</string>
     <string name="settings_developer_options">Developer options</string>
-    <string name="settings_developer_options_hint">Shows extra settings that Flatdroid manages itself or that are risky for most users.</string>
+    <string name="settings_developer_options_hint">Shows extra settings that Flatdroid manages itself or that are risky for most users. Off, the ones that lower protection go back to their defaults.</string>
 
     <string name="session_channel">Running app</string>
     <string name="session_checking_files">Checking: %1$s</string>
@@ -509,10 +526,11 @@
     <string name="viewer_extra_keys">Show or hide the extra keys</string>
     <string name="viewer_close_window">Close window</string>
     <string name="viewer_stop_title">Stop %1$s?</string>
-    <string name="viewer_stop_text">The app is closed at once; anything unsaved in it is lost.</string>
+    <string name="viewer_stop_text">Are you sure you want to close the app? Anything unsaved will be lost.</string>
     <string name="viewer_disconnected">Display disconnected: %1$s</string>
     <string name="viewer_text_too_long">That\'s too much text to type. Copy it on Android and paste it in the app instead.</string>
     <string name="viewer_copy_too_large">That\'s too much text for Android\'s clipboard, so it wasn\'t copied</string>
+    <string name="viewer_image_too_large">That image is over 32 MB, so it wasn\'t copied</string>
     <string name="session_notification_running">Open it in a VNC viewer at localhost:%1$d</string>
     <string name="session_external_title">Connect a VNC viewer</string>
     <string name="session_address">Address: %1$s:%2$d</string>
@@ -535,7 +553,7 @@
     <string name="session_preparing_files">Preparing files…</string>
     <string name="session_unpacking_extra_data">Unpacking extra data…</string>
     <string name="session_starting_display">Starting…</string>
-    <string name="session_relaunching_newer_flags">Relaunching with newer Electron\'s flags</string>
+    <string name="session_relaunching_fallback_flags">Relaunching with fallback Electron flags</string>
     <string name="launch_not_installed">%1$s is not installed</string>
     <string name="launch_runtime_missing">Its runtime %1$s is not installed, update or reinstall the app</string>
     <string name="launch_no_command">%1$s has no command to run</string>
@@ -545,11 +563,12 @@
     <string name="launch_app_changed">The app changed while it was running</string>
     <string name="session_relaunching_without_flatpak_info">Relaunching without /.flatpak-info</string>
     <string name="session_relaunching_x11">Relaunching with X11</string>
-    <string name="launch_newer_flags_failed">The app failed with and without newer Electron\'s flags (exit %1$d)</string>
+    <string name="launch_fallback_flags_failed">The app failed with and without Electron\'s fallback flags (exit %1$d)</string>
 
     <string name="electron_title">Download Electron for this device?</string>
     <string name="electron_offer">%1$s comes with Electron %2$s built for %3$s, which can\'t run on this %4$s device. Flatdroid can download Electron %2$s for this device from GitHub and use it with the app\'s own files.</string>
     <string name="electron_cannot">%1$s comes with Electron built for %2$s, which can\'t run on this device, and it can\'t be replaced: %3$s</string>
+    <string name="electron_changed">The Electron prepared earlier was removed because its files had changed.</string>
     <string name="electron_download">Download</string>
     <string name="electron_preparing">Preparing Electron</string>
     <string name="launch_terminal_failed">The app\'s terminal didn\'t start</string>
@@ -572,13 +591,16 @@
     <string name="settings_alpine_shell_user_hint">Root can add and remove Alpine\'s packages. The app user is the one Flatdroid\'s helpers run as. The shell sees all of Alpine and Flatpak\'s installation either way.</string>
     <string name="settings_alpine_shell_root">Root</string>
     <string name="settings_alpine_shell_app_user">App user</string>
-    <string name="packages_x11_title">Download X11?</string>
-    <string name="packages_x11_text">%1$s needs X11, which Flatdroid downloads the first time an app needs it (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_x11_title">Download the standalone X server?</string>
+    <string name="packages_x11_text">%1$s runs on its own X server (Xvnc), which Flatdroid downloads the first time an app needs it (about %2$d MB).</string>
     <string name="packages_terminal_title">Download a terminal?</string>
-    <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB). Alpine\'s updates keep it up to date afterward.</string>
+    <string name="packages_terminal_text">%1$s runs in a terminal, which Flatdroid downloads the first time an app needs one (about %2$d MB).</string>
+    <string name="packages_vnc_title">Download the VNC server?</string>
+    <string name="packages_vnc_text">%1$s goes through a VNC server for your VNC viewer. Flatdroid downloads it the first time it\'s needed (about %2$d MB).</string>
     <string name="packages_metered">You\'re on mobile data.</string>
-    <string name="packages_adding_x11">Downloading X11</string>
+    <string name="packages_adding_x11">Downloading the X server</string>
     <string name="packages_adding_terminal">Downloading the terminal</string>
+    <string name="packages_adding_vnc">Downloading the VNC server</string>
     <string name="packages_failed">Couldn\'t download the packages: %1$s</string>
     <string name="electron_version_unknown">Its Electron version could not be read.</string>
     <string name="electron_native_modules">It has native modules built for %1$s, which another Electron can\'t load.</string>
@@ -620,13 +642,14 @@
     <string name="app_settings_screen_needs_hidden">Turn on Continue while hidden first. A share would stop while the app is paused.</string>
     <string name="app_settings_screen_android_denied">Android didn\'t allow Flatdroid to share the screen.</string>
     <string name="camera_portal_next_launch">This app asked for a camera. Open it again to use one.</string>
+    <string name="launch_storage_low">Storage is low. Android may clear this app\'s cache between launches.</string>
     <string name="link_too_soon">The app opened links too quickly. Flatdroid opened only the first.</string>
     <string name="app_settings_always_allow_camera">Always allow camera</string>
     <string name="app_settings_always_allow_camera_hint">Uses Android\'s cameras whenever the app wants them, without asking.</string>
     <string name="app_settings_camera_none">This device has no camera Flatdroid can use.</string>
     <string name="app_settings_camera_android_denied">Android didn\'t allow Flatdroid to use the camera.</string>
     <string name="app_settings_camera_frame_rate">Camera frame rate</string>
-    <string name="app_settings_camera_frame_rate_value" tools:ignore="PluralsCandidate">%1$d frames per second</string>
+    <string name="frame_rate_value" tools:ignore="PluralsCandidate">%1$d frames per second</string>
     <string name="app_settings_camera_frame_rate_high">\nSome apps don\'t recognize cameras above 30 frames per second. If a camera is missing, it is likely due to this.</string>
     <string name="app_settings_camera_resolution">Camera resolution</string>
     <string name="app_settings_screen_resolution">Screen resolution</string>
@@ -649,12 +672,12 @@
     <string name="app_settings_launch_args">Launch arguments</string>
     <string name="app_settings_interface_size">Interface size</string>
     <string name="settings_reduce_motion">Reduce motion</string>
-    <string name="settings_reduce_motion_hint">Turns off animations in apps that follow it.</string>
+    <string name="settings_reduce_motion_hint">Turns off animations in Flatdroid and in apps that follow it.</string>
     <string name="app_settings_rendering">Rendering</string>
     <string name="app_settings_rendering_automatic">Automatic</string>
     <string name="app_settings_rendering_software">Software</string>
     <string name="app_settings_rendering_gl">OpenGL</string>
-    <string name="app_settings_rendering_hint">How GTK 4 and Qt Quick apps draw. Software needs less memory and CPU, but sacrifices compatibility, and performs worse with cameras. Automatic turns on OpenGL for apps that use a camera.</string>
+    <string name="app_settings_rendering_hint">How GTK and Qt Quick apps draw. Software needs less memory and CPU, but sacrifices compatibility, and performs worse with cameras. Automatic turns on OpenGL for apps that use a camera.</string>
     <string name="app_settings_interface_size_hint">Draws the app\'s text and controls larger or smaller. Older apps run better at 100% or 200%.</string>
     <string name="app_settings_force_x11">Force X11</string>
     <string name="app_settings_force_x11_hint">Runs the app on X11 instead of Wayland, using more CPU. Try X11 if the app misbehaves.</string>
@@ -762,8 +785,6 @@
     <string name="app_settings_measuring">Measuring…</string>
     <string name="storage_measuring_size">%1$s (Measuring…)</string>
     <string name="app_settings_app_storage">App storage: %1$s</string>
-    <string name="storage_copy_into_home">Import files into app home</string>
-    <string name="storage_download_from_home">Export files from app home</string>
     <string name="storage_reset_home">Reset app home…</string>
     <string name="storage_reset_settings">Reset settings…</string>
     <string name="app_settings_import_home_title">Replace %1$s\'s app home?</string>
@@ -830,6 +851,8 @@
     <string name="storage_no_app_settings">No app has settings or app data.</string>
     <string name="storage_no_apps_in_zip">The zip has no app folders (named by app ID).</string>
     <string name="storage_no_settings_in_zip">The zip has none of an app\'s settings folders (.config, .local, .pki, .var/app/%1$s).</string>
+    <string name="alpine_changes_unknown">(what changed isn\'t known)</string>
+    <string name="alpine_changes_program_unknown">an Alpine app</string>
     <plurals name="storage_imported_all_homes">
         <item quantity="one">Replaced the home of %1$d app</item>
         <item quantity="other">Replaced the homes of %1$d apps</item>
@@ -876,6 +899,7 @@
     <string name="security_android_fonts">Share Android\'s fonts</string>
     <string name="security_share_clipboard">App default: share Android clipboard</string>
     <string name="security_app_notifications">App default: notifications</string>
+    <string name="security_offer_x11">App default: offer X11</string>
     <string name="security_check_files">Safe launch</string>
     <string name="security_check_files_hint">When an app starts, Flatdroid compares its files to a known baseline in order to check for tampering. Baselines are updated on install/update. This causes launches to take a few seconds longer. Turning this off drops all baselines.</string>
     <string name="baseline_choice_title">Record a baseline?</string>
@@ -899,6 +923,9 @@
     <string name="launch_dumpable">Flatdroid couldn\'t make its own process non-dumpable, so an app could read Flatdroid\'s memory. Not starting.</string>
     <string name="launch_filter_refused">Flatdroid couldn\'t put its system call filter in place, so it started nothing.</string>
     <string name="app_settings_web_content">This app shows web content without Chromium\'s sandbox: a page it opens can reach everything the app can.</string>
+    <string name="app_settings_web_content_gecko">This app shows web content without its browser sandbox: a page it opens can reach everything the app can.</string>
+    <string name="app_settings_browser_sandbox">Without the browser sandbox</string>
+    <string name="app_settings_browser_sandbox_hint">Pages crash in the browser\'s own sandbox here. Without it, a page can reach everything the app can.</string>
     <string name="app_settings_audio_requested_off">The app asks for sound; your security level keeps it off until you turn it on.</string>
     <string name="app_settings_clipboard">Clipboard</string>
     <string name="app_settings_clipboard_hint">Copy and paste between the app and Android.</string>

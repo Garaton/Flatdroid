@@ -39,6 +39,9 @@ class ProotProcess internal constructor(
     /** proot's own pid; null if it can't be told. */
     val pid: Int? get() = ProcessStopper.pidOf(process)
 
+    /** It runs the app or what the app started (a host command, the Alpine shell), not a helper: for the profiler. */
+    @Volatile var runsApp: Boolean = false
+
     /** Waits for the exit and for the last output lines. Interruptible. */
     fun waitFor(): Int {
         val code = process.waitFor()
@@ -94,7 +97,7 @@ object ProotRunner {
     /**
      * Starts [invocation]; [stdin] is written and closed. Without [stdin] the input is /dev/null, as
      * a desktop starts apps: some read a pipe on their input as data to work on (a QR scanner
-     * decoding an image from it, say). Android 7 can't redirect, so there it is an empty pipe (verify).
+     * decoding an image from it, say). Android 7 can't redirect, so there it is an empty pipe.
      */
     @SuppressLint("NewApi") // The redirects run only from Android 8 (the SDK_INT checks below), which lint doesn't follow.
     fun start(
@@ -142,9 +145,12 @@ object ProotRunner {
     private val started = ConcurrentHashMap.newKeySet<ProotProcess>()
 
     /** The pids of the proots running now. */
-    fun runningPids(): List<Int> {
+    fun runningPids(): List<Int> = running().mapNotNull { it.pid }
+
+    /** The proots running now. */
+    fun running(): List<ProotProcess> {
         started.removeAll { !it.isAlive }
-        return started.mapNotNull { it.pid }
+        return started.toList()
     }
 
     /**

@@ -86,7 +86,8 @@ object GuestFiles {
      * command, no utmp helper runs, and no key opens another terminal (it would be a shell among the
      * helpers). The app may set the clipboard by escape sequence only when it shares the
      * [clipboard], and never read it. Android's monospace font with Android's others as fallbacks
-     * ([terminalFonts]); [title] is the window's until the app sets its own.
+     * ([terminalFonts]); [title] is the window's until the app sets its own. The keys an Android keyboard's Copy
+     * and Paste press ([com.garathon.flatdroid.viewer.input.Keysyms.PASTE]) work on the clipboard: foot's own Shift+Insert pastes the primary selection, which is off here.
      */
     fun footIni(title: String, clipboard: Boolean, fontSize: Int = TERMINAL_FONT_SIZE): String = """
         |[main]
@@ -109,6 +110,9 @@ object GuestFiles {
         |[key-bindings]
         |spawn-terminal=none
         |show-urls-launch=none
+        |clipboard-copy=Control+Shift+c Control+Insert XF86Copy
+        |clipboard-paste=Control+Shift+v Shift+Insert XF86Paste
+        |primary-paste=none
         |""".trimMargin()
 
     /** The terminal's font size in points, scaled by the output's scale (the app's Interface size). */
@@ -138,16 +142,29 @@ object GuestFiles {
 
     fun group(gid: Int): String = "root:x:0:\nuser:x:$gid:\n"
 
+    /** A runtime's `/etc/shells`: what an IDE's wrapper would write there (a terminal checks it), by both paths. */
+    fun shells(): String = "/bin/sh\n/bin/bash\n/usr/bin/sh\n/usr/bin/bash\n"
+
     /**
-     * labwc's configuration, as [openboxRc]'s: normal windows maximised, the same keys, no
-     * minimise button. Without [titleBars] windows have none, and apps are asked not to draw
-     * their own. Only these key bindings. A tap on the empty desktop brings back minimised windows
-     * (apps can still minimise themselves) and does nothing else: labwc's defaults open a menu
+     * A runtime's FLTK options, with no option set: what FLTK writes when it finds none. With its
+     * options group there, FLTK has nothing to write back.
+     */
+    fun fltkPrefs(): String = "; FLTK preferences file format 1.0\n; vendor: fltk.org\n; application: fltk\n\n[.]\n\n\n[./options]\n\n"
+
+    /**
+     * labwc's configuration, as [openboxRc]'s: normal windows maximised, the same keys, no minimise
+     * button. Without [titleBars] a maximised window has none, and one that isn't keeps them so it can be
+     * moved and maximised again; apps are asked not to draw their own either way. Only
+     * these key bindings. A tap on the empty desktop brings back minimised windows (apps can still
+     * minimise themselves) and does nothing else: labwc's defaults open a menu
      * that starts a terminal and offers to exit, and its window list always shows a desktop and
      * "Go there...", which a tap before the app's window is up would open. Primary selection off:
      * only copies are a clipboard here, as with X11.
      */
     fun labwcRc(titleBars: Boolean = true): String {
+        // An X11 window may name several types, the one it means first (Qt: a dialog, or else normal), or none (old games):
+        // "normal" would match the first kind and miss the second, so what isn't maximised is named.
+        val small = SMALL_WINDOWS.joinToString("") { "<query type=\"$it\"/>" }
         fun none(button: String) = "<mousebind button=\"$button\" action=\"Press\"><action name=\"None\"/></mousebind>"
         // Focus brings a minimised window back.
         val restore = "<mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/>" +
@@ -157,16 +174,29 @@ object GuestFiles {
             |<labwc_config>
             |<core><decoration>server</decoration><primarySelection>no</primarySelection></core>
             |<focus><followMouse>no</followMouse></focus>
-            |<theme><titlebar><layout>:max,close</layout></titlebar></theme>
+            |<snapping><range inner="$SNAP_RANGE" outer="$SNAP_RANGE"/><cornerRange>0</cornerRange></snapping>
+            |<theme><titlebar><layout>:max,close</layout></titlebar>${if (titleBars) "" else "<maximizedDecoration>none</maximizedDecoration>"}</theme>
             |<keyboard>
             |<keybind key="A-F4"><action name="Close"/></keybind>
             |<keybind key="A-Tab"><action name="NextWindow"/></keybind>
             |</keyboard>
             |<mouse><default/><context name="Root">$restore${none("Right")}${none("Middle")}</context></mouse>
-            |<windowRules><windowRule identifier="*" type="normal"${if (titleBars) "" else " serverDecoration=\"no\""}><action name="Maximize"/></windowRule></windowRules>
+            |<windowRules>
+            |<windowRule identifier="*"><action name="If">$small<else><action name="Maximize"/></else></action></windowRule>
+            |</windowRules>
             |</labwc_config>
             |""".trimMargin()
     }
+
+    /** The window types that Openbox, too, leaves at their size. A Wayland window is a dialog to labwc when it has a parent or a fixed size. */
+    private val SMALL_WINDOWS = listOf("dialog", "splash", "utility", "toolbar", "menu", "dock", "desktop", "notification")
+
+    /**
+     * How near an output's edge (pixels) a dragged window is let go to snap, the top one
+     * maximizing it: labwc's 10 needs a finger on Flatdroid's top bar, 32 still felt tight, 64 too wide.
+     * The sides snap to halves from as far. No corner snaps (a quarter of a phone's screen).
+     */
+    const val SNAP_RANGE = 48
 
     /** The name of [themerc] among Openbox's themes. */
     const val OPENBOX_THEME = "Flatdroid"
@@ -358,8 +388,8 @@ object GuestFiles {
     val REAL_PROC = setOf("/proc/version", "/proc/sys/kernel/cap_last_cap", "/proc/sys/kernel/overflowuid", "/proc/sys/kernel/overflowgid", PCI_DEVICES)
 
     /**
-     * The kernel's ID of this boot, which OSTree needs to create Flatpak's repository. Android 8
-     * doesn't let apps read it (7.0 and 13 do; 9 to 12 (verify)).
+     * The kernel's ID of this boot, which OSTree needs to create Flatpak's repository. Android 8.0
+     * and 8.1 don't let apps read it (7 and 9 to 16 do).
      */
     const val BOOT_ID = "/proc/sys/kernel/random/boot_id"
 

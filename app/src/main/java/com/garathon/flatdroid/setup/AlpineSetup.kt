@@ -84,12 +84,12 @@ class AlpineSetup(
         reporter.progress(null, context.getString(R.string.setup_progress_upgrade))
         requireApkWorked(apk(listOf("upgrade"), cache, reporter))
         reporter.progress(null, context.getString(R.string.setup_progress_packages))
-        var run = apk(listOf("add") + PACKAGES, cache, reporter)
+        var run = apk(addArgs(SETUP_VIRTUAL, PACKAGES), cache, reporter)
         requireApkWorked(run)
         var summary = run.summary
         // apk ends with "OK: …" or "N errors; …". The count is kept in apk's database, so a later
-        // run still reports packages whose install scripts failed; `apk fix` runs those again
-        // (verify that it re-runs triggers too).
+        // run still reports packages whose install scripts failed; `apk fix` reinstalls those, which
+        // runs their scripts and triggers again.
         if (!summary.ok) {
             reporter.progress(null, context.getString(R.string.setup_progress_fix))
             run = apk(listOf("fix"), cache, reporter)
@@ -127,6 +127,8 @@ class AlpineSetup(
             try {
                 val run = apk(listOf("add") + names, cache, reporter)
                 if (run.exitCode != 0 || !run.summary.ok) reporter.log("Your packages weren't all added back: ${run.summary.errors.firstOrNull() ?: run.summary.line ?: "exit ${run.exitCode}"}")
+                // With them, the cursor theme they had ([CURSORS]).
+                if (!File(env.installer.rootfs, CURSORS_THEME_DIR).isDirectory) apk(addArgs(CURSORS_VIRTUAL, listOf(CURSORS)), cache, reporter)
             } catch (e: IOException) {
                 // apk refused (a package no longer in Alpine): setup itself is done, so it doesn't fail for this.
                 reporter.log("Your packages weren't added back: ${e.message}")
@@ -290,43 +292,108 @@ class AlpineSetup(
 
     companion object {
         /**
-         * labwc, wayvnc and wlr-randr are the Wayland session: the compositor, its VNC server and
-         * what sets the output's size. X11's (Xvnc, Openbox) and a terminal app's (foot) are added
-         * at first use ([PackageGroup]). labwc and Openbox need a font: without one their title bars
+         * labwc and wlr-randr are the Wayland session: the compositor and what sets the output's
+         * size (Flatdroid's viewer takes labwc's frames itself); X11 apps run on its Xwayland, whose
+         * GLX needs Mesa's DRI driver links (mesa-dri-gallium, 136 KiB; an Alpine set up earlier
+         * gets them at its next update, as the X11 group had them). Xvnc and Openbox (Standalone X
+         * server), a terminal app's foot and wayvnc (for an external viewer) are added at first use
+         * ([PackageGroup]). labwc and Openbox need a font: without one their title bars
          * collapse to a few pixels. ostree repairs the Flatpak repository after
          * an interrupted removal (FlatpakTaskService). dbus and xdg-dbus-proxy give apps their session bus
          * (SessionBus); PipeWire, WirePlumber, the portal and GStreamer's PipeWire elements carry
          * the camera (gst-plugins-good to split its JPEG frames), and pipewire-tools tells when an app uses it.
+         * The cursor theme ([CURSORS]) comes with the terminal and the first Alpine program.
+         *
+         * Installed under [SETUP_VIRTUAL]. A package can leave this list freely: an Alpine set up
+         * earlier drops it at its next update, unless a group or a package of the user's needs it.
          */
         val PACKAGES = listOf(
-            "flatpak", "ostree", "labwc", "wayvnc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
+            "flatpak", "ostree", "labwc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
             "dbus", "xdg-dbus-proxy", "pipewire", "wireplumber", "xdg-desktop-portal", "gst-plugin-pipewire", "gstreamer-tools", "gst-plugins-good",
-            "pipewire-tools",
+            "pipewire-tools", "mesa-dri-gallium",
         )
+
+        /**
+         * apk's virtual package that holds [PACKAGES] in Alpine's world, as each group has its own
+         * ([PackageGroup.virtualName]): what the world names itself is then the user's.
+         */
+        const val SETUP_VIRTUAL = ".flatdroid-setup"
+
+        /**
+         * A cursor theme for Alpine programs, the Alpine shell and terminal apps' foot (Flatpaks have
+         * their runtime's): without one, programs that draw their own pointer show none. Alpine's
+         * smallest (0.3 MB to download, no dependencies). Added with the terminal ([PackageGroup.TERMINAL])
+         * and with the first Alpine program, under [CURSORS_VIRTUAL], so it stays Flatdroid's.
+         */
+        const val CURSORS = "capitaine-cursors"
+        const val CURSORS_VIRTUAL = ".flatdroid-cursors"
+        /** What [CURSORS] leaves in the rootfs (relative to it): its theme. */
+        const val CURSORS_THEME_DIR = "usr/share/icons/capitaine-cursors-dark"
+
+        /**
+         * What setup added by name before it had [SETUP_VIRTUAL] (Flatdroid 1.0.0 and earlier, and
+         * builds of 1.1.0). Closed: nothing is added by name any more. Flatdroid's in an Alpine still
+         * like that ([isNamed]), until its next update moves it over ([updateCommands]).
+         */
+        private val NAMED_PACKAGES = setOf(
+            "flatpak", "ostree", "tigervnc", "openbox", "labwc", "wayvnc", "wlr-randr", "font-cantarell", "pulseaudio", "ca-certificates",
+            "dbus", "xdg-dbus-proxy", "pipewire", "wireplumber", "xdg-desktop-portal", "gst-plugin-pipewire", "gstreamer-tools",
+            "gst-plugins-good", "pipewire-tools", "mesa-dri-gallium", CURSORS,
+        )
+
+        /** Whether [world] is an Alpine's whose setup packages are there by name: every version's had flatpak, which one apk command then takes out with the rest. */
+        private fun isNamed(world: Set<String>) = "flatpak" in world
+
+        /**
+         * Flatdroid's own packages in an Alpine with [world]: setup's, the virtual packages, and what
+         * earlier versions added by name. A group's package the user also added by name is the user's.
+         */
+        fun ownPackages(world: Set<String>): Set<String> =
+            PACKAGES.toSet() + SETUP_VIRTUAL + CURSORS_VIRTUAL + PackageGroup.entries.map { it.virtualName } + (if (isNamed(world)) NAMED_PACKAGES else emptySet())
+
+        /** apk's arguments that put [packages] under [virtual], in place of what it held. */
+        fun addArgs(virtual: String, packages: List<String>): List<String> = listOf("add", "--virtual", virtual) + packages
 
         /** What the packages must have left in the rootfs (relative to it): the programs setup's later steps and every launch run. */
         val PACKAGE_FILES = listOf(
-            "usr/bin/flatpak", "usr/bin/ostree", "usr/bin/labwc", "usr/bin/wayvnc", "usr/bin/wlr-randr",
+            "usr/bin/flatpak", "usr/bin/ostree", "usr/bin/labwc", "usr/bin/wlr-randr",
             "usr/bin/pulseaudio", "usr/bin/dbus-daemon", "usr/bin/xdg-dbus-proxy", "usr/bin/pipewire", "usr/bin/wireplumber",
             "usr/bin/gst-launch-1.0", "usr/bin/pw-cli",
         )
 
-        /** What Alpine's updates make sure is installed: setup's packages and the groups added since ([PackageGroup]). */
-        fun updateList(rootfs: File, androidMonospace: Boolean): List<String> =
-            PACKAGES + PackageGroup.entries.filter { it.addedIn(rootfs) }.flatMap { it.packages(androidMonospace) }
-
-        /** The apk commands' arguments that install [updateList]: setup's packages, then each group added since under its virtual package. */
-        fun updateAdds(rootfs: File, androidMonospace: Boolean): List<List<String>> =
-            listOf(listOf("add") + PACKAGES) + PackageGroup.entries.filter { it.addedIn(rootfs) }.map { it.addArgs(androidMonospace) }
+        /**
+         * The apk commands' arguments that bring the Alpine at [rootfs] to what this version of
+         * Flatdroid wants: each virtual package that doesn't hold its packages yet (setup's, and those
+         * of the groups there), then, in an Alpine that has them by name ([isNamed]), those names taken
+         * out of its world. Nothing is uninstalled by that, as a virtual package holds each of them.
+         * Setup's comes after the groups', so a package that moved from setup to a group stays installed.
+         */
+        fun updateCommands(rootfs: File, androidMonospace: Boolean): List<List<String>> {
+            val world = AlpinePrograms.worldOf(rootfs)
+            val wanted = LinkedHashMap<String, List<String>>()
+            for (group in PackageGroup.entries) if (group.addedIn(rootfs)) wanted[group.virtualName] = group.packages(androidMonospace)
+            if (isNamed(world) && CURSORS in world) wanted[CURSORS_VIRTUAL] = listOf(CURSORS)
+            wanted[SETUP_VIRTUAL] = PACKAGES
+            val held = AlpinePrograms.dependsOf(rootfs, wanted.keys)
+            val adds = wanted.filter { (virtual, packages) -> virtual !in world || held[virtual] != packages.toSet() }.map { (virtual, packages) -> addArgs(virtual, packages) }
+            val all = wanted.values.flatten().toSet()
+            val names = if (isNamed(world)) NAMED_PACKAGES.filter { it in world && it in all } else emptyList()
+            return if (names.isEmpty()) adds else adds.plusElement(listOf("del") + names)
+        }
 
         /** Where apk's package cache is bound: a directory in Flatdroid's cache, deleted afterwards. */
         const val APK_CACHE = "/var/cache/apk"
 
         /** An apk command with [args], its cache at [APK_CACHE], without progress bars. */
         fun apkCommand(args: List<String>) = listOf("/sbin/apk") + args + listOf("--no-progress", "--cache-dir", APK_CACHE)
-        /** Free space setup needs: the minirootfs, and the package cache plus installed packages. */
+        /**
+         * Free space setup needs: the minirootfs, and the package cache plus installed packages, both
+         * there at once until the cache is deleted (Alpine 3.24: about 130 MiB downloaded, 370 MiB
+         * installed, on either architecture). A whole setup peaked at 531 MiB more in use (about
+         * 404 MiB once done), so the check leaves a little over that.
+         */
         private const val ROOTFS_BYTES = 20L shl 20
-        private const val PACKAGES_BYTES = 600L shl 20
+        private const val PACKAGES_BYTES = 520L shl 20
         private const val REMOTE_ADD_ATTEMPTS = 3
         /** Per attempt: remote-add takes under a second when the network answers. */
         private const val REMOTE_ADD_TIMEOUT_SECONDS = 2 * 60L

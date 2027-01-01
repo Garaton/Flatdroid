@@ -107,12 +107,20 @@ class GuestFilesTest {
     }
 
     @Test
-    fun labwcHasOnlyItsOwnKeysAndAsksAppsNotToDrawTitleBarsWithoutThem() {
+    fun labwcHasOnlyItsOwnKeysAndTakesTitleBarsOnlyFromMaximisedWindowsWithoutThem() {
         val rc = GuestFiles.labwcRc(titleBars = false)
         assertTrue("key=\"A-F4\"" in rc)
         assertFalse("<default/></keyboard>" in rc || "<keyboard><default" in rc)
-        assertTrue("serverDecoration=\"no\"" in rc)
-        assertFalse("serverDecoration" in GuestFiles.labwcRc(titleBars = true))
+        // A window that isn't maximised keeps its title bar, to be moved and maximised again.
+        assertTrue("<maximizedDecoration>none</maximizedDecoration>" in rc)
+        assertFalse("serverDecoration" in rc)
+        assertFalse("maximizedDecoration" in GuestFiles.labwcRc(titleBars = true))
+        // Every window but the ones named is maximised, also one without a type.
+        val rule = rc.lines().single { "<windowRule " in it }
+        assertTrue(rule.startsWith("<windowRule identifier=\"*\"><action name=\"If\"><query type=\"dialog\"/>"))
+        assertTrue(rule.endsWith("<else><action name=\"Maximize\"/></else></action></windowRule>"))
+        // A window let go near the top is maximized from a finger's reach, never snapped to a corner.
+        assertTrue("<snapping><range inner=\"${GuestFiles.SNAP_RANGE}\" outer=\"${GuestFiles.SNAP_RANGE}\"/><cornerRange>0</cornerRange></snapping>" in rc)
         // The empty desktop only brings minimised windows back: no window list with its desktops, no default menu.
         assertFalse("client-list-combined-menu" in rc)
         assertTrue("<context name=\"Root\"><mousebind button=\"Left\" action=\"Press\"><action name=\"ForEach\"><query iconified=\"yes\"/><then><action name=\"Focus\"/>" in rc)
@@ -157,6 +165,8 @@ class GuestFilesTest {
         for (line in listOf("utmp-helper=none", "osc52=disabled", "launch=/bin/true", "command=/bin/true", "spawn-terminal=none")) assertTrue(line, line in ini)
         // With the clipboard shared, the app may copy to it, never read it.
         assertTrue("osc52=copy-enabled" in GuestFiles.footIni("x", clipboard = true).lines())
+        // The viewer's Paste key.
+        assertTrue(GuestFiles.footIni("x", clipboard = true).lines().any { it.startsWith("clipboard-paste=") && "Shift+Insert" in it })
         val fonts = GuestFiles.terminalFonts("/run/flatdroid/android-fonts")
         assertTrue("<dir>/run/flatdroid/android-fonts</dir>" in fonts)
         assertTrue("<family>Droid Sans Mono</family>" in fonts)

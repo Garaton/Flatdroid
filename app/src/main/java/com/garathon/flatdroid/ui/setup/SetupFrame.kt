@@ -30,7 +30,7 @@ const val SETUP_SCREENS = 2
 
 /**
  * The frame both setup screens share: Flatdroid's icon, [title] and which screen of
- * [SETUP_SCREENS] this is at the top (one row in landscape); [content] under them, scrolling unless [scrolls] is false
+ * [SETUP_SCREENS] this is at the top (one row in landscape); [content] under them, between two lines, scrolling unless [scrolls] is false
  * (it then fills the room and scrolls its own parts); [actions] fixed at the bottom, so the main
  * button is always in reach.
  */
@@ -75,6 +75,7 @@ fun SetupFrame(
                 count()
             }
         }
+        HorizontalDivider()
         Column(
             Modifier.weight(1f).fillMaxWidth().then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = Spacing.screen, vertical = Spacing.small),

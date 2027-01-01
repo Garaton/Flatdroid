@@ -9,15 +9,10 @@ VLC_PLUGIN_PATH=/app/lib/vlc/plugins
 VLC_DATA_PATH=/app/share/vlc
 ```
 
-# Firefox based browsers (org.mozilla.firefox, one.ablaze.floorp, etc)
+# Spotube (com.github.KRTirtho.Spotube)
 Environment variables:
 ```
-# Needed for normal browsing to work
-MOZ_DISABLE_CONTENT_SANDBOX=1
-
-# For videos to work
-MOZ_DISABLE_RDD_SANDBOX=1
-MOZ_DISABLE_UTILITY_SANDBOX=1
+VLC_PLUGIN_PATH=/app/lib/vlc/plugins
 ```
 
 # Prism Launcher (org.prismlauncher.PrismLauncher)
@@ -28,10 +23,18 @@ Settings:
 # Gear Lever (it.mijorus.gearlever)
 Settings:
 - App home
-- Force X11, for apps that need X11. Xwayland, for supporting both.
+- Offer X11 (on by default except for Hardened, or Force X11 to support X11 apps
 
 Environment variables:
 ```
-# Android has no FUSE, so an AppImage can't mount itself. Unpacks into Gear Lever's /tmp each launch.
 APPIMAGE_EXTRACT_AND_RUN=1
+```
+
+# Zed (dev.zed.Zed)
+Environment variables:
+```
+ZED_FLATPAK_NO_ESCAPE=1
+
+# Disables GPU warning
+ZED_ALLOW_EMULATED_GPU=1
 ```

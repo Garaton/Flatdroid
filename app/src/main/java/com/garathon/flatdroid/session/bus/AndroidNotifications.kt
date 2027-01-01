@@ -7,7 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -16,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.flatpak.InstalledApps
 import com.garathon.flatdroid.ui.home.appIconBitmap
+import com.garathon.flatdroid.util.image.IsolatedImages
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.Confined
 import com.garathon.flatdroid.util.io.readBytesUpTo
@@ -40,7 +40,7 @@ class AndroidNotifications(
     private val manager = NotificationManagerCompat.from(context)
     private val session = SESSIONS.incrementAndGet()
     private val app by lazy { runCatching { InstalledApps(context).brief(appId) }.getOrNull() }
-    private val appIcon: Bitmap? by lazy { app?.icon?.let { runCatching { appIconBitmap(it, context.cacheDir, LARGE_ICON_PX) }.getOrNull() } }
+    private val appIcon: Bitmap? by lazy { app?.icon?.let { runCatching { appIconBitmap(context, it, LARGE_ICON_PX) }.getOrNull() } }
 
     init {
         current = this
@@ -96,27 +96,20 @@ class AndroidNotifications(
     /** Each intent its own address, so Android keeps one pending intent per notification and button. */
     private fun uri(key: Int, index: Int) = Uri.parse("flatdroid-notification://$session/$key/$index")
 
-    /** The app's picture, decoded no larger than [LARGE_ICON_PX] (it comes from the app). */
+    /** The app's picture, no larger than [LARGE_ICON_PX]; one to decode comes from the app, so it is decoded in the isolated helper. */
     private fun picture(image: Notifications.Image?): Bitmap? = runCatching {
         when (image) {
             null -> null
             is Notifications.Image.Pixels -> pixels(image)
-            is Notifications.Image.Encoded -> decode(BitmapFactory.Options()) { BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size, it) }
+            is Notifications.Image.Encoded -> decode(image.bytes)
             // Read from what was opened: the path is resolved inside the app's binds ([hostPath]).
             is Notifications.Image.Path -> hostPath(image.guestPath)?.let { Confined.openRegular(File(it)) }
                 ?.let { held -> ParcelFileDescriptor.AutoCloseInputStream(held).use { it.readBytesUpTo(MAX_FILE_BYTES) } }
-                ?.let { bytes -> decode(BitmapFactory.Options()) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) } }
+                ?.let(::decode)
         }
     }.getOrNull()
 
-    private fun decode(options: BitmapFactory.Options, read: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
-        options.inJustDecodeBounds = true
-        read(options)
-        if (options.outWidth <= 0 || options.outHeight <= 0) return null
-        var sample = 1
-        while (maxOf(options.outWidth, options.outHeight) / (sample * 2) >= LARGE_ICON_PX) sample *= 2
-        return read(BitmapFactory.Options().apply { inSampleSize = sample })
-    }
+    private fun decode(bytes: ByteArray): Bitmap? = IsolatedImages.decode(context, bytes, svg = false, LARGE_ICON_PX, LARGE_ICON_PX)
 
     private fun pixels(p: Notifications.Image.Pixels): Bitmap {
         val colors = IntArray(p.width * p.height)

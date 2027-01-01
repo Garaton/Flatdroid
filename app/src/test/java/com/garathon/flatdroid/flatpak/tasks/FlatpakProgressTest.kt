@@ -36,6 +36,28 @@ class FlatpakProgressTest {
     }
 
     @Test
+    fun aTableOfMoreThanOneArchitectureHasItsColumn() {
+        val p = FlatpakProgress()
+        p.feed(" 1.\t   \torg.freedesktop.Platform.GL.default\taarch64\t25.08\tu\tflathub\t< 141.1 MB")
+        p.feed(" 8.\t   \torg.freedesktop.Platform\tx86_64\t26.08\tu\tflathub\t< 282.8 MB")
+        p.feed("Updating 8/33… █████████             45%")
+        assertEquals(FlatpakProgress.Step("Updating", 8, 33, "org.freedesktop.Platform 26.08", 45), p.current)
+        p.feed("Updating 1/33…")
+        assertEquals("org.freedesktop.Platform.GL.default 25.08", p.current!!.ref)
+    }
+
+    @Test
+    fun aRowIsReadByItsWordsWhateverColumnsItHas() {
+        assertEquals(3 to "org.xfce.mousepad stable", FlatpakProgress.tableRow(" 3.\t   \torg.xfce.mousepad\tstable\tu\tflathub\t< 1.7 MB"))
+        // No branch column, or only the arch: the ID alone.
+        assertEquals(4 to "org.xfce.mousepad", FlatpakProgress.tableRow(" 4.\torg.xfce.mousepad\tu\tflathub\t< 1.7 MB"))
+        assertEquals(5 to "org.xfce.mousepad", FlatpakProgress.tableRow(" 5.\torg.xfce.mousepad\tx86_64\tr\tflathub"))
+        assertEquals(12 to "org.kde.Platform.Locale 6.11", FlatpakProgress.tableRow("12.\t   \torg.kde.Platform.Locale\taarch64\t6.11\tu\tflathub\t< 402.7 MB (partial)"))
+        assertNull(FlatpakProgress.tableRow("Updating 1/33…"))
+        assertNull(FlatpakProgress.tableRow("1. Remove the old runtime"))
+    }
+
+    @Test
     fun deployingOnlyOnceDownloaded() {
         val p = FlatpakProgress()
         p.feed("Updating 5/10… ▌ 3%")
@@ -105,5 +127,16 @@ class FlatpakProgressTest {
         )) {
             assertFalse(line, FlatpakProgress.isStatus(line))
         }
+    }
+
+    @Test
+    fun aStepGoesOnWhileFlatdroidFetchesItsFile() {
+        val progress = FlatpakProgress()
+        progress.feed(" 1.\t\torg.gnome.Platform\t51\ti\tflathub\t< 420.6 MB")
+        progress.feed("Installing 1/3… ████████████████████ 100%  1.4 MB/s  00:00")
+        progress.at(37)
+        assertEquals(FlatpakProgress.Step("Installing", 1, 3, "org.gnome.Platform 51", 37), progress.current)
+        progress.at(100)
+        assertFalse(progress.current!!.deploying)
     }
 }

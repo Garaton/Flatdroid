@@ -37,4 +37,7 @@ interface FrameDrawer {
 
     /** [ScrollMeter.profile] of the latest frame (of its [columns]); false when there is no whole frame to read now. */
     fun profile(fb: Framebuffer, out: IntArray, columns: Boolean): Boolean
+
+    /** The latest frame's pixels (4 bytes each, rows without padding) into [out], for debug builds' scroll recordings ([com.garathon.flatdroid.util.debug.ScrollRecorder]). */
+    fun pixels(fb: Framebuffer, out: ByteArray): Boolean = false
 }

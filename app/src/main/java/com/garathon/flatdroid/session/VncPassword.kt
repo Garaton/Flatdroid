@@ -26,7 +26,7 @@ object VncPassword {
 
     /**
      * The 8 bytes of Xvnc's `-PasswordFile` for [password]. DES-ECB is VNC's format, not a choice;
-     * Android provides DES through its bundled BouncyCastle (verify on old releases).
+     * Android provides DES through its bundled BouncyCastle (Android 7 to 16).
      */
     @SuppressLint("GetInstance")
     fun file(password: String): ByteArray {

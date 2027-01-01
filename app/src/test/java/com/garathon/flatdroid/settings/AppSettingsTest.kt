@@ -19,7 +19,7 @@ class AppSettingsTest {
         assertEquals(AppSettings(), store.load())
         assertEquals(540 to 990, store.load().size(720, 1320))
         val saved = AppSettings(
-            Resolution.CUSTOM, 960, 640, newerElectronFlags = true, lastOpened = 1234L, wholeDev = true,
+            Resolution.CUSTOM, 960, 640, fallbackElectronFlags = true, lastOpened = 1234L, wholeDev = true,
             audio = false, microphone = true, alwaysAllowMicrophone = true, withoutFlatpakInfo = true,
             environment = mapOf("VLC_DATA_PATH" to "/app/share/vlc", "VLC_PLUGIN_PATH" to "/app/lib/vlc/plugins"),
             homeModeChoice = HomeMode.TEMPORARY, sdcard = true, videoModeChoice = VideoMode.PORTAL, camera = false, alwaysAllowCamera = true, screen = true,
@@ -33,6 +33,72 @@ class AppSettingsTest {
         assertEquals(saved.copy(lastOpened = 99L), store.load())
         store.delete()
         assertEquals(AppSettings(), store.load())
+    }
+
+    @Test
+    fun resetKeepsTheAppsUseAndWhatTheLauncherLearned() {
+        val store = AppSettingsStore(File(tmp.root, "r.properties"))
+        store.save(AppSettings(Resolution.HALF, lastOpened = 5L, launches = 3, usedMillis = 7L, fallbackElectronFlags = true, withoutFlatpakInfo = true, forceX11 = true))
+        store.reset()
+        assertEquals(AppSettings(lastOpened = 5L, launches = 3, usedMillis = 7L, fallbackElectronFlags = true, withoutFlatpakInfo = true), store.load())
+    }
+
+    @Test
+    fun browserSandboxIsOffUntilTheUserTurnsItOn() {
+        val file = File(tmp.root, "b.properties")
+        // Installs from before the setting have no key: without the sandbox, as the browser needs.
+        assertTrue(AppSettingsStore(file).load().withoutBrowserSandbox)
+        AppSettingsStore(file).save(AppSettings(withoutBrowserSandbox = false))
+        assertFalse(AppSettingsStore(file).load().withoutBrowserSandbox)
+        // An imported file can't turn the sandbox off on this device.
+        val imported = AppSettingsStore.imported("browser.withoutSandbox=true\n".toByteArray(), file.readBytes())
+        file.writeBytes(imported)
+        assertFalse(AppSettingsStore(file).load().withoutBrowserSandbox)
+    }
+
+    @Test
+    fun x11OnWaylandFollowsTheLevelUntilSet() {
+        val file = File(tmp.root, "w.properties")
+        val hardened = SecurityLevel.HARDENED.settings.appDefaults
+        // Never set (also the old files, which kept only "true"): on, but off where permissions wait for the user.
+        assertTrue(AppSettingsStore(file).load().offersX11)
+        assertFalse(AppSettingsStore(file, hardened).load().offersX11)
+        file.writeText("display.xwayland=true\n")
+        assertTrue(AppSettingsStore(file, hardened).load().offersX11)
+        AppSettingsStore(file).save(AppSettings(xwayland = false))
+        assertEquals(false, AppSettingsStore(file).load().xwayland)
+        assertFalse(AppSettingsStore(file).load().offersX11)
+    }
+
+    @Test
+    fun x11FollowsTheDefaultUntilSet() {
+        val file = File(tmp.root, "xw.properties")
+        val hardened = SecurityLevel.HARDENED.settings.appDefaults
+        // Never set, as on installs from before it had a default: the security level's default decides.
+        assertTrue(AppSettingsStore(file).load().offersX11)
+        assertFalse(AppSettingsStore(file, hardened).load().offersX11)
+        // Set either way, it stays so whatever the level.
+        for (choice in listOf(true, false)) {
+            AppSettingsStore(file).save(AppSettings(xwayland = choice))
+            assertEquals(choice, AppSettingsStore(file).load().offersX11)
+            assertEquals(choice, AppSettingsStore(file, hardened).load().offersX11)
+        }
+    }
+
+    @Test
+    fun standaloneXFollowsTheExternalViewerUntilSet() {
+        val store = AppSettingsStore(File(tmp.root, "x.properties"))
+        val unset = store.load()
+        assertFalse(unset.standaloneX(externalViewer = false))
+        assertTrue(unset.standaloneX(externalViewer = true))
+        // Set either way, it stays so whatever the viewer.
+        for (choice in listOf(true, false)) {
+            store.save(AppSettings(standaloneXChoice = choice))
+            val loaded = store.load()
+            assertEquals(choice, loaded.standaloneXChoice)
+            assertEquals(choice, loaded.standaloneX(externalViewer = false))
+            assertEquals(choice, loaded.standaloneX(externalViewer = true))
+        }
     }
 
     @Test

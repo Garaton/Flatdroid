@@ -40,6 +40,8 @@ data class HostDirs(
     val hostFonts: File? = null,
     /** Generated desktop settings (GTK, KDE), bound at [GuestPaths.XDG_CONFIG_DIR]. */
     val desktopConfig: File,
+    /** An Alpine program's default GSettings ([DesktopConfig.gsettingsDefaults]), bound at [AlpineRoot.GSETTINGS_DEFAULTS]. */
+    val gsettingsDefaults: File? = null,
     /** Generated `user-dirs.dirs`, bound into the app's config directories. */
     val userDirs: File,
     /** Shared storage, bound at [GuestPaths.SDCARD]; null for none. */
@@ -75,6 +77,11 @@ data class HostDirs(
     val ldCache: File? = null,
     /** Per-launch folder for the extensions' merged folders ([MergedDir]), one subfolder each; null merges none. */
     val mergedDirs: File? = null,
+    /**
+     * Per-session folder for the app's state folders ([LaunchPlanner.appStateDirs]): a scratch for
+     * each is bound over the deployment's, removed when the session ends; null binds none.
+     */
+    val appState: File? = null,
 )
 
 /**
@@ -98,18 +105,17 @@ data class LdCache(val dir: File, val conf: String, val generate: Boolean) {
 
 /** Per-app choices that change a launch. */
 data class LaunchOptions(
-    /** Add Electron's flags for newer versions (set after a "GPU process isn't usable" exit). */
-    val newerElectronFlags: Boolean = false,
+    /** Add Electron's fallback flags (set after a "GPU process isn't usable" exit). */
+    val fallbackElectronFlags: Boolean = false,
     /** A prepared arm64/x64 Electron for an app that ships the other architecture's, if any. */
     val electronSwap: File? = null,
     val extraArgs: List<String> = emptyList(),
-    /** An X11 session for an app that asks for both Wayland and X11 (its Force X11 setting); ignored for others. */
+    /** X11 for an app that asks for both Wayland and X11 (its Force X11 setting); ignored for others. */
     val forceX11: Boolean = false,
-    /**
-     * X11 through Xwayland (the app's developer setting): a Wayland session offers it too, and an
-     * app that takes only X11 runs in a Wayland session on it. Ignored with Force X11.
-     */
+    /** A Wayland session also offers X11 through Xwayland (the app's developer setting). Ignored with Force X11. */
     val xwayland: Boolean = false,
+    /** An X11 app (only X11, or Force X11) gets its own X server (Xvnc and Openbox) instead of Xwayland in a Wayland session. */
+    val standaloneX: Boolean = false,
     val environment: Map<String, String> = emptyMap(),
     /** The host's whole /dev, Binder included, whatever the app asks for (the app's own setting). */
     val wholeDev: Boolean = false,
@@ -131,6 +137,10 @@ data class LaunchOptions(
     val softwareRendering: Boolean = true,
     /** Electron and Chromium apps are told to reduce motion ([Electron.REDUCED_MOTION]). */
     val reduceMotion: Boolean = false,
+    /** A Gecko browser runs without its own sandbox ([Gecko.WITHOUT_SANDBOX]); ignored for other apps. */
+    val withoutBrowserSandbox: Boolean = false,
+    /** Android refuses to reopen a memfd read-only ([MemfdReopen]): a Gecko app gets [Gecko.WITHOUT_SEALS]. */
+    val memfdReopenRefused: Boolean = false,
     /** The app's desktop file says `Terminal=true`: it runs in a terminal ([LaunchPlan.terminal]). */
     val terminal: Boolean = false,
     /**
@@ -158,10 +168,16 @@ data class LaunchPlan(
     val isElectron: Boolean,
     /** Flatdroid's zypak for [HostDirs.zypakStandIn] ([Electron.zypakStandIn]); null when the app starts by its binary. */
     val zypakStandIn: String? = null,
-    /** The session is Wayland (labwc and wayvnc) instead of Xvnc: the app takes Wayland, or runs in a terminal. */
+    /** The session is labwc's instead of Xvnc's: the app takes Wayland, runs in a terminal, or is an X11 app on Xwayland ([xwaylandApp]). */
     val wayland: Boolean = false,
     /** The Wayland session also offers X11 through Xwayland ([LaunchOptions.xwayland]). */
     val xwayland: Boolean = false,
+    /**
+     * An X11 app (only X11, or Force X11) on the Wayland session's Xwayland: the compositor maximises
+     * every normal window, and the viewer makes those with a parent small again, since the compositor
+     * takes an X11 child window that says it is normal for a main one. Wayland apps need only the first.
+     */
+    val xwaylandApp: Boolean = false,
     /** The session takes the Interface size: false for an app whose only window system is Xwayland. */
     val scales: Boolean = true,
     /**
@@ -178,6 +194,8 @@ data class LaunchPlan(
     val filter: Fdsec.Filter,
     /** The app's ld.so.cache; null when there is none (no [HostDirs.ldCache], or no `ldconfig` in the runtime). */
     val ldCache: LdCache? = null,
+    /** The scratch folders made before launch, parents first ([HostDirs.appState]). */
+    val appState: List<File> = emptyList(),
     /** The extensions' merged folders, written before the launch. */
     val mergedDirs: List<MergedDir> = emptyList(),
 )
@@ -238,9 +256,11 @@ class LaunchPlanner(
         val context = app.metadata.context
         val terminal = options.terminal || options.shell
         val wayland = context.wayland && !(options.forceX11 && context.waylandAndX11 && !terminal)
-        // An app that takes only X11 gets the Wayland session too with Xwayland on, instead of Xvnc.
-        val waylandSession = wayland || terminal || options.xwayland && !context.wayland && context.x11
-        val xwayland = waylandSession && options.xwayland
+        // An X11 app (only X11, or Force X11) runs on Xwayland in a Wayland session, which costs
+        // less than Xvnc with Flatdroid's viewer, unless it has its own X server.
+        val x11App = !wayland && !terminal
+        val waylandSession = !x11App || !options.standaloneX
+        val xwayland = waylandSession && (x11App || options.xwayland)
         var command = listOf(commandPath)
         var isElectron = false
         var zypakStandIn: String? = null
@@ -256,6 +276,18 @@ class LaunchPlanner(
         // (what the file check baselines) isn't changed by the app's own normal operation.
         // Alpine's fontconfig keeps its cache in /var, which isn't in an Alpine program's root.
         if (alpine == null) for (guest in RUNTIME_CACHE_DIRS) extraBinds += runtimeCacheScratch(dirs.runtimeCache, guest).path to guest
+        // The same for the folders the app's own programs keep their state in (a library's locks and
+        // caches under /app/var, empty as shipped): read-only under Flatpak, so those writes failed
+        // there; here they would land in the deployment.
+        val appState = mutableListOf<File>()
+        if (alpine == null && dirs.appState != null) {
+            for (rel in appStateDirs(File(app.files, "var"))) {
+                val scratch = File(dirs.appState, rel)
+                extraBinds += scratch.path to "/app/var/$rel"
+                appState += scratch
+                appState += emptyFolders(File(app.files, "var/$rel")).map { File(scratch, it) }
+            }
+        }
         if (alpine != null) {
             extraBinds += alpine.binds
             extraBinds += alpine.l2sBinds
@@ -306,13 +338,13 @@ class LaunchPlanner(
                 }
                 extraBinds += swap.path to appDir
             }
-            val flags = Electron.flags(options.newerElectronFlags, wayland, options.reduceMotion)
+            val flags = Electron.flags(options.fallbackElectronFlags, wayland, options.reduceMotion)
             // The app's own command, its zypak replaced by Flatdroid's: its launch script still runs.
             val standIn = dirs.zypakStandIn
             val zypak = if (standIn == null) emptyList() else Electron.ZYPAK_FILES.filter { zypakFileHere(app, it) }
             if (standIn != null && zypak.isNotEmpty()) {
                 for (name in zypak) extraBinds += standIn.path to "/app/bin/$name"
-                zypakStandIn = Electron.zypakStandIn(flags, nodeFlags = Electron.flags(newer = true, wayland, options.reduceMotion))
+                zypakStandIn = Electron.zypakStandIn(flags)
             } else {
                 command = listOf(electronBinary) + flags
             }
@@ -320,7 +352,7 @@ class LaunchPlanner(
             isElectron = true
             val binaryArch = (hostPath(app, cobaltBrowser)?.let(Executable::of) as? Executable.Elf)?.arch
             if (binaryArch != null && binaryArch != arch) return PlanResult.WrongArchitecture(cobaltBrowser, binaryArch)
-            command = listOf(cobaltBrowser) + Electron.flags(options.newerElectronFlags, wayland, options.reduceMotion)
+            command = listOf(cobaltBrowser) + Electron.flags(options.fallbackElectronFlags, wayland, options.reduceMotion)
         } else {
             val binaryArch = (hostPath(app, commandPath)?.let(Executable::of) as? Executable.Elf)?.arch
             if (binaryArch != null && binaryArch != arch) return PlanResult.WrongArchitecture(commandPath, binaryArch)
@@ -338,6 +370,9 @@ class LaunchPlanner(
             }
         }
 
+        val gecko = alpine == null && Gecko.isGecko(app.files)
+        val geckoEnvironment = (if (gecko && options.withoutBrowserSandbox) Gecko.WITHOUT_SANDBOX else emptyMap()) +
+            (if (gecko && options.memfdReopenRefused) Gecko.WITHOUT_SEALS else emptyMap())
         val environment = LaunchEnvironment.build(
             appId = appId,
             triplet = LaunchEnvironment.triplet(arch),
@@ -345,7 +380,8 @@ class LaunchPlanner(
             metadataEnvironment = runtime.metadata.environment + app.metadata.environment,
             glDefault = glDefault,
             extensionLdPaths = ldPaths,
-            overrides = options.environment,
+            // The user's own variables still win.
+            overrides = geckoEnvironment + options.environment,
             kdePlatformTheme = DesktopConfig.KDE_PLATFORM_THEMES.any { File(runtime.files, it).exists() },
             sessionBus = dirs.sessionBus != null,
             lang = if (options.languageTags.isEmpty()) LaunchEnvironment.GENERIC_LOCALE
@@ -361,12 +397,15 @@ class LaunchPlanner(
         )
         // Nothing is bound where Alpine has nothing: proot would make a stand-in in Alpine's own folder.
         // The time zone goes beside the root's other files instead, named by TZ.
-        val etc = dirs.etc.filterKeys { options.network || it != RESOLV_CONF }.filterKeys { alpine == null || !alpine.bindWouldChangeAlpine("/etc/$it") }
+        val etc = dirs.etc.filterKeys { options.network || it != RESOLV_CONF }.filterKeys { alpine == null || (it != SHELLS && !alpine.bindWouldChangeAlpine("/etc/$it")) }
         if (alpine != null) {
             dirs.etc[LOCALTIME]?.takeIf { LOCALTIME !in etc }?.let { file ->
                 extraBinds += file.path to GuestPaths.ALPINE_LOCALTIME
                 environment["TZ"] = GuestPaths.ALPINE_LOCALTIME
             }
+            // Only over the empty file Flatdroid made there: the user's own defaults stay.
+            dirs.gsettingsDefaults?.takeIf { File(alpine.rootfs, AlpineRoot.GSETTINGS_DEFAULTS).length() == 0L }
+                ?.let { extraBinds += it.path to AlpineRoot.GSETTINGS_DEFAULTS }
             extraBinds.removeAll { (_, guest) -> alpine.bindWouldChangeAlpine(guest) }
         }
         val devices = app.metadata.context.devices
@@ -407,13 +446,17 @@ class LaunchPlanner(
                 zypakStandIn = zypakStandIn,
                 wayland = waylandSession,
                 xwayland = xwayland,
-                // Xwayland can't scale: an app that has only it is drawn at 100%, not stretched.
-                scales = !(xwayland && !context.wayland && !terminal),
+                xwaylandApp = x11App && waylandSession,
+                // The compositor can't scale X11 windows, only stretch them (blurred), and its scale is
+                // one for every window: an X11 app on Xwayland is drawn at 100%, a Wayland app that
+                // offers Xwayland keeps the Interface size for its own windows.
+                scales = !x11App,
                 glx = !waylandSession && !options.softwareRendering,
                 terminal = terminal,
                 filter = Fdsec.Filter(extraSyscalls = options.extraSyscalls, noInternet = !options.network),
                 ldCache = ldCache,
                 mergedDirs = mergedDirs,
+                appState = appState,
             )
         )
     }
@@ -599,7 +642,17 @@ class LaunchPlanner(
         const val FOOT_TERMINFO = "share/terminfo/f/foot"
         const val RESOLV_CONF = "resolv.conf"
         /** The `/etc` files every launch binds Flatdroid's own over (the runtime's are never read). */
-        val ETC_OVERRIDES = listOf(RESOLV_CONF, "hosts", "machine-id", "passwd", "group", LOCALTIME, TIMEZONE)
+        val ETC_OVERRIDES = listOf(RESOLV_CONF, "hosts", "machine-id", "passwd", "group", LOCALTIME, TIMEZONE, SHELLS, FLTK_PREFS)
+        /**
+         * Runtimes ship none and an IDE's wrapper writes one when missing ([com.garathon.flatdroid.alpine.GuestFiles.shells]):
+         * through the writable /etc it would change the runtime. Alpine programs keep Alpine's.
+         */
+        const val SHELLS = "shells"
+        /**
+         * FLTK's system-wide options ([com.garathon.flatdroid.alpine.GuestFiles.fltkPrefs]): runtimes ship
+         * none, and FLTK writes one at its first start, through the writable /etc into the runtime.
+         */
+        const val FLTK_PREFS = "fltk/fltk.org/fltk.prefs"
         /** The time zone's files: Android's zone (or UTC when it isn't shared), written at every launch. */
         const val LOCALTIME = "localtime"
         const val TIMEZONE = "timezone"
@@ -613,6 +666,44 @@ class LaunchPlanner(
          * check reports its files changing on an ordinary launch.
          */
         val RUNTIME_CACHE_DIRS = listOf("/usr/lib/fontconfig/cache")
+
+        /** Entries looked at under an app's `/app/var` before it counts as holding files. */
+        private const val APP_STATE_MAX_ENTRIES = 256
+
+        /**
+         * The largest folders under [dir] (the deployment's `/app/var`) that hold only folders, relative
+         * to it: [dir] itself as "" is never one, so what the app ships beside them stays as shipped.
+         * A link or a file anywhere in a folder keeps it out; past [APP_STATE_MAX_ENTRIES] entries, none.
+         */
+        fun appStateDirs(dir: File): List<String> {
+            if (!isPlainDir(dir)) return emptyList()
+            val found = mutableListOf<String>()
+            var budget = APP_STATE_MAX_ENTRIES
+            // Whether [d] holds only folders; adds its largest such subfolders to [found] when it doesn't.
+            fun onlyFolders(d: File, rel: String): Boolean {
+                val children = d.listFiles()?.sortedBy { it.name } ?: return false
+                budget -= children.size
+                if (budget < 0) return false
+                val empty = children.filter { isPlainDir(it) && onlyFolders(it, if (rel.isEmpty()) it.name else "$rel/${it.name}") }
+                if (empty.size == children.size) return true
+                for (child in empty) found += if (rel.isEmpty()) child.name else "$rel/${child.name}"
+                return false
+            }
+            if (onlyFolders(dir, "") && budget >= 0) {
+                // Only folders in the whole of /app/var: each top one gets its scratch.
+                found.clear()
+                dir.listFiles()?.sortedBy { it.name }?.forEach { found += it.name }
+            }
+            return if (budget < 0) emptyList() else found.sorted()
+        }
+
+        /** The folders below [dir], relative to it, parents first. */
+        fun emptyFolders(dir: File): List<String> =
+            dir.walkTopDown().filter { it != dir }.map { it.relativeTo(dir).path }.sorted().toList()
+
+        /** A folder, not a link to one (the deployment's own: its parents hold no links). */
+        private fun isPlainDir(file: File): Boolean =
+            file.isDirectory && file.canonicalFile.name == file.name && file.canonicalFile.parentFile == file.parentFile?.canonicalFile
 
         /** The scratch directory under [HostDirs.runtimeCache] that shadows [guest]. */
         fun runtimeCacheScratch(base: File, guest: String): File =

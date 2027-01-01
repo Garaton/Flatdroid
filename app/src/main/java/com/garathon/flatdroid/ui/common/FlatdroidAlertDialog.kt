@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.garathon.flatdroid.ui.theme.DialogMotion
 
 /**
  * Material 3's alert dialog, laid out as it is, that fits a short screen: the text scrolls when it
@@ -55,6 +56,7 @@ fun FlatdroidAlertDialog(
             decorFitsSystemWindows = properties.decorFitsSystemWindows,
         ),
     ) {
+        DialogMotion()
         Surface(
             modifier = modifier.then(
                 if (landscape) Modifier.fillMaxWidth(LANDSCAPE_WIDTH).widthIn(max = LANDSCAPE_MAX_WIDTH)

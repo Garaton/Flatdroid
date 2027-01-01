@@ -2,9 +2,11 @@ package com.garathon.flatdroid.viewer
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +83,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.garathon.flatdroid.session.bus.AndroidNotifications
 import com.garathon.flatdroid.session.AlpineShell
 import com.garathon.flatdroid.viewer.frames.NativeFrames
+import com.garathon.flatdroid.viewer.clipboard.ImageTypes
 import com.garathon.flatdroid.viewer.input.Keysyms
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
@@ -111,6 +115,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.garathon.flatdroid.ui.common.BusySpinner
 import com.garathon.flatdroid.ui.common.FlatdroidAlertDialog
+import com.garathon.flatdroid.util.debug.DebugLog
+import com.garathon.flatdroid.settings.LiveSettings
+import com.garathon.flatdroid.setup.SetupController
+import com.garathon.flatdroid.viewer.profiler.ProfilerOverlay
+import com.garathon.flatdroid.viewer.profiler.ProfilerView
+import com.garathon.flatdroid.ui.theme.motion
+import androidx.compose.animation.core.spring
 
 /**
  * The running session's screen, full screen under a slim bar (back to the app list, the soft
@@ -175,6 +186,9 @@ class ViewerActivity : ComponentActivity() {
             if (session.shareClipboard) {
                 onClipboard = ::copiedInApp
                 onClipboardRequested = ::androidClipboardText
+                onImageCopied = ::imageCopiedInApp
+                onImageRequested = ::androidClipboardImage
+                onBeforePaste = ::offerNewerClipboard
             }
             // A keyboard pasting what is on Android's clipboard: the app pastes it itself, at once.
             onLongText = { text ->
@@ -202,12 +216,18 @@ class ViewerActivity : ComponentActivity() {
                 // slides; read while laying out, like the keyboard.
                 var keysAlone by rememberSaveable { mutableStateOf(false) }
                 var keysWithKeyboard by rememberSaveable { mutableStateOf(true) }
-                val keysAloneOffset = animateIntAsState(if (keysAlone) 0 else rowHeight, label = "extra keys")
-                val keysWithKeyboardOffset = animateIntAsState(if (keysWithKeyboard) 0 else rowHeight, label = "extra keys with keyboard")
+                val slide = motion(spring(visibilityThreshold = 1))
+                val keysAloneOffset = animateIntAsState(if (keysAlone) 0 else rowHeight, slide, label = "extra keys")
+                val keysWithKeyboardOffset = animateIntAsState(if (keysWithKeyboard) 0 else rowHeight, slide, label = "extra keys with keyboard")
                 var confirmStop by rememberSaveable { mutableStateOf(false) }
                 val noWindow by remember {
                     SessionController.ui.map { (it.state as? SessionState.Running)?.noWindow == true }.distinctUntilChanged()
                 }.collectAsState(false)
+                // The profiler's button (a developer setting) steps through what it shows, kept for the next viewer.
+                val user by LiveSettings.user.collectAsState()
+                val showsProfiler = user?.showsProfiler == true
+                // Read once: from then on the button sets it (and saves it).
+                var profilerView by remember { mutableStateOf(user?.profilerView ?: ProfilerView.OFF) }
                 val opening by remember {
                     SessionController.ui.map { (it.state as? SessionState.Running)?.opening == true }.distinctUntilChanged()
                 }.collectAsState(false)
@@ -217,6 +237,11 @@ class ViewerActivity : ComponentActivity() {
                             keyboardShown = keyboardShown,
                             onToggleKeys = { if (keyboardShown) keysWithKeyboard = !keysWithKeyboard else keysAlone = !keysAlone },
                             onStop = { confirmStop = true },
+                            profiler = profilerView.takeIf { showsProfiler },
+                            onProfiler = {
+                                profilerView = profilerView.next
+                                saveProfilerView(profilerView)
+                            },
                         )
                         // The keyboard and the extra keys lie over the screen, which stays as it was.
                         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -224,6 +249,7 @@ class ViewerActivity : ComponentActivity() {
                             // Paused before its first window: the card asks instead of the spinner.
                             if (opening && !noWindow) Opening(Modifier.align(Alignment.Center))
                             if (noWindow) NoWindowCard(onStop = { SessionService.stop(this@ViewerActivity) }, Modifier.align(Alignment.Center))
+                            if (showsProfiler) ProfilerOverlay(profilerView, ViewerConnection::takeCounts, Modifier.align(Alignment.TopStart))
                         }
                     }
                     if (confirmStop) StopDialog(onDismiss = { confirmStop = false })
@@ -251,7 +277,8 @@ class ViewerActivity : ComponentActivity() {
         })
         view.requestFocus()
         ViewerConnection.attach(view)
-        ViewerConnection.open(socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId)
+        DisplayRefresh.ask(window, this, session.frameRate)
+        ViewerConnection.open(this, socket, cacheDir, session.waylandSocket, session.shareClipboard, session.outputRefresh, session.appId, session.maximizeNewWindows, session.frameRate)
         appLabel = if (session.appId == AlpineShell.ID) getString(R.string.alpine_shell) else session.appId
         if (session.appId != AlpineShell.ID) lifecycleScope.launch(Dispatchers.IO) {
             InstalledApps(applicationContext).name(session.appId)?.let { name -> withContext(Dispatchers.Main) { appLabel = name } }
@@ -275,7 +302,7 @@ class ViewerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun TopBar(keyboardShown: Boolean, onToggleKeys: () -> Unit, onStop: () -> Unit) {
+    private fun TopBar(keyboardShown: Boolean, onToggleKeys: () -> Unit, onStop: () -> Unit, profiler: ProfilerView?, onProfiler: () -> Unit) {
         // Flatdroid's background, as its other screens' top bars, so leaving for the list doesn't change it.
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -294,6 +321,14 @@ class ViewerActivity : ComponentActivity() {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (profiler != null) {
+                    IconButton(onClick = onProfiler, modifier = NO_KEY_FOCUS) {
+                        Icon(
+                            Icons.Filled.Speed, contentDescription = stringResource(R.string.viewer_profiler),
+                            tint = if (profiler == ProfilerView.OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 // Tap: the Android keyboard (with the extra keys above it); hold: the extra keys alone.
                 Box(
                     contentAlignment = Alignment.Center,
@@ -316,6 +351,16 @@ class ViewerActivity : ComponentActivity() {
                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = stringResource(R.string.session_stop))
                 }
             }
+        }
+    }
+
+    /** Saved as the user's settings (read again, so nothing else changed meanwhile is lost). */
+    private fun saveProfilerView(view: ProfilerView) {
+        val store = SetupController.settings(applicationContext)
+        // One at a time, so quick taps are saved in their order.
+        lifecycleScope.launch(SETTINGS_WRITES) {
+            runCatching { store.load()?.let { if (it.profilerView != view) store.save(it.copy(profilerView = view)) } }
+                .onFailure { DebugLog.w { "Viewer: the profiler's view not saved: $it" } }
         }
     }
 
@@ -525,16 +570,18 @@ class ViewerActivity : ComponentActivity() {
         super.onStop()
     }
 
-    // ---- Clipboard: the app's copies go to Android's; Android's text goes to the app only when it pastes.
+    // ---- Clipboard: the app's copies go to Android's; Android's text or image goes to the app only when it pastes.
 
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     /** The session shares the clipboard ([SessionState.Running.shareClipboard]). */
     private var shareClipboard = false
     private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener { offerClipboard() }
-    /** When the clip the app copied was put on Android's clipboard: not offered back to it. */
-    private var ownClip = NO_CLIP
     /** When the clip last offered to the app was made, so it is offered once. */
     private var offeredClip = NO_CLIP
+    /** The text the app copied last, while its copy is what it pastes: null once Android's text was offered since. */
+    private var appCopy: String? = null
+    /** The app's copy didn't fit on Android's clipboard: the clip Android had then, which is older. */
+    private var clipBeforeLostCopy = NO_CLIP
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -542,30 +589,88 @@ class ViewerActivity : ComponentActivity() {
         if (hasFocus && ::view.isInitialized) offerClipboard()
     }
 
-    /** Tells the app there is new text on Android's clipboard, without reading it. */
+    /**
+     * Tells the app there is new text or an image on Android's clipboard (text first, when a clip
+     * has both), without reading it.
+     */
     private fun offerClipboard() {
         if (!shareClipboard) return
         val description = clipboard.primaryClipDescription ?: return
-        if (!description.hasMimeType("text/*")) return
+        val imageTypes = if (description.hasMimeType("text/*")) null
+        else ImageTypes.offered((0 until description.mimeTypeCount).map(description::getMimeType)) ?: return
+        // The app's own copy, which it needn't be offered (another app's before it is).
+        if (description.extras?.getString(OWN_CLIP) == ViewerConnection.clipMark) return
         val made = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) description.timestamp else NO_CLIP
-        if (made != NO_CLIP && (made == ownClip || made == offeredClip)) return
+        if (made != NO_CLIP && made == offeredClip) return
         offeredClip = made
+        appCopy = null
+        ViewerConnection.announceClipboard(imageTypes)
+    }
+
+    /**
+     * The app pastes by key while its own copy is what it would get: Android's text, read now, goes
+     * to it first if it isn't that copy. Android doesn't always say its clipboard changed (a clip
+     * from outside Android, as a host's clipboard, can come only when read).
+     */
+    private fun offerNewerClipboard() {
+        val copy = appCopy ?: return
+        if (!shareClipboard) return
+        val made = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipboard.primaryClipDescription?.timestamp ?: NO_CLIP else NO_CLIP
+        if (clipBeforeLostCopy != NO_CLIP && made == clipBeforeLostCopy) return
+        val text = androidClipboardText() ?: return
+        if (text == copy) return
+        appCopy = null
+        offeredClip = made
+        DebugLog.i("Viewer: Android's newer text offered before a paste")
         ViewerConnection.announceClipboard()
     }
 
     /** The app pastes: Android's clipboard is read now, and only now. */
-    private fun androidClipboardText(): String? =
+    private fun androidClipboardText(): String? = try {
         clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+    } catch (e: RuntimeException) {
+        // A clip can be an address, read from the app that copied it: what that app throws arrives here.
+        DebugLog.w { "Viewer: Android's clipboard: $e" }
+        null
+    }
+
+    /** The app pastes an image: the address of Android's, read now, and only now; null if the clip is no image. */
+    private fun androidClipboardImage(): Uri? {
+        val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 } ?: return null
+        if (clip.description.hasMimeType("text/*") || !clip.description.hasMimeType("image/*")) return null
+        return clip.getItemAt(0).uri
+    }
+
+    /** The app copied an image, kept at [uri]; null: it was too large. */
+    private fun imageCopiedInApp(uri: Uri?) {
+        appCopy = null
+        clipBeforeLostCopy = NO_CLIP
+        if (uri == null) {
+            Toast.makeText(this, R.string.viewer_image_too_large, Toast.LENGTH_LONG).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipBeforeLostCopy = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
+            return
+        }
+        try {
+            clipboard.setPrimaryClip(own(ClipData.newUri(contentResolver, appLabel, uri)))
+        } catch (_: RuntimeException) {
+            return
+        }
+    }
+
+    /** [clip], marked as this session's own copy. */
+    private fun own(clip: ClipData) = clip.apply { description.extras = PersistableBundle().apply { putString(OWN_CLIP, ViewerConnection.clipMark) } }
 
     private fun copiedInApp(text: String) {
+        appCopy = text
+        clipBeforeLostCopy = NO_CLIP
         try {
-            clipboard.setPrimaryClip(ClipData.newPlainText(appLabel, text))
+            clipboard.setPrimaryClip(own(ClipData.newPlainText(appLabel, text)))
         } catch (_: RuntimeException) {
             // Android takes about 1 MB at most through its clipboard.
             Toast.makeText(this, R.string.viewer_copy_too_large, Toast.LENGTH_LONG).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipBeforeLostCopy = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ownClip = clipboard.primaryClipDescription?.timestamp ?: NO_CLIP
     }
 
     override fun onDestroy() {
@@ -575,6 +680,12 @@ class ViewerActivity : ComponentActivity() {
 
     private companion object {
         const val NO_CLIP = -1L
+        /** Holds [ViewerConnection.clipMark] in the description of a clip the app copied. */
+        const val OWN_CLIP = "com.garathon.flatdroid.own"
+
+        /** The profiler's view is saved through this, one write at a time. */
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val SETTINGS_WRITES = Dispatchers.IO.limitedParallelism(1)
 
         const val KEY_ALT = Keysyms.ALT_L
         const val KEY_F4 = Keysyms.F1 + 3

@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Input
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Verified
@@ -27,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.VerticalDivider
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
+import com.garathon.flatdroid.ui.common.SearchHeader
 import com.garathon.flatdroid.ui.list.FilterChips
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +42,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,11 +56,15 @@ import com.garathon.flatdroid.flatpak.catalog.CatalogApp
 import com.garathon.flatdroid.flatpak.catalog.CatalogState
 import com.garathon.flatdroid.flatpak.catalog.FlathubLists
 import com.garathon.flatdroid.ui.home.AppIcon
+import com.garathon.flatdroid.ui.home.preloadIcons
 import com.garathon.flatdroid.ui.list.ListQuery
 import com.garathon.flatdroid.ui.list.ListSearchBar
 import com.garathon.flatdroid.ui.list.ScrollToTopOnNewOrder
 import com.garathon.flatdroid.ui.list.rememberListQuery
+import com.garathon.flatdroid.ui.list.rememberSearchText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -75,6 +81,8 @@ class BrowseListState(
     private val queryState: androidx.compose.runtime.MutableState<ListQuery>,
     private val categoryState: androidx.compose.runtime.MutableState<String?>,
     private val seedState: androidx.compose.runtime.MutableIntState,
+    /** What is typed in the search field ([rememberSearchText]). */
+    val searchText: androidx.compose.runtime.MutableState<String>,
 ) {
     var query: ListQuery
         get() = queryState.value
@@ -101,7 +109,8 @@ fun rememberBrowseListState(): BrowseListState {
     val query = rememberListQuery(browseListSpec(FlathubLists()))
     val category = rememberSaveable { mutableStateOf<String?>(null) }
     val seed = rememberSaveable { androidx.compose.runtime.mutableIntStateOf(kotlin.random.Random.nextInt()) }
-    return remember(list, query, category, seed) { BrowseListState(list, query, category, seed) }
+    val text = rememberSearchText(query)
+    return remember(list, query, category, seed, text) { BrowseListState(list, query, category, seed, text) }
 }
 
 /**
@@ -147,30 +156,28 @@ fun BrowseScreen(
         val lists = ready?.lists ?: FlathubLists()
         val spec = remember(lists, installedRuntimes) { browseListSpec(lists, installedRuntimes) }
         val items = rememberBrowseItems(ready)
-        val back = @Composable { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } }
+        val back = @Composable { IconButton(onClick = onBack) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss)) } }
         val actions = @Composable {
             IconButton(onClick = onInstallById) { Icon(Icons.AutoMirrored.Filled.Input, contentDescription = stringResource(R.string.browse_install_by_id)) }
             IconButton(onClick = onAlpineInstall) { Icon(Icons.Filled.Terminal, contentDescription = stringResource(R.string.alpine_install_title)) }
             IconButton(onClick = onRefresh, enabled = canRefresh) { Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.browse_refresh)) }
         }
-        val search = @Composable { mod: Modifier ->
-            ListSearchBar(spec, listState.query, { listState.query = it }, mod, placeholder = R.string.browse_search, showFilters = false)
-        }
-        // As Home: in landscape one row (back, search, actions); in portrait the title row, then the search.
-        if (landscape) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                back()
-                search(Modifier.weight(1f).padding(start = 4.dp))
-                actions()
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                back()
-                Text(stringResource(R.string.browse_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                actions()
-            }
-            search(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
-        }
+        // As Home: in landscape one row (search, actions); in portrait the title row, then the search.
+        // Close (back) at the far right, as the other screens close.
+        SearchHeader(
+            landscape,
+            rowPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = if (landscape) 4.dp else 0.dp),
+            lead = {},
+            title = { Text(stringResource(R.string.browse_title), style = MaterialTheme.typography.titleLarge, maxLines = 1) },
+            actions = { Row(verticalAlignment = Alignment.CenterVertically) { actions(); back() } },
+            search = {
+                ListSearchBar(
+                    spec, listState.query, { listState.query = it },
+                    if (landscape) Modifier else Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    placeholder = R.string.browse_search, showFilters = false, text = listState.searchText,
+                )
+            },
+        )
         // The filters and the categories in one scrolling row, a line between them.
         val shownCategories = items?.categories.orEmpty()
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -186,6 +193,7 @@ fun BrowseScreen(
                 )
             }
         }
+        HorizontalDivider()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (state) {
                 CatalogState.Idle, CatalogState.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -205,6 +213,17 @@ fun BrowseScreen(
                     // The icons' folder once; a row's icon is a path in it (a missing file just shows none).
                     val iconsDir = remember(state.index) { Catalog.iconsDir(context) }
                     val iconPx = with(LocalDensity.current) { ROW_ICON_SIZE.roundToPx() }
+                    // The rows on screen and a screen below them: their icons are ready as they come into view.
+                    LaunchedEffect(apps, iconsDir, iconPx) {
+                        snapshotFlow {
+                            val info = listState.list.layoutInfo
+                            val first = listState.list.firstVisibleItemIndex
+                            val shown = info.visibleItemsInfo.size.takeIf { it > 0 } ?: PRELOAD_FIRST_ROWS
+                            first until (first + 2 * shown).coerceAtMost(apps.size)
+                        }.distinctUntilChanged().collectLatest { rows ->
+                            preloadIcons(context, rows.mapNotNull { i -> apps[i].icon?.let { File(iconsDir, it) } }, iconPx)
+                        }
+                    }
                     if (apps.isEmpty()) {
                         Text(stringResource(R.string.home_no_match), modifier = Modifier.align(Alignment.Center))
                     } else {
@@ -306,6 +325,8 @@ private fun BrowseRow(app: CatalogApp, icon: File?, iconPx: Int, label: Int?, in
 }
 
 private val ROW_ICON_SIZE = 48.dp
+/** Rows taken as one screen before the list has been laid out. */
+private const val PRELOAD_FIRST_ROWS = 10
 
 /** A count as short as it reads well: 950, 8.9K, 241K, 1.2M, in the user's locale. */
 fun compactCount(count: Long): String = synchronized(CompactFormat) { CompactFormat.forLocale(Locale.getDefault()).format(count) }

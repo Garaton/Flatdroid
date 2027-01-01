@@ -27,7 +27,7 @@ class SessionAudioTest {
     @Test
     fun helpersGetSoundAndResampler() {
         assertEquals(
-            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off"),
+            listOf("/bin/sh", SessionScript.GUEST_SCRIPT, "1000x1400", "14400", "30", "on", "speex-float-0", "on", "on", "on", "off", "off", "1.00", "on", "off", "off", "off", "1"),
             SessionScript.command("1000x1400", 30, sound = true, Resampler.FAST, sessionBus = true, camera = true),
         )
         assertEquals(
@@ -36,8 +36,8 @@ class SessionAudioTest {
             SessionScript.command("1000x1400", 30, sound = false, Resampler.STANDARD, sessionBus = false, camera = true).subList(5, 9),
         )
         // Xwayland only in a Wayland session.
-        assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = true, xwayland = true).last())
-        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = false, xwayland = true).last())
+        assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = true, xwayland = true)[16])
+        assertEquals("off", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = false, wayland = false, xwayland = true)[16])
     }
 
     @Test
@@ -80,27 +80,35 @@ class SessionAudioTest {
     }
 
     @Test
-    fun aWaylandSessionStartsLabwcAndWayvncInsteadOfXvnc() {
+    fun aWaylandSessionStartsLabwcInsteadOfXvnc() {
         assertEquals("on", SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true)[10])
+        // Xwayland is the last argument: frames straight from labwc need none of their own.
+        assertEquals(18, SessionScript.command("1000x1400", 30, sound = false, Resampler.FAST, sessionBus = true, wayland = true).size)
         val text = SessionScript.TEXT
-        assertTrue("wayland=${'$'}9" in text.lines().map { it.trim() })
+        val lines = text.lines().map { it.trim() }
+        assertTrue("wayland=${'$'}9" in lines)
         assertTrue("LD_PRELOAD=/run/flatdroid/fdshm.so XDG_RUNTIME_DIR=/run/flatdroid/wayland" in text)
-        // wayvnc's control socket stays among the helpers, never in the app's Wayland directory.
-        assertTrue("exec /usr/bin/wayvnc -S /run/flatdroid/vnc/wayvncctl -f" in text)
-        // labwc ends with wayvnc (-S), its configuration among the helpers.
-        assertTrue("/usr/bin/labwc -C /run/flatdroid/vnc/labwc -S" in text)
         // The output refreshes at the frame rate sent, unless uncapped.
         assertTrue("[ \"${'$'}frame_rate\" -le 240 ] && mode=\"${'$'}geometry@${'$'}{frame_rate}Hz\"" in text)
-        // labwc always runs behind a filter without Internet sockets, whatever the viewer: it parses what the app sends.
-        val lines = text.lines().map { it.trim() }
+        // labwc starts once, behind a filter without Internet sockets, whatever the viewer: it parses what the app sends.
         val labwc = lines.filter { "/usr/bin/labwc" in it }
-        assertEquals(2, labwc.size)
-        assertTrue(labwc.all { " --no-inet -- /usr/bin/labwc" in it })
-        // Flatdroid's viewer: wayvnc starts under labwc, on a Unix socket, with no login.
-        assertTrue("-f ${'$'}frame_rate -u /run/flatdroid/vnc/vnc.sock" in text)
-        // An external viewer: wayvnc listens on the port with the login, so the script starts it (after the output's mode is set), unfiltered.
-        assertTrue(lines.any { it.startsWith("/usr/bin/wayvnc -S") && "-C /run/flatdroid/vnc/wayvnc.conf 127.0.0.1 ${'$'}port" in it })
-        assertTrue(lines.any { it.startsWith("/usr/bin/wlr-randr ") })
+        assertEquals(1, labwc.size)
+        assertTrue(labwc.single().endsWith(" --no-inet -- /usr/bin/labwc -C /run/flatdroid/vnc/labwc &"))
+        // On the EGL stand-ins, and on Mesa only when they can't load.
+        assertTrue("labwc_on /run/flatdroid/gl" in lines)
+        assertTrue("if [ ${'$'}? -eq 127 ]; then" in lines)
+        assertTrue("LD_LIBRARY_PATH=${'$'}1 LD_PRELOAD=/run/flatdroid/fdshm.so" in text)
+        assertTrue("unset LD_LIBRARY_PATH\nexec /usr/bin/Xwayland" in SessionScript.XWAYLAND_WRAPPER)
+        // labwc no longer starts wayvnc for Flatdroid's viewer, which takes labwc's frames itself.
+        assertTrue(" -S " !in labwc.single())
+        assertTrue("-u /run/flatdroid/vnc/vnc.sock" !in text)
+        // labwc's output gets its mode behind the filter, before the display is ready.
+        assertTrue(lines.any { it.endsWith("--no-inet -- /usr/bin/wlr-randr ${'$'}wl_mode") })
+        assertTrue(lines.none { it.startsWith("/usr/bin/wlr-randr ") })
+        // An external viewer: wayvnc listens on the port with the login, unfiltered, its control socket among the helpers.
+        assertTrue(lines.any { it.startsWith("/usr/bin/wayvnc -S /run/flatdroid/vnc/wayvncctl") && "-C /run/flatdroid/vnc/wayvnc.conf 127.0.0.1 ${'$'}port" in it })
+        assertEquals(1, lines.count { it.startsWith("/usr/bin/wayvnc") })
+        assertTrue("wait_socket /run/flatdroid/vnc/wayvncctl wayvnc" in lines)
     }
 
     @Test
@@ -159,7 +167,7 @@ class SessionAudioTest {
         val bus = lines.indexOfFirst { "/usr/bin/dbus-daemon" in it }
         val pulse = lines.indexOfFirst { "/usr/bin/pulseaudio " in it }
         val labwc = lines.indexOfFirst { "/usr/bin/labwc" in it }
-        val xvnc = lines.indexOfFirst { "Xvnc :1" in it }
+        val xvnc = lines.indexOfFirst { "/usr/bin/Xvnc " in it }
         val proxy = lines.indexOfFirst { "/usr/bin/xdg-dbus-proxy" in it }
         val ready = lines.indexOfFirst { it.startsWith("echo \"flatdroid: display ready") }
         assertTrue(bus in 0 until labwc && bus < xvnc && pulse in 0 until labwc && pulse < xvnc)
@@ -177,7 +185,7 @@ class SessionAudioTest {
             assertTrue(line, "/run/flatdroid/fdsec --no-inet -- /usr/bin/$helper" in line)
         }
         // Xvnc too, behind the filter chosen for the viewer (no internet sockets, or no connecting for an external viewer).
-        assertTrue(lines.single { "Xvnc :1" in it }.startsWith("${'$'}guard /usr/bin/Xvnc "))
+        assertTrue(lines.single { "/usr/bin/Xvnc " in it }.startsWith("${'$'}guard /usr/bin/Xvnc "))
     }
 
     @Test

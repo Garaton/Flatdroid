@@ -15,6 +15,7 @@ import com.garathon.flatdroid.alpine.GuestFiles
 import com.garathon.flatdroid.camera.CameraScript
 import com.garathon.flatdroid.launcher.AppEnding
 import com.garathon.flatdroid.launcher.ProotExit
+import com.garathon.flatdroid.proot.Fdgl
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.GuestPaths
 import com.garathon.flatdroid.proot.ProotProcess
@@ -22,6 +23,7 @@ import com.garathon.flatdroid.session.helpers.SessionBus
 import com.garathon.flatdroid.session.helpers.SessionScript
 import com.garathon.flatdroid.session.helpers.WaylandVnc
 import com.garathon.flatdroid.session.helpers.XAuthority
+import com.garathon.flatdroid.session.helpers.XDisplays
 import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
 import com.garathon.flatdroid.setup.rootfs.deleteTree
 import com.garathon.flatdroid.storage.AppData
@@ -52,6 +54,8 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
     /** fdsec refused to start a command in one of the session's proots, so nothing ran in it. */
     val filterRefused = AtomicBoolean(false)
     private val started = CountDownLatch(1)
+    /** The display number for the session's own X server ([SessionScript.command]'s xDisplay). */
+    val serverDisplay: Int by lazy { XDisplays.free() }
     /** The helpers' proot, once started. */
     var process: ProotProcess? = null
         private set
@@ -142,7 +146,8 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
             pipewireDir.path to CameraScript.GUEST_PIPEWIRE_DIR,
             File(sessionDir, BUS_CONFIG).path to SessionBus.GUEST_CONFIG,
             File(sessionDir, PROXY_ARGS).path to SessionBus.GUEST_PROXY_ARGS,
-        ) + (if (sound) listOf(File(sessionDir, PULSE_SCRIPT).path to SessionScript.GUEST_PULSE_SCRIPT) else emptyList()) +
+        ) + Fdgl.LIBRARIES.map { (library, name) -> env.nativeLibrary(library).path to "${Fdgl.ALPINE_DIR}/$name" } +
+            (if (sound) listOf(File(sessionDir, PULSE_SCRIPT).path to SessionScript.GUEST_PULSE_SCRIPT) else emptyList()) +
             // The terminal's fonts: Android's own, read-only on the device (an app can't list the helpers' files).
             (if (terminal && ANDROID_FONTS.isDirectory) listOf(ANDROID_FONTS.path to SessionScript.GUEST_ANDROID_FONTS) else emptyList())
         return env.start(command, binds, asAppUser = true, filter = filter) { line ->
@@ -159,7 +164,7 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
     fun awaitDisplay(wayland: Boolean) {
         val helpers = checkNotNull(process)
         try {
-            val display = if (wayland) File(waylandDir, GuestPaths.WAYLAND_SOCKET) else File(x11Dir, SessionScript.X_SOCKET)
+            val display = if (wayland) File(waylandDir, GuestPaths.WAYLAND_SOCKET) else File(x11Dir, "X$serverDisplay")
             waitForFile(display, DISPLAY_TIMEOUT_MS, context.getString(R.string.launch_display_failed))
             val end = SystemClock.uptimeMillis() + DISPLAY_TIMEOUT_MS
             while (!started.await(HELPERS_POLL_MS, TimeUnit.MILLISECONDS)) {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,7 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.garathon.flatdroid.R
@@ -50,6 +55,11 @@ import com.garathon.flatdroid.ui.dialogs.ResetDialog
 import com.garathon.flatdroid.ui.theme.FlatdroidTheme
 import com.garathon.flatdroid.ui.theme.Spacing
 import com.garathon.flatdroid.ui.common.BusySpinner
+import com.garathon.flatdroid.ui.theme.motion
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.animation.core.VisibilityThreshold
 
 /**
  * The second screen of setup, the same for everyone: the steps with their state, how far the whole
@@ -109,8 +119,15 @@ fun SetupScreen(
         },
     ) {
         val showCommand = command != null && !ui.running
+        // One field, moved between the layouts: what is typed stays when the phone turns.
+        val currentCommand by rememberUpdatedState(command)
+        val commandField = remember {
+            movableContentOf { running: Boolean ->
+                CommandInput(running, { currentCommand?.onRun?.invoke(it) }, { currentCommand?.onCancel?.invoke() }, Modifier.fillMaxWidth())
+            }
+        }
         val commandInput = @Composable {
-            if (command != null && showCommand) CommandInput(command.running, command.onRun, command.onCancel, Modifier.fillMaxWidth())
+            if (command != null && showCommand) commandField(command.running)
         }
         // In landscape the command and the log share the right half, at its top.
         val sideBySide = landscape && (log.isNotEmpty() || showCommand)
@@ -130,9 +147,9 @@ fun SetupScreen(
         }
         // The whole log, filling the room down to the buttons, scrolling by itself and following its end.
         val logBox = @Composable { boxModifier: Modifier ->
-            FollowEnd(scroll, log)
+            FollowEnd(scroll)
             Surface(boxModifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
-                Box(Modifier.padding(8.dp).verticalScroll(scroll)) { LogText(log, Modifier.fillMaxWidth()) }
+                LogText(log, scroll, Modifier.padding(8.dp).fillMaxSize())
             }
         }
         when {
@@ -166,7 +183,7 @@ private fun OverallProgress(ui: SetupUi) {
     val steps = SetupStep.entries.size
     val done = ui.completed.size
     val target = (done.toFloat() / steps).coerceIn(0f, 1f)
-    val progress by animateFloatAsState(target, tween(400), label = "setup progress")
+    val progress by animateFloatAsState(target, motion(tween(400)), label = "setup progress")
     // Nothing yet to say before setup starts.
     if (!ui.running && done == 0 && ui.failed == null) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -200,7 +217,7 @@ private fun StepRow(step: SetupStep, ui: SetupUi) {
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         // Fades between states only; progress within a state just moves the ring.
-        Crossfade(targetState = state, label = "step") { shown ->
+        Crossfade(targetState = state, animationSpec = motion(tween()), label = "step") { shown ->
             StepMark {
                 val fraction = ui.fraction
                 when (shown) {
@@ -215,14 +232,18 @@ private fun StepRow(step: SetupStep, ui: SetupUi) {
                 }
             }
         }
-        Column(Modifier.animateContentSize()) {
+        Column(Modifier.animateContentSize(motion(spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntSize.VisibilityThreshold)))) {
             Text(
                 stringResource(step.title),
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (state == StepState.WAITING) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
             if (current && ui.detail.isNotEmpty()) {
-                Text(ui.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // One line: a longer package name would push the log down and let it back up.
+                Text(
+                    ui.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

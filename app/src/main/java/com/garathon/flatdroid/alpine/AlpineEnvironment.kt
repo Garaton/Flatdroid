@@ -9,6 +9,8 @@ import android.system.Os
 import com.garathon.flatdroid.alpine.dns.NetworkDns
 import com.garathon.flatdroid.alpine.dns.ResolvConfRefresher
 import com.garathon.flatdroid.alpine.programs.AlpineChanges
+import com.garathon.flatdroid.alpine.programs.AlpinePrograms
+import com.garathon.flatdroid.alpine.programs.AlpineRoot
 import com.garathon.flatdroid.proot.AlpineBinds
 import com.garathon.flatdroid.proot.DevNodes
 import com.garathon.flatdroid.proot.Fdsec
@@ -81,6 +83,22 @@ class AlpineEnvironment private constructor(private val context: Context) {
         listOf(tmpAlpine, prootTmp, AppData.rootsDir(context), AppData.appTmpDir(context), AppData.sessionDir(context))
 
     /**
+     * Nothing runs in Alpine while it has changes the user hasn't answered ([AlpineChanges]),
+     * including those of a program whose session an ended run left, compared first.
+     */
+    fun requireAlpineUnchanged() {
+        checkLeftoverAlpine()
+        AlpineChanges.requireUnchanged(context)
+    }
+
+    /** [AlpineChanges.checkLeftover] on this Alpine. */
+    fun checkLeftoverAlpine() {
+        if (!isInstalled()) return
+        val rootfs = installer.rootfs
+        AlpineChanges.checkLeftover(context, rootfs, File(paths().l2sDir)) { AlpinePrograms.of(rootfs).installedChecksums() }
+    }
+
+    /**
      * Runs [command] in Alpine as fake root. Generated files are refreshed first, since the
      * network (and so its DNS servers) may have changed since the last run. Cancelled or timed
      * out, it gets [interruptGraceMillis] to end on SIGINT; the default is long, since most
@@ -98,7 +116,7 @@ class AlpineEnvironment private constructor(private val context: Context) {
         onLine: (String) -> Unit = {},
     ): ProcessResult {
         check(isInstalled()) { "The Alpine rootfs is not installed" }
-        AlpineChanges.requireUnchanged(context)
+        requireAlpineUnchanged()
         val invocation = ProotCommand.alpine(paths(), prepareBinds(extraBinds), command)
         return ProotRunner.run(
             invocation, alpineDir, timeoutSeconds, stdin, interruptGraceMillis = interruptGraceMillis,
@@ -124,7 +142,7 @@ class AlpineEnvironment private constructor(private val context: Context) {
         onLine: (String) -> Unit = {},
     ): ProotProcess {
         check(isInstalled()) { "The Alpine rootfs is not installed" }
-        AlpineChanges.requireUnchanged(context)
+        requireAlpineUnchanged()
         val uid = Os.getuid()
         val gid = Os.getgid()
         val ids = if (asAppUser) "$uid:$gid" else "0:0"
@@ -148,6 +166,9 @@ class AlpineEnvironment private constructor(private val context: Context) {
     /** Whether this kernel's statx lacks the mount ID ([Fdstatx]); the kernel doesn't change while Flatdroid runs. */
     private val statxLibraryNeeded by lazy { Fdstatx.needed(Os.uname().release) }
 
+    /** A library Flatdroid ships, in nativeLibraryDir (read-only). */
+    fun nativeLibrary(name: String): File = File(libDir, name)
+
     fun paths(): ProotPaths = ProotPaths(
         proot = File(libDir, "libproot.so").path,
         loader = File(libDir, "libproot-loader.so").path,
@@ -156,6 +177,7 @@ class AlpineEnvironment private constructor(private val context: Context) {
         fdsec = File(libDir, Fdsec.LIBRARY).path,
         fdshm = File(libDir, Fdshm.LIBRARY).path,
         fdv4l2 = File(libDir, Fdv4l2.LIBRARY).path,
+        fduevent = File(libDir, Fdv4l2.UEVENT_LIBRARY).path,
         fdstatx = File(libDir, Fdstatx.LIBRARY).path.takeIf { statxLibraryNeeded },
     )
 
@@ -166,9 +188,14 @@ class AlpineEnvironment private constructor(private val context: Context) {
      * has no resolv.conf. Called before Alpine safe launch records the files, too.
      */
     fun ensureBindTargets() {
+        val etc = File(installer.rootfs, "etc")
+        if (!etc.isDirectory) return
         for (name in BIND_TARGETS) {
-            val file = File(installer.rootfs, "etc/$name")
-            if (!file.exists() && !AndroidTarFs.isSymlink(file)) runCatching { file.createNewFile() }
+            val file = File(etc, name)
+            if (!file.exists() && !AndroidTarFs.isSymlink(file)) runCatching {
+                file.parentFile!!.mkdirs()
+                file.createNewFile()
+            }
         }
     }
 
@@ -280,8 +307,11 @@ class AlpineEnvironment private constructor(private val context: Context) {
     }
 
     companion object {
-        /** The `/etc` files every Alpine proot binds Flatdroid's over ([ensureBindTargets]); passwd and group come with Alpine. */
-        private val BIND_TARGETS = listOf("resolv.conf", "hosts")
+        /**
+         * The `/etc` files every Alpine proot binds Flatdroid's over ([ensureBindTargets]), and an
+         * Alpine program's defaults for GSettings; passwd and group come with Alpine.
+         */
+        private val BIND_TARGETS = listOf("resolv.conf", "hosts", AlpineRoot.GSETTINGS_DEFAULTS.removePrefix("/etc/"))
 
         /** prctl's option to read the capability bounding set (linux/prctl.h). */
         private const val PR_CAPBSET_READ = 23

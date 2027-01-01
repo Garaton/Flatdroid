@@ -1,14 +1,79 @@
 package com.garathon.flatdroid.ui.theme
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
-// From the launcher icon (green #A4C639, yellow #FFDD00), at tones 80 (dark theme) and 40 (light
-// theme). Only used below Android 12, which has no dynamic colour.
+// Below Android 12, which has no dynamic colour: every role from the launcher icon, so nothing is
+// left at Material's purple baseline. HCT tonal palettes: primary the icon's green #A4C639 (hue
+// 124, chroma 61), secondary that hue at chroma 12, tertiary the icon's yellow #FFDD00 (hue 99,
+// chroma 66), neutral and neutral variant that green's hue at chroma 6 and 8. Each role takes
+// Material 3's tone for it (dark: primary 80, containers 30, surface 6; light: 40, 90, 98).
 
-val Green80 = Color(0xFFB2D347)
-val GreenGrey80 = Color(0xFFC5C9B2)
-val Yellow80 = Color(0xFFE4C604)
+internal val DarkColorScheme = darkColorScheme(
+    primary = Color(0xFFB1D446),
+    onPrimary = Color(0xFF283500),
+    primaryContainer = Color(0xFF3C4D00),
+    onPrimaryContainer = Color(0xFFCCF05F),
+    inversePrimary = Color(0xFF506600),
+    secondary = Color(0xFFC5C9B1),
+    onSecondary = Color(0xFF2E3221),
+    secondaryContainer = Color(0xFF454936),
+    onSecondaryContainer = Color(0xFFE1E5CC),
+    tertiary = Color(0xFFE4C600),
+    onTertiary = Color(0xFF393000),
+    tertiaryContainer = Color(0xFF524600),
+    onTertiaryContainer = Color(0xFFFFE251),
+    background = Color(0xFF13140D),
+    onBackground = Color(0xFFE3E3D7),
+    surface = Color(0xFF13140D),
+    onSurface = Color(0xFFE3E3D7),
+    surfaceVariant = Color(0xFF46483C),
+    onSurfaceVariant = Color(0xFFC6C8B8),
+    surfaceTint = Color(0xFFB1D446),
+    inverseSurface = Color(0xFFE3E3D7),
+    inverseOnSurface = Color(0xFF303129),
+    outline = Color(0xFF909284),
+    outlineVariant = Color(0xFF46483C),
+    surfaceBright = Color(0xFF393A32),
+    surfaceDim = Color(0xFF13140D),
+    surfaceContainerLowest = Color(0xFF0D0F08),
+    surfaceContainerLow = Color(0xFF1B1C15),
+    surfaceContainer = Color(0xFF1F2019),
+    surfaceContainerHigh = Color(0xFF292B23),
+    surfaceContainerHighest = Color(0xFF34352D),
+)
 
-val Green40 = Color(0xFF4F6600)
-val GreenGrey40 = Color(0xFF5D604D)
-val Yellow40 = Color(0xFF6D5E00)
+internal val LightColorScheme = lightColorScheme(
+    primary = Color(0xFF506600),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFCCF05F),
+    onPrimaryContainer = Color(0xFF161E00),
+    inversePrimary = Color(0xFFB1D446),
+    secondary = Color(0xFF5C604D),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE1E5CC),
+    onSecondaryContainer = Color(0xFF191D0E),
+    tertiary = Color(0xFF6D5E00),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFE251),
+    onTertiaryContainer = Color(0xFF211B00),
+    background = Color(0xFFFBFAED),
+    onBackground = Color(0xFF1B1C15),
+    surface = Color(0xFFFBFAED),
+    onSurface = Color(0xFF1B1C15),
+    surfaceVariant = Color(0xFFE3E4D3),
+    onSurfaceVariant = Color(0xFF46483C),
+    surfaceTint = Color(0xFF506600),
+    inverseSurface = Color(0xFF303129),
+    inverseOnSurface = Color(0xFFF2F1E5),
+    outline = Color(0xFF76786B),
+    outlineVariant = Color(0xFFC6C8B8),
+    surfaceBright = Color(0xFFFBFAED),
+    surfaceDim = Color(0xFFDBDBCF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F4E8),
+    surfaceContainer = Color(0xFFEFEEE2),
+    surfaceContainerHigh = Color(0xFFE9E9DD),
+    surfaceContainerHighest = Color(0xFFE3E3D7),
+)

@@ -9,6 +9,7 @@ import com.garathon.flatdroid.alpine.programs.AlpineProgramIds
 import com.garathon.flatdroid.alpine.programs.AlpinePrograms
 import com.garathon.flatdroid.launcher.electron.Electron
 import com.garathon.flatdroid.launcher.Executable
+import com.garathon.flatdroid.launcher.Gecko
 import com.garathon.flatdroid.proot.DevNodes
 import com.garathon.flatdroid.settings.AppSettings
 import com.garathon.flatdroid.settings.AppSettingsStore
@@ -66,6 +67,8 @@ data class AppDetails(
     val shared: List<String>,
     /** When it was installed; null if unknown. */
     val installed: Long?,
+    /** Its version: as `flatpak info` shows it, or an Alpine program's package's as apk does; null when it lists none. */
+    val version: String? = null,
 ) {
     /** Which display protocols the app asks for. */
     enum class Display { WAYLAND_AND_X11, WAYLAND, X11, NONE }
@@ -137,17 +140,20 @@ class InstalledApps(private val context: Context) {
     }
 
     /**
-     * Whether the app's command starts Electron or a Chromium browser, as the launcher sees it
-     * (through zypak or cobalt): it shows web content, without Chromium's sandbox here. Reads the
-     * command's script, so it is asked for one app (its settings), not for the whole list.
-     * WebKitGTK apps can't be told this way (a script may load it).
+     * The browser engine the app shows web content with, as the launcher sees it: Chromium when
+     * its command starts Electron or a Chromium browser (through zypak or cobalt), which runs
+     * without Chromium's sandbox here, or Gecko ([Gecko.isGecko]). Reads the command's script and
+     * lists folders, so it is asked for one app (its settings), not for the whole list. WebKitGTK
+     * apps can't be told this way (a script may load it).
      */
-    fun showsWebContent(id: String): Boolean {
-        if (AlpineProgramIds.isId(id)) return false
-        val app = installation.app(id) ?: return false
-        val command = app.metadata.command?.takeIf { it.isNotBlank() && !it.startsWith("/") } ?: return false
-        val script = (Executable.of(File(app.files, "bin/$command")) as? Executable.Script)?.text ?: return false
-        return Electron.zypakTarget(script) != null || Electron.cobaltTarget(script, id) { true } != null
+    fun webEngine(id: String): WebEngine? {
+        if (AlpineProgramIds.isId(id)) return null
+        val app = installation.app(id) ?: return null
+        if (Gecko.isGecko(app.files)) return WebEngine.GECKO
+        val command = app.metadata.command?.takeIf { it.isNotBlank() && !it.startsWith("/") } ?: return null
+        val script = (Executable.of(File(app.files, "bin/$command")) as? Executable.Script)?.text ?: return null
+        val chromium = Electron.zypakTarget(script) != null || Electron.cobaltTarget(script, id) { true } != null
+        return if (chromium) WebEngine.CHROMIUM else null
     }
 
     /** What the app's metadata says, for its Overview; null if it isn't installed. */
@@ -159,6 +165,7 @@ class InstalledApps(private val context: Context) {
                 display = if (context.waylandAndX11) AppDetails.Display.WAYLAND_AND_X11 else AppDetails.Display.X11,
                 sockets = context.sockets, devices = context.devices, filesystems = context.filesystems, shared = context.shared,
                 installed = program.installed,
+                version = program.version,
             )
         }
         val app = installation.app(id) ?: return null
@@ -177,6 +184,7 @@ class InstalledApps(private val context: Context) {
             filesystems = context.filesystems,
             shared = context.shared,
             installed = installation.installed(id),
+            version = installation.version(id),
         )
     }
 
@@ -266,3 +274,6 @@ class InstalledApps(private val context: Context) {
         }
     }
 }
+
+/** The browser engine an app shows web content with ([InstalledApps.webEngine]). */
+enum class WebEngine { CHROMIUM, GECKO }

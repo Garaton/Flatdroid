@@ -117,6 +117,16 @@ class FlatpakInstallation(root: File, private val arch: String) {
     }
 
     /**
+     * The app's version as `flatpak info` shows it: the newest release in its AppStream data, which
+     * Flatpak copies into the deployment's `deploy` record. Null when the app lists none.
+     */
+    fun version(id: String): String? {
+        val deploy = File(app(id)?.dir ?: return null, "deploy")
+        val record = runCatching { deploy.takeIf { it.length() <= DEPLOY_MAX }?.readBytes() }.getOrNull() ?: return null
+        return deployString(record, "appdata-version")
+    }
+
+    /**
      * The runtimes among [runtimeIds] (directory names under `runtime/`) that no installed app uses:
      * not its runtime, and not an extension mounted under it or under the app, by the rules a launch uses.
      */
@@ -286,6 +296,62 @@ class FlatpakInstallation(root: File, private val arch: String) {
             val end = head.indexOf(0)
             if (end <= 0) return null
             return String(head, 0, end, Charsets.UTF_8).takeIf(REMOTE::matches)
+        }
+
+        /** The most of a `deploy` record [version] reads (its AppStream names and summaries in every language). */
+        private const val DEPLOY_MAX = 1L shl 20
+
+        /**
+         * The string [key] holds in a `deploy` record's metadata ([record], all of it): the last
+         * member of its GVariant `(ssasta{sv})`. Null when the key is missing, isn't a string, or
+         * the record is malformed.
+         */
+        fun deployString(record: ByteArray, key: String): String? {
+            val tuple = Frames(record, 0, record.size)
+            // Framing offsets of the three variable-sized members before the last, first member last.
+            val listEnd = tuple.offset(2) ?: return null
+            val metadataStart = align(align(listEnd, 8) + 8, 8)
+            val metadataEnd = record.size - 3 * tuple.width
+            if (metadataStart >= metadataEnd) return null
+            val dict = Frames(record, metadataStart, metadataEnd)
+            val tableStart = metadataStart + (dict.offset(0) ?: return null)
+            if (tableStart !in metadataStart..metadataEnd || (metadataEnd - tableStart) % dict.width != 0) return null
+            var entryStart = metadataStart
+            for (i in 0 until (metadataEnd - tableStart) / dict.width) {
+                val entryEnd = metadataStart + (dict.read(tableStart + i * dict.width) ?: return null)
+                if (entryEnd !in entryStart..tableStart) return null
+                val entry = Frames(record, entryStart, entryEnd)
+                val keyEnd = entryStart + (entry.offset(0) ?: return null)
+                val valueEnd = entryEnd - entry.width
+                if (keyEnd < entryStart + 1 || keyEnd > valueEnd) return null
+                if (String(record, entryStart, keyEnd - entryStart - 1, Charsets.UTF_8) == key) {
+                    // A variant: the value, a NUL, then its type.
+                    val valueStart = align(keyEnd, 8)
+                    if (valueStart + 3 > valueEnd || record[valueEnd - 1] != 's'.code.toByte() || record[valueEnd - 2] != 0.toByte()) return null
+                    val text = valueEnd - 2
+                    if (record[text - 1] != 0.toByte()) return null
+                    return String(record, valueStart, text - 1 - valueStart, Charsets.UTF_8)
+                }
+                entryStart = align(entryEnd, 8)
+            }
+            return null
+        }
+
+        private fun align(at: Int, to: Int) = (at + to - 1) / to * to
+
+        /** A GVariant container's framing offsets, as wide as its size needs, read from its end. */
+        private class Frames(val bytes: ByteArray, val start: Int, val end: Int) {
+            val width = (end - start).let { if (it <= 0xff) 1 else if (it <= 0xffff) 2 else 4 }
+
+            /** The [index]th offset from the end (0 is the last), relative to [start]. */
+            fun offset(index: Int): Int? = read(end - (index + 1) * width)
+
+            fun read(at: Int): Int? {
+                if (at < start || at + width > end) return null
+                var value = 0L
+                for (i in width - 1 downTo 0) value = value shl 8 or (bytes[at + i].toLong() and 0xff)
+                return value.takeIf { it <= end - start }?.toInt()
+            }
         }
 
         /** Flatpak's temporary deploy folder: the deployment's name (its commit, with a locale's subpaths) and mkdtemp's six characters. */
