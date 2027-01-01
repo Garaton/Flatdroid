@@ -47,7 +47,7 @@ enum class Toolkit(val key: String) {
          * the page: across a 540 pixel wide window two thirds of what it moves down a 1020 pixel
          * tall one, on Xwayland too), Qt (its own views step by a line, an item or about a column,
          * whatever the size, but an app's own view may step by a share of it: a tenth of its width
-         * sideways in a file manager's), GTK 2 (the same rule as GTK 3's), toolkits not measured yet,
+         * sideways in a file manager's), GTK 2, toolkits whose rule isn't known,
          * and an app whose toolkit isn't known. Gecko and Chromium
          * move the same at any height, and Flutter by a fixed amount a step (its engine's 53 pixels
          * times the step, down and across alike, whatever the window's size).
@@ -59,13 +59,15 @@ enum class Toolkit(val key: String) {
         }
 
         /**
-         * How the step grows with the window's height where [scrollsByHeight]: GTK's (2 to 4) is the
+         * How the step grows with the window's height where [scrollsByHeight]: GTK 3's and 4's is the
          * scrolled page's size to the power of 2/3 (as measured: across a 540 pixel wide window
-         * 0.62 to 0.67 of down a 1020 pixel tall one, 0.65 by the power). Null: not known (learnt
-         * again from the same speed).
+         * 0.62 to 0.67 of down a 1020 pixel tall one, 0.65 by the power). GTK 2 has the same
+         * rule, but what its apps scrolled mostly moved the same in either orientation (a dialog or
+         * a pane that keeps its size, a view the app draws itself), so it isn't used for a guess.
+         * Null: not known (learnt again from the same speed).
          */
         fun heightPower(toolkit: Toolkit?, waylandSteps: Boolean): Float? = when (toolkit) {
-            GTK3, GTK2 -> GTK_POWER
+            GTK3 -> GTK_POWER
             GTK4 -> if (waylandSteps) null else GTK_POWER
             else -> null
         }
@@ -79,11 +81,12 @@ enum class Toolkit(val key: String) {
         fun scrollsByView(toolkit: Toolkit?): Boolean = toolkit == QT
 
         /**
-         * Whether the app scrolls sideways only by Shift and its vertical wheel, on X11 ([display]
-         * one of [DISPLAYS]): Java's AWT takes X's sideways wheel buttons (6 and 7) for extra mouse
-         * buttons, and its scroll panes turn a Shift+wheel sideways.
+         * Whether the app scrolls sideways only by Shift and its vertical wheel: Java's AWT takes
+         * X's sideways wheel buttons (6 and 7) for extra mouse buttons, and its scroll panes turn a
+         * Shift+wheel sideways. In a Wayland session too: what is found as [JAVA] is AWT's X11 half,
+         * there on the Xwayland offered beside Wayland.
          */
-        fun sidewaysByShift(toolkit: Toolkit?, display: String): Boolean = toolkit == JAVA && display != "wayland"
+        fun sidewaysByShift(toolkit: Toolkit?): Boolean = toolkit == JAVA
 
         fun of(key: String?): Toolkit? = entries.firstOrNull { it.key == key }
 
@@ -180,10 +183,12 @@ enum class Toolkit(val key: String) {
          * between its text views (a line a step) and its item views (more): either is within about
          * twice of them, which one drag corrects ([ScrollSpeed]). Flutter's are one app's, and its
          * across is its down: its engine turns a step into the same pixels both ways (measured
-         * down only, verify across). Java, GTK 2, wxWidgets, EFL, FLTK, Tk and SDL aren't measured
-         * yet: 1 everywhere until they are.
+         * down only, verify across). Java's, GTK 2's, wxWidgets', FLTK's and Tk's are means of a
+         * few apps each (FLTK's on Wayland one app's: it takes each small step for a whole notch).
+         * Where a way wasn't measured it has the other's, and the X11 toolkits' in a Wayland session
+         * (GTK 2, Tk) Xwayland's. EFL and SDL aren't measured yet: 1 everywhere until they are.
          */
-        private val STARTS = listOf(JAVA, GTK2, WX, EFL, FLTK, TK, SDL).flatMap { toolkit ->
+        private val STARTS = listOf(EFL, SDL).flatMap { toolkit ->
             DISPLAYS.flatMap { display -> listOf("${toolkit.key}.$display" to 1f, "${toolkit.key}.$display.across" to 1f) }
         }.toMap() + mapOf(
             "gecko.wayland" to 1f, "gecko.wayland.across" to 1f,
@@ -204,6 +209,21 @@ enum class Toolkit(val key: String) {
             "gtk3.wayland" to 2.25f, "gtk3.wayland.across" to 1.5f,
             "gtk3.xwayland" to 2.35f, "gtk3.xwayland.across" to 1.6f,
             "gtk3.x11" to 0.95f, "gtk3.x11.across" to 0.65f,
+            "gtk2.wayland" to 1.45f, "gtk2.wayland.across" to 1.65f,
+            "gtk2.xwayland" to 1.45f, "gtk2.xwayland.across" to 1.65f,
+            "gtk2.x11" to 0.5f, "gtk2.x11.across" to 0.65f,
+            "java.wayland" to 1.6f, "java.wayland.across" to 1.6f,
+            "java.xwayland" to 1.3f, "java.xwayland.across" to 1.3f,
+            "java.x11" to 0.6f, "java.x11.across" to 0.6f,
+            "wx.wayland" to 1.5f, "wx.wayland.across" to 1.5f,
+            "wx.xwayland" to 1.6f, "wx.xwayland.across" to 0.55f,
+            "wx.x11" to 0.6f, "wx.x11.across" to 0.25f,
+            "fltk.wayland" to 12.8f, "fltk.wayland.across" to 12.8f,
+            "fltk.xwayland" to 0.85f, "fltk.xwayland.across" to 0.4f,
+            "fltk.x11" to 0.35f, "fltk.x11.across" to 0.15f,
+            "tk.wayland" to 1.25f, "tk.wayland.across" to 1f,
+            "tk.xwayland" to 1.25f, "tk.xwayland.across" to 1f,
+            "tk.x11" to 0.5f, "tk.x11.across" to 0.8f,
         )
 
         /** Chromium's helper processes (renderers, the zygote, the GPU process) are started with it. */

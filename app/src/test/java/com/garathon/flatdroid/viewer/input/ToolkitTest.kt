@@ -49,14 +49,14 @@ class ToolkitTest {
     }
 
     @Test
-    fun toolkitsOverGtkAreTheirOwnAndGtk2ScrollsAsGtk3() {
+    fun toolkitsOverGtkAreTheirOwnAndGtk2HasNoSizeRule() {
         assertEquals(Toolkit.WX, Toolkit.detect(sequenceOf("libwx_gtk3u_core-3.2.so.0", "libgtk-3.so.0")))
         assertEquals(Toolkit.EFL, Toolkit.detect(sequenceOf("libelementary.so.1")))
         assertEquals(Toolkit.FLTK, Toolkit.detect(sequenceOf("libfltk.so.1.3", "libgtk-3.so.0")))
         assertEquals(Toolkit.TK, Toolkit.detect(sequenceOf("libtk8.6.so")))
         assertEquals(Toolkit.TK, Toolkit.detect(sequenceOf("libtcl9tk9.0.so")))
         assertEquals(Toolkit.GTK2, Toolkit.detect(sequenceOf("libgtk-x11-2.0.so.0")))
-        assertEquals(Toolkit.heightPower(Toolkit.GTK3, waylandSteps = false), Toolkit.heightPower(Toolkit.GTK2, waylandSteps = false))
+        assertNull(Toolkit.heightPower(Toolkit.GTK2, waylandSteps = false))
     }
 
     @Test
@@ -66,12 +66,10 @@ class ToolkitTest {
     }
 
     @Test
-    fun onlyJavaOnX11ScrollsSidewaysByShift() {
-        assertEquals(true, Toolkit.sidewaysByShift(Toolkit.JAVA, "xwayland"))
-        assertEquals(true, Toolkit.sidewaysByShift(Toolkit.JAVA, "x11"))
-        assertEquals(false, Toolkit.sidewaysByShift(Toolkit.JAVA, "wayland"))
-        assertEquals(false, Toolkit.sidewaysByShift(Toolkit.GTK3, "xwayland"))
-        assertEquals(false, Toolkit.sidewaysByShift(null, "x11"))
+    fun onlyJavaScrollsSidewaysByShift() {
+        assertEquals(true, Toolkit.sidewaysByShift(Toolkit.JAVA))
+        assertEquals(false, Toolkit.sidewaysByShift(Toolkit.GTK3))
+        assertEquals(false, Toolkit.sidewaysByShift(null))
     }
 
     /**

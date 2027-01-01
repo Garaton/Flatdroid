@@ -537,7 +537,7 @@ object ViewerConnection {
     }
 
     /** The app scrolls sideways only by Shift and its vertical wheel ([Toolkit.sidewaysByShift]). */
-    val sidewaysByShift: Boolean get() = Toolkit.sidewaysByShift(toolkit, speedDisplay)
+    val sidewaysByShift: Boolean get() = Toolkit.sidewaysByShift(toolkit)
 
     private val shift = ScrollShift { down, keysym -> display?.let { c -> send { c.key(down, keysym) } } }
 
@@ -587,9 +587,10 @@ object ViewerConnection {
      * only for a Wayland app scrolling in steps. On Xwayland the pointer stays where the drag
      * started, as on X11 and on a touchpad: X11 apps there took a scroll after each pointer move as
      * none (Qt nearly every step, GTK and Firefox the first), and the scroll went to whatever the
-     * pointer reached (a browser's sidebar stopped a page's scroll).
+     * pointer reached (a browser's sidebar stopped a page's scroll). So it stays for an app that is
+     * [sidewaysByShift], which is an X11 one also where the session is marked Wayland.
      */
-    val pointerFollowsScroll: Boolean get() = scrollsInSteps && !xwayland
+    val pointerFollowsScroll: Boolean get() = scrollsInSteps && !xwayland && !sidewaysByShift
 
     /**
      * What a touch scroll unit typically moves, in framebuffer pixels: a step on Wayland

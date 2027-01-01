@@ -244,7 +244,8 @@ interface ImageClipboard {
  *   (`zwlr_foreign_toplevel_manager_v1`). The compositor's rule maximises only the first window there,
  *   as it takes an X11 child window that says it is normal for a main one. A window with no parent
  *   that is a dialog or a splash screen is maximised too. Wayland apps keep the compositor's rule
- *   that maximises every normal window.
+ *   that maximises every normal window. When a window closes and leaves none active, the last
+ *   active one is activated ([refocus]).
  * - **Windows minimised while nobody looks** ([hidden]): through the same window management, every
  *   window not minimised already is, also one that opens meanwhile, and only those are restored when
  *   the viewer is back, the one that was active activated again. Apps that hear of it stop drawing
@@ -384,7 +385,12 @@ class WaylandClient(
         var hiddenHere = false
         /** Was the active window when the viewer was hidden: activated again when it is back. */
         var wasActive = false
+        /** When it last became the active window, by [activations]. */
+        var activation = 0
     }
+
+    /** How many times a window became the active one. */
+    private var activations = 0
 
     /** The viewer is hidden ([hidden]): windows are kept minimised. This client's thread. */
     private var viewerHidden = false
@@ -645,6 +651,13 @@ class WaylandClient(
         }
     }
 
+    /** [post], in [ms]. */
+    private fun later(ms: Long, action: () -> Unit) {
+        runCatching {
+            sender.schedule({ runCatching(action).onFailure { if (!closed) DebugLog.w { "Wayland client: $it" } } }, ms, TimeUnit.MILLISECONDS)
+        }
+    }
+
     private fun keep(fd: FileDescriptor) {
         if (fds.size < MAX_FDS) fds += fd
         else {
@@ -866,7 +879,9 @@ class WaylandClient(
                 handle.maximized = STATE_MAXIMIZED in states
                 handle.fullscreen = STATE_FULLSCREEN in states
                 handle.minimized = STATE_MINIMIZED in states
-                handle.activated = STATE_ACTIVATED in states
+                val activated = STATE_ACTIVATED in states
+                if (activated && !handle.activated) handle.activation = ++activations
+                handle.activated = activated
             }
             HANDLE_PARENT -> handle.parent = event.int()
             HANDLE_DONE -> {
@@ -884,8 +899,21 @@ class WaylandClient(
             HANDLE_CLOSED -> {
                 handles -= event.target
                 send(WaylandWire.message(event.target, HANDLE_DESTROY))
+                later(REFOCUS_MS, ::refocus)
             }
         }
+    }
+
+    /**
+     * A window closed and left none active: the last active one gets the focus, and the keys, again.
+     * Seen with Java apps, whose main window had no focus after a dialog: likely the compositor only
+     * asks such a window to take it, which it doesn't while the dialog still blocks it (verify).
+     */
+    private fun refocus() {
+        if (viewerHidden || handles.values.any { it.activated }) return
+        val front = handles.entries.filter { !it.value.minimized }.maxByOrNull { it.value.activation } ?: return
+        DebugLog.i { "Wayland client: no window active after one closed, the last one activated" }
+        send(WaylandWire.message(front.key, HANDLE_ACTIVATE, seat))
     }
 
     /** The input method's events: the field's state, applied at `done`. */
@@ -1013,7 +1041,7 @@ class WaylandClient(
             val next = heldInput.peekFirst() ?: break
             if (afterKey && !next.key) {
                 pausing = true
-                runCatching { sender.schedule({ runCatching(::release).onFailure { if (!closed) DebugLog.w { "Wayland client: $it" } } }, KEY_GAP_MS, TimeUnit.MILLISECONDS) }
+                later(KEY_GAP_MS, ::release)
                 return
             }
             heldInput.pollFirst()
@@ -1180,6 +1208,8 @@ class WaylandClient(
     private companion object {
         /** How many times an edit ignored as out of date is sent again: each needs another `done` to come first. */
         const val MAX_RESENDS = 5
+        /** After a window closed, the compositor and the app get this long to focus another ([refocus]). */
+        const val REFOCUS_MS = 300L
         /** How long input held behind an edit waits after a key ([release]). */
         const val KEY_GAP_MS = 30L
         /**
