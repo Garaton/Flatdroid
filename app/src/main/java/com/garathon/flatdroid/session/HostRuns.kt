@@ -30,8 +30,17 @@ import kotlin.concurrent.thread
  * (verify what a running build costs then); all stopped at the session's end ([stopAll]), and one
  * still starting then is stopped as soon as it runs.
  */
-class HostRuns(private val paths: ProotPaths, private val log: (String) -> Unit) : HostCommandBus.Commands {
+class HostRuns(
+    private val paths: ProotPaths,
+    private val log: (String) -> Unit,
+    /** The app stands still while a command starts ([com.garathon.flatdroid.settings.SecuritySettings.guardHostCommands]). */
+    private val guarded: Boolean,
+    /** Throws when a folder the plan binds isn't what Flatdroid named any more. */
+    private val checkBinds: (LaunchPlan) -> Unit,
+) : HostCommandBus.Commands {
     @Volatile var plan: LaunchPlan? = null
+    /** The proot of the app itself; without it no guarded command starts. */
+    @Volatile var app: Int? = null
 
     /** By the command's pid (the process fdsec became), its proot. Guarded by itself, with [stopped]. */
     private val procs = HashMap<Int, ProotProcess>()
@@ -50,16 +59,23 @@ class HostRuns(private val paths: ProotPaths, private val log: (String) -> Unit)
         }
         thread(name = "host-command", isDaemon = true) {
             val signal = AtomicInteger(0)
-            val proc = launch(command, plan, held, signal)
-            val pid = proc?.pid?.let(::commandOf)
+            val run = {
+                val proc = launch(command, plan, held, signal)
+                val pid = proc?.let(::commandOf)
+                // Before another command may start, for which this one stands still. The session ended while it started: it doesn't outlive it.
+                val kept = pid != null && synchronized(procs) { if (stopped) false else { procs[pid] = proc; true } }
+                Triple(proc, pid, kept)
+            }
+            // Guarded, the app and its other commands stand still until this proot has taken its folders:
+            // they could put a link in a folder's place after the check, and proot would follow it.
+            val (proc, pid, kept) = (if (guarded) HiddenPause.standingStill(::proots, run) else run()) ?: Triple(null, null, false)
+            for (fd in held.values) runCatching { fd.close() }
             if (proc == null || pid == null) {
                 proc?.stop()
                 if (proc != null) log("[flatdroid] a host command did not start")
                 started(null)
                 return@thread
             }
-            // The session ended while it started: it doesn't outlive it.
-            val kept = synchronized(procs) { if (stopped) false else { procs[pid] = proc; true } }
             if (!kept) {
                 proc.kill()
                 started(null)
@@ -75,6 +91,9 @@ class HostRuns(private val paths: ProotPaths, private val log: (String) -> Unit)
         return true
     }
 
+    /** The proots whose processes could change the folders a command's proot binds; null when the app's isn't known. */
+    private fun proots(): List<Int>? = app?.let { app -> synchronized(procs) { procs.values.filter { it.isAlive }.mapNotNull { it.pid } } + app }
+
     /** [command]'s proot started, null when it couldn't; [held] is closed either way. */
     private fun launch(command: HostCommandBus.Command, plan: LaunchPlan, held: Map<Int, ParcelFileDescriptor>, signal: AtomicInteger): ProotProcess? {
         val env = if (command.clearEnv) command.env else plan.environment - HostCommands.HOST_UNSET_NAMES.toSet() + command.env
@@ -82,6 +101,7 @@ class HostRuns(private val paths: ProotPaths, private val log: (String) -> Unit)
         val argv = if (command.argv[0].startsWith("/")) command.argv else listOf(ENV, "--") + command.argv
         val partners = pipePartners(held)
         return try {
+            checkBinds(plan)
             // Without a terminal, the caller's descriptors reopened through Flatdroid's own (pipes and
             // files alike); proot's notes then go to the command's standard error, not to the log.
             ProotRunner.start(
@@ -122,11 +142,18 @@ class HostRuns(private val paths: ProotPaths, private val log: (String) -> Unit)
         runCatching { Os.open(reopened(fd).path, side or OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0) }.getOrNull()
     }
 
-    /** proot's first process (fdsec, then the command in its place), once proot has started it. */
-    private fun commandOf(proot: Int): Int? {
+    /**
+     * proot's first process (fdsec, then the command in its place), once proot has started it. A
+     * command that ended between two looks gets its proot's pid instead, and its status follows at once.
+     * proot itself never shows in /proc ([ProcTable]).
+     */
+    private fun commandOf(proc: ProotProcess): Int? {
+        val proot = proc.pid ?: return null
         val until = SystemClock.elapsedRealtime() + START_WAIT_MS
         while (SystemClock.elapsedRealtime() < until) {
+            val ended = !proc.isAlive
             ProcTable.read().entries.firstOrNull { it.value.tracer == proot && it.value.ppid == proot }?.let { return it.key }
+            if (ended) return proot
             Thread.sleep(POLL_MS)
         }
         return null

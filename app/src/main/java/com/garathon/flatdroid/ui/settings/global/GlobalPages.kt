@@ -385,6 +385,12 @@ fun GlobalSecurityPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
         SwitchRow(
             security.hideHelperProcesses, { v -> s.editSettings { copy(security = security.copy(hideHelperProcesses = v)) } },
             stringResource(R.string.security_hide_helpers), stringResource(R.string.security_hide_helpers_hint),
+            developer = true,
+        )
+        SwitchRow(
+            security.guardHostCommands, { v -> s.editSettings { copy(security = security.copy(guardHostCommands = v)) } },
+            stringResource(R.string.security_guard_host_commands), stringResource(R.string.security_guard_host_commands_hint),
+            developer = true,
         )
         SwitchRow(
             security.hideScreen, { v -> s.editSettings { copy(security = security.copy(hideScreen = v)) } },

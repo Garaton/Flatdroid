@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.viewer
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.net.Uri
@@ -58,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.garathon.flatdroid.session.bus.AndroidNotifications
 import com.garathon.flatdroid.session.AlpineShell
+import com.garathon.flatdroid.session.links.LinkQuestion
 import com.garathon.flatdroid.viewer.frames.NativeFrames
 import com.garathon.flatdroid.viewer.clipboard.ImageTypes
 import com.garathon.flatdroid.viewer.input.Keysyms
@@ -253,6 +256,13 @@ class ViewerActivity : ComponentActivity() {
                         }
                     }
                     if (confirmStop) StopDialog(onDismiss = { confirmStop = false })
+                    // Above the extra keys and the keyboard, whichever is out.
+                    LinkBar(
+                        Modifier.align(Alignment.BottomCenter).imePadding().offset {
+                            val keys = if (ime.getBottom(this) > 0) keysWithKeyboardOffset.value else keysAloneOffset.value
+                            IntOffset(0, keys - rowHeight)
+                        },
+                    )
                     // Always there: above the keyboard while it is shown, sliding below the screen as it closes.
                     ExtraKeys(
                         Modifier.align(Alignment.BottomCenter).imePadding()
@@ -410,6 +420,54 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Asks before what the app wants to open does ([LinkQuestion]): a link's host with the whole
+     * address below, or a file's name. The app picks the moment, so Open takes no tap at first (it
+     * could have been meant for the app). No answer is a no.
+     */
+    @Composable
+    private fun LinkBar(modifier: Modifier) {
+        val asked by LinkQuestion.asked.collectAsState()
+        val link = asked ?: return
+        var ready by remember(link) { mutableStateOf(false) }
+        LaunchedEffect(link) {
+            delay(LINK_READY_MS)
+            ready = true
+            delay(LINK_SHOWN_MS)
+            LinkQuestion.done(link)
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(12.dp),
+            shadowElevation = 6.dp,
+            modifier = modifier.padding(12.dp).widthIn(max = 560.dp).fillMaxWidth(),
+        ) {
+            Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                    Text(stringResource(R.string.link_question, link.title), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    link.address?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+                TextButton(onClick = { openLink(link) }, enabled = ready, modifier = NO_KEY_FOCUS) {
+                    Text(stringResource(R.string.link_open))
+                }
+                IconButton(onClick = { LinkQuestion.done(link) }, modifier = NO_KEY_FOCUS) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.link_dismiss))
+                }
+            }
+        }
+    }
+
+    private fun openLink(link: LinkQuestion.Link) {
+        LinkQuestion.done(link)
+        try {
+            startActivity(link.target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.link_no_app, Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, R.string.link_no_app, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /** The app's ID until its name has been read. */
     private var appLabel by mutableStateOf("")
 
@@ -559,10 +617,12 @@ class ViewerActivity : ComponentActivity() {
         super.onStart()
         if (!::view.isInitialized) return
         ViewerConnection.shown(view, true)
+        LinkQuestion.canAsk = true
         clipboard.addPrimaryClipChangedListener(clipChanged)
     }
 
     override fun onStop() {
+        LinkQuestion.canAsk = false
         if (::view.isInitialized) {
             ViewerConnection.shown(view, false)
             clipboard.removePrimaryClipChangedListener(clipChanged)
@@ -625,14 +685,13 @@ class ViewerActivity : ComponentActivity() {
         ViewerConnection.announceClipboard()
     }
 
-    /** The app pastes: Android's clipboard is read now, and only now. */
-    private fun androidClipboardText(): String? = try {
-        clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-    } catch (e: RuntimeException) {
-        // A clip can be an address, read from the app that copied it: what that app throws arrives here.
-        DebugLog.w { "Viewer: Android's clipboard: $e" }
-        null
-    }
+    /**
+     * The app pastes: Android's clipboard is read now, and only now. Only the text in the clip: one
+     * behind an address could be of any size, or a file of Flatdroid's own, and would be read here
+     * on the main thread.
+     */
+    private fun androidClipboardText(): String? =
+        clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
 
     /** The app pastes an image: the address of Android's, read now, and only now; null if the clip is no image. */
     private fun androidClipboardImage(): Uri? {
@@ -686,6 +745,9 @@ class ViewerActivity : ComponentActivity() {
         /** The profiler's view is saved through this, one write at a time. */
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         val SETTINGS_WRITES = Dispatchers.IO.limitedParallelism(1)
+        /** Before the link bar's Open takes a tap, and how long the bar then waits for one. */
+        const val LINK_READY_MS = 600L
+        const val LINK_SHOWN_MS = 12_000L
 
         const val KEY_ALT = Keysyms.ALT_L
         const val KEY_F4 = Keysyms.F1 + 3

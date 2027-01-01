@@ -149,12 +149,12 @@ class SessionPortal private constructor(
         portal.networkChanged()?.let { client?.send(it) }
     }
 
-    /** A notification tapped ([action] null), a button, or a dismissal: the app hears of it. */
+    /** A notification tapped ([action] null), a button, or a dismissal: the app hears of it, from another thread than the main one, which Android calls on. */
     private fun notificationEvent(key: Int, action: String?, dismissed: Boolean) {
         val shown = notifications ?: return
         val signals = if (dismissed) shown.dismissed(key) else shown.activated(key, action)
         DebugLog.i { "Bus: notification $key ${if (dismissed) "dismissed" else action ?: "tapped"}" }
-        for (signal in signals) client?.send(signal)
+        scope.launch { for (signal in signals) client?.send(signal) }
     }
 
     /** What the app holds off now: the screen's timeout, the processor's sleep (released at the session's end at the latest). */

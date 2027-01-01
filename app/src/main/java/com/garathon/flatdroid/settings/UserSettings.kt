@@ -301,6 +301,7 @@ class UserSettingsStore(private val file: File) {
         return SecuritySettings(
             extraSyscallFilter = flag(KEY_EXTRA_SYSCALLS, default.extraSyscallFilter),
             hideHelperProcesses = flag(KEY_HIDE_HELPERS, default.hideHelperProcesses),
+            guardHostCommands = flag(KEY_GUARD_HOST_COMMANDS, default.guardHostCommands),
             permissionsFromMetadata = flag(KEY_PERMISSIONS_FROM_METADATA, default.permissionsFromMetadata),
             defaultHomeMode = HomeMode.entries.firstOrNull { it.name.lowercase() == props.getProperty(KEY_DEFAULT_HOME) } ?: default.defaultHomeMode,
             limitDevices = flag(KEY_LIMIT_DEVICES, default.limitDevices),
@@ -347,6 +348,7 @@ class UserSettingsStore(private val file: File) {
             val s = settings.security
             props.setProperty(KEY_EXTRA_SYSCALLS, s.extraSyscallFilter.toString())
             props.setProperty(KEY_HIDE_HELPERS, s.hideHelperProcesses.toString())
+            props.setProperty(KEY_GUARD_HOST_COMMANDS, s.guardHostCommands.toString())
             props.setProperty(KEY_PERMISSIONS_FROM_METADATA, s.permissionsFromMetadata.toString())
             props.setProperty(KEY_DEFAULT_HOME, s.defaultHomeMode.name.lowercase())
             props.setProperty(KEY_LIMIT_DEVICES, s.limitDevices.toString())
@@ -373,6 +375,7 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_PERFORMANCE_LEVEL = "performance.level"
         private const val KEY_EXTRA_SYSCALLS = "security.extraSyscalls"
         private const val KEY_HIDE_HELPERS = "security.hideHelpers"
+        private const val KEY_GUARD_HOST_COMMANDS = "security.guardHostCommands"
         private const val KEY_PERMISSIONS_FROM_METADATA = "security.permissionsFromMetadata"
         private const val KEY_DEFAULT_HOME = "security.defaultHome"
         private const val KEY_LIMIT_DEVICES = "security.limitDevices"

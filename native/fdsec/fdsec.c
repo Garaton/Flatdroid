@@ -22,7 +22,9 @@
  * kill of the tracer's process group (Flatdroid's own, shared by its proots). When proot dies, each
  * process it had stopped in a system call goes on with that call untranslated, on the device's own
  * paths. The command also gets a session of its own (it has no terminal), so kill(0) reaches only
- * its own processes, and they can't join the tracer's group.
+ * its own processes, and they can't join the tracer's group. Flatdroid's other processes run as the same
+ * user and have no number known here, so a kill of one by its number passes: the launcher keeps them out of
+ * the app's /proc instead, which misses those started later (tools/security-probes/fdprobe.sh lists them).
  *   --extra    also pidfd_open, process_madvise, kcmp, keyctl, add_key, request_key (ENOSYS)
  *   --no-inet  socket(AF_INET or AF_INET6) fails with EACCES; Unix and netlink sockets stay
  *   --no-connect  connect fails with EACCES, for a server that only accepts connections
@@ -251,11 +253,11 @@ static const int GUARDED[] = {
  * future rule would overflow the stack array. */
 #define MAX_FILTER 136
 /* base (arch check, nr load) + x32 guard + newer-than-proot guard + the faccessat2 trap + the seal
- * block + the executable stack block + ALWAYS + EXTRA + the no_connect block + the socket block (test, argument load, two EACCES
- * rules for --no-inet, the families, EAFNOSUPPORT) + the tracer's guard (per call a test, the argument
- * load, the tracer, the answer; kill also -1 and the group) + the check rule. */
+ * block + the executable stack block + ALWAYS + EXTRA + the no_connect block + the socket block (test, argument load,
+ * two rules per family: --no-inet answers EACCES to the two it closes, EAFNOSUPPORT) + the tracer's guard (per call a
+ * test, the argument load, the tracer, EPERM, allow; kill also -1 and the group) + the check rule. */
 _Static_assert(5 + 2 + 2 + 2 + 6 + 5 + 2 * (sizeof ALWAYS / sizeof *ALWAYS) + 2 * (sizeof EXTRA / sizeof *EXTRA) + 2
-                   + (2 + 4 + 2 * (sizeof FAMILIES / sizeof *FAMILIES) + 1) + (4 * (sizeof GUARDED / sizeof *GUARDED) + 4) + 5
+                   + (2 + 2 * (sizeof FAMILIES / sizeof *FAMILIES) + 1) + (5 * (sizeof GUARDED / sizeof *GUARDED) + 4) + 5
                    <= MAX_FILTER,
                "fdsec filter would overflow MAX_FILTER");
 /* What glibc's loader asks to make the stack executable: PROT_READ | PROT_WRITE | PROT_EXEC | PROT_GROWSDOWN. */

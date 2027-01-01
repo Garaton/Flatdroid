@@ -67,7 +67,8 @@ class Notifications(private val shower: Shower) {
         val previous = shown.entries.firstOrNull { (_, s) -> s is Source.Freedesktop && s.owner == owner && s.id == replacesId && replacesId != 0u }
         val key = previous?.key ?: newKey() ?: return null
         val id = (previous?.value as? Source.Freedesktop)?.id ?: newId()
-        val pairs = actions.chunked(2).filter { it.size == 2 }
+        // They go through Android's system process with the buttons: none longer than a real one.
+        val pairs = actions.chunked(2).filter { it.size == 2 && it[0].length <= MAX_ACTION }
         val urgency = ((hints["urgency"] as? Variant)?.value as? UByte)?.toInt() ?: 1
         val image = pixels(hints["image-data"] ?: hints["image_data"])
             ?: path(hints["image-path"] ?: hints["image_path"])
@@ -104,7 +105,7 @@ class Notifications(private val shower: Shower) {
         val buttons = ((options["buttons"] as? Variant)?.value as? List<*>).orEmpty().mapNotNull { button ->
             val map = button as? Map<*, *> ?: return@mapNotNull null
             val label = (map["label"] as? Variant)?.value as? String ?: return@mapNotNull null
-            val action = (map["action"] as? Variant)?.value as? String ?: return@mapNotNull null
+            val action = ((map["action"] as? Variant)?.value as? String)?.takeIf { it.length <= MAX_ACTION } ?: return@mapNotNull null
             Triple(label, action, (map["target"] as? Variant)?.value as? Variant)
         }.take(MAX_BUTTONS)
         val default = string("default-action")?.let { it to ((options["default-action-target"] as? Variant)?.value as? Variant) }
@@ -245,7 +246,11 @@ class Notifications(private val shower: Shower) {
         /** The action a tap sends. */
         const val DEFAULT = "default"
         const val MAX = 32
+        private const val MAX_ACTION = 1024
         const val MAX_BUTTONS = 3
+        /** The longest notification ID and action name, and the largest target of an action. */
+        private const val MAX_NAME = 1024
+        private const val MAX_TARGET_BYTES = 16 * 1024
         private const val MAX_TEXT = 2000
         private const val MAX_SIDE = 1024
         private const val MAX_IMAGE_BYTES = 4 shl 20
@@ -259,5 +264,23 @@ class Notifications(private val shower: Shower) {
         /** [markup]'s text: tags dropped, the few entities `body-markup` allows decoded. */
         fun withoutMarkup(markup: String): String =
             markup.replace(Regex("<[^>]*>"), "").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+
+        /**
+         * Whether a portal notification's [id], action names and targets are no larger than a real
+         * one's. They are kept until it is dismissed, and decoded a target can take 20 times its size.
+         */
+        fun fits(id: String, options: Map<*, *>): Boolean {
+            val buttons = ((options["buttons"] as? Variant)?.value as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+            val names = buttons.map { it["action"] } + options["default-action"]
+            val targets = buttons.map { it["target"] } + options["default-action-target"]
+            return id.length <= MAX_NAME && names.all { ((it as? Variant)?.value as? String).orEmpty().length <= MAX_NAME } &&
+                targets.filterIsInstance<Variant>().all(::small)
+        }
+
+        private fun small(target: Variant): Boolean = try {
+            DBusWire.encode(Message.signal(PATH, IFACE, "Size", "v", target), 1u).size <= MAX_TARGET_BYTES
+        } catch (_: WireException) {
+            false
+        }
     }
 }

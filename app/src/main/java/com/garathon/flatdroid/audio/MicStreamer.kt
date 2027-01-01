@@ -202,8 +202,14 @@ class MicStreamer(
         val deadline = System.currentTimeMillis() + OPEN_TIMEOUT_MS
         while (!closed && System.currentTimeMillis() < deadline) {
             try {
-                // O_CLOEXEC: not handed to the processes Flatdroid starts.
-                val fd = Os.open(pipe.path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK or O_CLOEXEC, 0)
+                // O_CLOEXEC: not handed to the processes Flatdroid starts. The folder is the app's to write, so
+                // no link is followed, and only a pipe is written to.
+                val fd = Os.open(pipe.path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW or O_CLOEXEC, 0)
+                if (!OsConstants.S_ISFIFO(Os.fstat(fd).st_mode)) {
+                    Os.close(fd)
+                    DebugLog.w("Microphone: what is in the place of PulseAudio's pipe isn't one; the app records nothing this session")
+                    return null
+                }
                 // Os.fcntlInt is public from Android 11; before, the pipe keeps its default size
                 // (more silence waits in it, and recording is noticed a little later).
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

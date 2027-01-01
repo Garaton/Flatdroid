@@ -105,6 +105,20 @@ class PortalTest {
     }
 
     @Test
+    fun aNotificationFarLargerThanARealOneIsRefused() {
+        fun add(id: String, target: Variant) = ask(
+            call(
+                Notifications.PORTAL_IFACE, "AddNotification", "sa{sv}", id,
+                mapOf("title" to Variant("s", "x"), "default-action" to Variant("s", "app.open"), "default-action-target" to target),
+            ),
+            notifying,
+        ).errorName
+        assertEquals(null, add("a", Variant("s", "42")))
+        assertEquals("org.freedesktop.DBus.Error.InvalidArgs", add("b", Variant("av", List(10_000) { Variant("s", "x") })))
+        assertEquals("org.freedesktop.DBus.Error.InvalidArgs", add("n".repeat(2000), Variant("s", "42")))
+    }
+
+    @Test
     fun gnomeAndPowerManagementInhibitsHoldAsTheOthers() {
         val cookie = ask(call(Portal.GNOME_SESSION_MANAGER, "Inhibit", "susu", "app", 0u, "playing", 8u, path = Portal.GNOME_SESSION_MANAGER_PATH)).body[0] as UInt
         assertEquals(Inhibitions.State(idle = true), states.last())

@@ -644,6 +644,11 @@
     <string name="camera_portal_next_launch">This app asked for a camera. Open it again to use one.</string>
     <string name="launch_storage_low">Storage is low. Android may clear this app\'s cache between launches.</string>
     <string name="link_too_soon">The app opened links too quickly. Flatdroid opened only the first.</string>
+    <!-- The bar that asks before an app's link opens: %1$s is the site (example.org), or a file's or folder's name. -->
+    <string name="link_question">Open %1$s?</string>
+    <string name="link_open">Open</string>
+    <string name="link_dismiss">Don\'t open</string>
+    <string name="link_no_app">No Android app can open this.</string>
     <string name="app_settings_always_allow_camera">Always allow camera</string>
     <string name="app_settings_always_allow_camera_hint">Uses Android\'s cameras whenever the app wants them, without asking.</string>
     <string name="app_settings_camera_none">This device has no camera Flatdroid can use.</string>
@@ -903,6 +908,8 @@
     <string name="security_check_files">Safe launch</string>
     <string name="security_check_files_hint">When an app starts, Flatdroid compares its files to a known baseline in order to check for tampering. Baselines are updated on install/update. This causes launches to take a few seconds longer. Turning this off drops all baselines.</string>
     <string name="baseline_choice_title">Record a baseline?</string>
+    <string name="security_guard_host_commands">Guard host commands</string>
+    <string name="security_guard_host_commands_hint">Some apps, such as code editors, run commands outside their own process. Flatdroid pauses the app for a moment as each one starts, so it can\'t reach other apps\' files. Off, an app that runs many commands is faster.</string>
     <string name="baseline_choice_message">The installed apps have no baselines. Reinstall every app and runtime then record the baselines, record them now from the files as they are, or record each app\'s baseline when it first launches.</string>
     <string name="baseline_choice_busy">Reinstalling or recording now can\'t start while an app or a Flatpak task runs.</string>
     <string name="baseline_choice_reinstall">Reinstall all apps</string>

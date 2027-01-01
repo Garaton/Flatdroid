@@ -455,6 +455,7 @@ class Portal(
         return when (call.member) {
             "AddNotification" -> {
                 val a = if (backend) call.args("ssa{sv}") else call.args("sa{sv}")
+                if (!Notifications.fits(a[a.size - 2] as String, a.last() as Map<*, *>)) return call.error(INVALID_ARGS, "Too large for a notification")
                 val added = if (backend) shown.add(owner, a[1] as String, a[2] as Map<*, *>, fds, appId = a[0] as String)
                 else shown.add(owner, a[0] as String, a[1] as Map<*, *>, fds)
                 if (added) call.reply() else call.error(LIMITS_EXCEEDED, "Too many notifications")
