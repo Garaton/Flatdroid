@@ -615,6 +615,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
             MotionEvent.ACTION_POINTER_DOWN -> {
                 removeCallbacks(hold)
                 stopFling()
+                if (stepScrollOpen) endStepScroll()
                 gestures.cancel()
                 connection.scrollShiftEnd()
                 threeFingerTap = event.pointerCount == 3 && event.eventTime - event.downTime < THREE_FINGER_TAP_MS
@@ -659,6 +660,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
                 removeCallbacks(hold)
                 stopFling()
                 stopPanFling()
+                if (stepScrollOpen) endStepScroll()
                 gestures.cancel()
                 connection.scrollShiftEnd()
                 endTwoFingers()

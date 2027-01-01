@@ -807,7 +807,7 @@ class MainActivity : ComponentActivity() {
                             // The app's use and what the launcher learned stay: they aren't settings.
                             lifecycleScope.launch {
                                 val failure = withContext(Dispatchers.IO) {
-                                    try { store.reset(); null } catch (e: IOException) { e }
+                                    try { store.reset(); AppData.scrollFile(this@MainActivity, app.id).delete(); null } catch (e: IOException) { e }
                                 }
                                 if (failure == null) go(target.parent ?: Screen.Home)
                                 else Toast.makeText(this@MainActivity, getString(R.string.storage_failed, failure.message ?: failure.toString()), Toast.LENGTH_LONG).show()

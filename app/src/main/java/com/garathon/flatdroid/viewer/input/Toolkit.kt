@@ -2,7 +2,8 @@ package com.garathon.flatdroid.viewer.input
 
 import android.system.Os
 import com.garathon.flatdroid.proot.ProotRunner
-import com.garathon.flatdroid.viewer.profiler.ProcStats
+import com.garathon.flatdroid.proot.processes.ProcTable
+import com.garathon.flatdroid.util.io.Confined
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -124,10 +125,7 @@ enum class Toolkit(val key: String) {
             val tracers = ProotRunner.running().filter { it.runsApp }.mapNotNull { it.pid }.toSet()
             if (tracers.isEmpty()) return null
             val uid = Os.getuid()
-            val processes = File("/proc").listFiles { file -> file.name.all(Char::isDigit) }.orEmpty().filter { dir ->
-                runCatching { Os.stat(dir.path).st_uid == uid }.getOrDefault(false) &&
-                    runCatching { ProcStats.tracer(File(dir, "status").readText()) in tracers }.getOrDefault(false)
-            }
+            val processes = ProcTable.read(uidOf = { Os.stat(it.path).st_uid }).filterValues { it.uid == uid && it.tracer in tracers }.keys.map { File("/proc/$it") }
             val names = mutableSetOf<String>()
             val paths = mutableSetOf<String>()
             val executables = mutableSetOf<String>()
@@ -139,15 +137,20 @@ enum class Toolkit(val key: String) {
             for (path in paths) {
                 val name = path.substringAfterLast('/')
                 if (name.startsWith(".l2s.") || ".so" !in name) {
-                    val elf = ElfName.read(File(path)) ?: continue
+                    // The app names these: a pipe would hold this thread for good.
+                    val elf = opened(path, ElfName::read) ?: continue
                     if (elf.soname != null) names += elf.soname else {
                         executables += path
                         names += elf.needs
                     }
                 } else names += name
             }
-            return detect(names.asSequence()) { executables.any { FltkInside.found(File(it)) } }
+            return detect(names.asSequence()) { executables.any { opened(it, FltkInside::found) == true } }
         }
+
+        /** What [read] finds in the file at [path], opened without waiting and only when it is a regular file; null otherwise. */
+        private fun <T> opened(path: String, read: (File) -> T): T? =
+            Confined.openRegular(File(path))?.use { read(File("/proc/self/fd/${it.fd}")) }
 
         /**
          * Where an app of [toolkit] without a speed of its own starts on [display] (one of [DISPLAYS]),
@@ -157,47 +160,12 @@ enum class Toolkit(val key: String) {
         fun start(toolkit: Toolkit, display: String, across: Boolean = false): Float? =
             STARTS["${toolkit.key}.$display${if (across) ".across" else ""}"]
 
-        /**
-         * The speeds apps of [toolkit] move by in their layouts on [display], down or [across], for
-         * one that switches layouts ([ScrollSpeed.knowLayouts]): Qt's text views (a line a step), its
-         * item views, and a file manager's view, as measured in the same frame as [start]'s, in
-         * portrait (landscape is guessed from them, then learnt).
-         */
-        fun layouts(toolkit: Toolkit?, display: String, across: Boolean): List<Float> =
-            if (toolkit != QT) emptyList() else QT_LAYOUTS["$display${if (across) ".across" else ""}"].orEmpty()
-
-        /**
-         * Across on Wayland also a text editor's own view (0.62) and a web browser's (1.5); across on
-         * X11 a web browser's (0.4). Each steps by a line, an item or a column, the same at any
-         * screen size. A file manager's view that steps by a share of its width sideways is left
-         * out: its speed fits only a screen the size it was measured on, and one drag learns it.
-         */
-        private val QT_LAYOUTS = mapOf(
-            "wayland" to listOf(1.25f, 1.49f, 2.54f), "wayland.across" to listOf(0.51f, 0.62f, 1.37f, 1.5f, 1.62f),
-            "xwayland" to listOf(1.13f, 1.4f, 2.36f), "xwayland.across" to listOf(0.49f, 1.04f, 1.39f),
-            "x11" to listOf(0.48f, 0.6f, 1.02f), "x11.across" to listOf(0.21f, 0.4f, 0.87f),
-        )
-
-        /**
-         * What an app of [toolkit]'s speed on display [from] is times on [to] (down or [across]),
-         * where that holds for the toolkit: Qt's displays differ by a steady factor (its layouts
-         * on Xwayland 0.9 to 0.94 times Wayland's, on X11 0.38 to 0.47 times), so its starts give
-         * it. Null for the others: Gecko's differ by direction (Xwayland 3.1 times Wayland down,
-         * 0.45 across), GTK 4 follows another rule on Wayland's steps.
-         */
-        fun displayFactor(toolkit: Toolkit?, from: String, to: String, across: Boolean): Float? {
-            if (toolkit != QT || from == to) return null
-            val a = start(QT, from, across) ?: return null
-            val b = start(QT, to, across) ?: return null
-            return b / a
-        }
-
         /** The displays an app's speeds are kept for, apart ([ScrollFile]). */
         val DISPLAYS = listOf("wayland", "xwayland", "x11")
 
         /**
-         * The lines (in the app's own pixels, [ScrollSpeed.setup]) of the frame [STARTS] and
-         * [QT_LAYOUTS] were measured in on [display], down or [across]: 540 by 1020 framebuffer
+         * The lines (in the app's own pixels, [ScrollSpeed.setup]) of the frame [STARTS] were
+         * measured in on [display], down or [across]: 540 by 1020 framebuffer
          * pixels, at the default Interface size (125%) on Wayland, where it applies.
          */
         fun startLines(display: String, across: Boolean): Int =

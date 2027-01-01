@@ -137,6 +137,8 @@ class ScrollChain(
         frames++
         if (!ScrollMeter.changed(last, profile, lines)) {
             newest = null
+            // Back where the last good frame was: nothing is missing.
+            missed = 0
             return profile
         }
         val t0 = System.nanoTime()
@@ -146,6 +148,7 @@ class ScrollChain(
             // Something drawn over content that stayed (a tooltip, a lit link): no move.
             if (ScrollMeter.drawnOver(last, profile, lines)) {
                 newest = null
+                missed = 0
                 return profile
             }
             if (ScrollMeter.blank(last, profile, lines)) blank = true

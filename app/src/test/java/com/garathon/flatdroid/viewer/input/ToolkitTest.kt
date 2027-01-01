@@ -170,8 +170,8 @@ class ToolkitTest {
         val fresh = ScrollSpeed()
         fresh.start(1.35f)
         assertEquals(1.35f, fresh.share, 0f)
-        assertEquals(true, fresh.measuring)
-        val saved = ScrollSpeed("unit=5.00 good=0.900 o=p last=1\np=0.900 pr=1020 u=1.00")
+        assertEquals(true, fresh.measures())
+        val saved = ScrollSpeed("layouts=1\np=0.900 pr=1020 pd=1 first=1.00")
         saved.start(1.35f)
         assertEquals(0.9f, saved.share, 0f)
     }
@@ -186,20 +186,9 @@ class ToolkitTest {
         assertEquals(true, Toolkit.scrollsByView(Toolkit.QT))
         for (t in listOf(Toolkit.GECKO, Toolkit.CHROMIUM, Toolkit.GTK3, Toolkit.GTK4, null)) assertEquals(false, Toolkit.scrollsByView(t))
         for (t in listOf(Toolkit.GECKO, Toolkit.CHROMIUM)) assertEquals(false, Toolkit.scrollsByHeight(t, waylandSteps = false))
-        assertEquals(3, Toolkit.layouts(Toolkit.QT, "wayland", across = false).size)
-        assertEquals(0.21f, Toolkit.layouts(Toolkit.QT, "x11", across = true).first())
-        for (t in listOf(Toolkit.GTK3, Toolkit.GECKO, null)) assertEquals(emptyList<Float>(), Toolkit.layouts(t, "wayland", across = false))
         assertEquals(2f / 3, Toolkit.heightPower(Toolkit.GTK3, waylandSteps = true))
         assertEquals(2f / 3, Toolkit.heightPower(Toolkit.GTK4, waylandSteps = false))
         assertNull(Toolkit.heightPower(Toolkit.GTK4, waylandSteps = true))
         for (t in listOf(Toolkit.QT, null)) assertNull(Toolkit.heightPower(t, waylandSteps = false))
-    }
-
-    @Test
-    fun onlyQtsDisplaysDifferByAFactor() {
-        assertEquals(0.55f / 1.4f, Toolkit.displayFactor(Toolkit.QT, "wayland", "x11", across = false)!!, 0.001f)
-        assertEquals(1.2f / 0.45f, Toolkit.displayFactor(Toolkit.QT, "x11", "wayland", across = true)!!, 0.001f)
-        assertEquals(null, Toolkit.displayFactor(Toolkit.GECKO, "wayland", "x11", across = false))
-        assertEquals(null, Toolkit.displayFactor(Toolkit.QT, "wayland", "wayland", across = false))
     }
 }

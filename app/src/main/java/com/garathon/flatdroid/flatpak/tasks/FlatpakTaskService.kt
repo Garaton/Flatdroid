@@ -1026,6 +1026,7 @@ class FlatpakTaskService : Service() {
         if (deleteData) {
             remove += File(AppData.root(ctx), appId)
             AppData.settings(ctx, appId).delete()
+            AppData.scrollFile(ctx, appId).delete()
             SavedSizes.removed(ctx, appId)
         }
         remove.forEach { AndroidTarFs.deleteTree(it) }

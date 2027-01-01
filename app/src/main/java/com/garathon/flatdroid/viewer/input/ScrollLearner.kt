@@ -53,10 +53,13 @@ class ScrollLearner(
         /** [nanos]: the time taken to profile it (and the frames it took the place of). */
         class Frame(generation: Int, var profile: IntArray, var at: Long, var late: Boolean, var nanos: Long) : Event(generation)
         class Broken(generation: Int, val reason: String) : Event(generation)
-        class Finish(generation: Int) : Event(generation)
+        /** [epoch]: [ScrollLearner.epoch] as the drag ended. */
+        class Finish(generation: Int, val epoch: Int) : Event(generation)
     }
 
     // Main thread: the drag.
+    /** Raised by [cancel]: a result still on its way then belongs to a session or speed that is gone. */
+    private var epoch = 0
     private var dragging = false
     private var wanted = false
     private val settle = Runnable { finish() }
@@ -170,7 +173,7 @@ class ScrollLearner(
         touchedAgain = false
         if (measuring == 0) return
         measuring = 0
-        post(Event.Finish(generation))
+        post(Event.Finish(generation, epoch))
     }
 
     /** Main thread: a new touch; the drag before it ends at the touch's first notch ([split]), a tap leaves it. */
@@ -187,7 +190,7 @@ class ScrollLearner(
             measuring = 0
             profiling = false
             post(Event.Broken(generation, "it ended in a fling"))
-            post(Event.Finish(generation))
+            post(Event.Finish(generation, epoch))
         }
         dragging = true
         wanted = false
@@ -218,7 +221,7 @@ class ScrollLearner(
             if (!still) post(Event.Broken(generation, reason))
             measuring = 0
             profiling = false
-            post(Event.Finish(generation))
+            post(Event.Finish(generation, epoch))
         }
         dragging = !still
         wanted = false
@@ -230,12 +233,16 @@ class ScrollLearner(
     /** Main thread: the connection closed; a drag being measured is dropped. */
     fun cancel() {
         main.removeCallbacks(settle)
+        epoch++
         dragging = false
         wanted = false
         touchedAgain = false
         measuring = 0
         profiling = false
         generation++
+        // Up to a megabyte of frames' profiles, and the drag cut short.
+        synchronized(lock) { spare.clear() }
+        worker.execute { chain = null }
     }
 
     /** The reading thread: an update was read, and isn't shown yet. */
@@ -325,7 +332,7 @@ class ScrollLearner(
                 val recorder = recorder
                 main.post {
                     recorder?.finished(result)
-                    measured(result, profiling)
+                    if (event.epoch == epoch) measured(result, profiling)
                 }
             }
             is Event.Start -> Unit

@@ -46,6 +46,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 /** Where the connection's news goes: the viewer on screen. Called on the main thread. */
@@ -143,6 +144,7 @@ object ViewerConnection {
         for (old in OLD_SCROLL_SPEEDS) File(cacheDir, old).delete()
         scrollFile = appId?.let { ScrollFile(AppData.scrollFile(context, it), scrollWorker) }
         toolkitRead = false
+        toolkitLooks = 0
         scrollRecorder = ScrollRecorder.create(
             cacheDir,
             size = { display?.framebuffer?.let { it.width to it.height } },
@@ -382,7 +384,8 @@ object ViewerConnection {
         awaiting = false
         frames?.let { sink?.frame(display, it)?.also { shownCount.incrementAndGet() } }
         requestIfWanted()
-        findToolkit()
+        // Before the first touch, so that an app's first drag already starts at its toolkit's speed.
+        if (toolkit == null) findToolkit(looks = TOOLKIT_LOOKS - 1)
     }
 
     /** Updates from the display server and frames shown, counted for the profiler ([takeCounts]). */
@@ -637,10 +640,9 @@ object ViewerConnection {
     private var scrollRecorder: ScrollRecorder? = null
 
     /**
-     * Brings both speeds up to the frame as it is now (its orientation and size, the session's
-     * start profile, the typical unit, the toolkit's layouts). Called as a touch starts, before its
-     * scroll takes its step, so the first drag after a rotation already scrolls at that
-     * orientation's speed; and again as a drag is measured. Main thread.
+     * Brings both speeds up to the frame as it is now (its orientation and size, the toolkit).
+     * Called as a touch starts, before its scroll takes its step, so the first drag after a rotation
+     * already scrolls at that orientation's speed; and again as a drag is measured. Main thread.
      */
     fun prepareScroll() {
         prepareSpeed(across = false)
@@ -651,18 +653,16 @@ object ViewerConnection {
         val speed = if (across) speedAcross else speed
         findToolkit()
         speed.switchesLayouts = Toolkit.scrollsByView(toolkit)
-        // Only once the toolkit is known: an empty list would mark the session's layouts as known.
-        toolkit?.let { speed.knowLayouts(Toolkit.layouts(it, speedDisplay, across), Toolkit.startLines(speedDisplay, across)) }
         // On Wayland only once the virtual pointer is there: until then the typical unit is a notch's.
-        if (!wayland || scrollsInSteps) display?.framebuffer?.let {
+        if (!wayland || scrollsInSteps) display?.takeIf { it.hasSize }?.framebuffer?.let {
             val waylandSteps = scrollsInSteps && !xwayland
             // In the app's own pixels: its steps follow its size at its scale, not the framebuffer's.
             val scale = waylandClient?.scale ?: 1f
             speed.setup(
-                ((if (across) it.width else it.height) / scale).roundToInt(), typicalUnit,
-                Toolkit.scrollsByHeight(toolkit, waylandSteps), Toolkit.heightPower(toolkit, waylandSteps),
-                landscape = it.width > it.height,
-            )?.let { change -> DebugLog.i { "Viewer: scroll ${if (across) "across" else "down"} in $change" } }
+                ((if (across) it.width else it.height) / scale).roundToInt(), Toolkit.heightPower(toolkit, waylandSteps) ?: 0f,
+                // An app that moves the same at any height has one speed.
+                landscape = it.width > it.height && Toolkit.scrollsByHeight(toolkit, waylandSteps),
+            )
         }
     }
 
@@ -670,23 +670,32 @@ object ViewerConnection {
     private var toolkit: Toolkit? = null
     private var toolkitFrom = 0L
     private var toolkitRead = false
+    /** How often it was looked for this session. */
+    private var toolkitLooks = 0
 
     /**
      * Reads the app's toolkit, once a session, at the first touch from [TOOLKIT_FIRST_MS] on (its
-     * libraries may load late): an update may have changed it. Not recognised, the one kept stays (the
-     * read may have found no processes). Main thread.
+     * libraries may load late): an update may have changed it. Not known yet, a frame does it too.
+     * Not recognised (a slow app may still be starting), the one kept stays and it is looked for
+     * again later, [looks] times at most: a frame's are fewer, so a touch always has one. Main thread.
      */
-    private fun findToolkit() {
+    private fun findToolkit(looks: Int = TOOLKIT_LOOKS) {
         val file = scrollFile ?: return
-        if (toolkitRead || android.os.SystemClock.uptimeMillis() < toolkitFrom) return
+        if (toolkitRead || toolkitLooks >= looks || android.os.SystemClock.uptimeMillis() < toolkitFrom) return
         toolkitRead = true
-        scrollWorker.execute {
+        toolkitLooks++
+        // Not the scroll worker: a drag starting now would wait for it and give no value.
+        thread(name = "viewer-toolkit", isDaemon = true) {
             val t0 = System.nanoTime()
             val found = runCatching { Toolkit.ofRunningApp() }.getOrNull()
             val tookMs = (System.nanoTime() - t0) / 1_000_000
             main.post {
                 if (scrollFile !== file) return@post
                 DebugLog.i { "Viewer: toolkit ${found?.key ?: "not recognised"} (read in $tookMs ms)" }
+                if (found == null) {
+                    toolkitRead = false
+                    toolkitFrom = android.os.SystemClock.uptimeMillis() + TOOLKIT_FIRST_MS
+                }
                 if (found == null || found == toolkit) return@post
                 val replaced = toolkit != null
                 toolkit = found
@@ -760,10 +769,10 @@ object ViewerConnection {
         val typical = typicalUnit
         val pixels = result.moved?.let { it.toFloat() / result.units }
         val halves = result.halves?.let { (a, b) -> a / typical to b / typical }
-        val outcome = speed.measured(pixels?.div(typical), halves, sure = halves != null || (result.whole && !result.settled && !result.partial))
+        speed.measured(pixels?.div(typical), sure = halves != null || (result.whole && !result.settled && !result.partial))
         scrollFile?.let { file ->
-            file.put(speedDisplay, across, speed.saved())
-            if (pixels != null) shareSpeed(file, across, speed)
+            // Nothing measured is nothing to keep, unless a speed kept before was given up.
+            if (speed.learnt || file.speed(speedDisplay, across) != null) file.put(speedDisplay, across, speed.saved())
         }
         DebugLog.i {
             val frames = result.frames.coerceAtLeast(1)
@@ -772,54 +781,24 @@ object ViewerConnection {
                 (result.halves?.let { (a, b) -> " (halves %.1f and %.1f)".format(Locale.ROOT, a, b) } ?: "") +
                 (if (result.moved == null) "" else if (result.settled) ", from where it settled" else if (result.whole) ", confirmed by its ends" else ", confirmed by its halves") +
                 (if (result.partial) " (up to its last sure frame)" else "") +
-                " over ${result.frames} frames (${result.wide} searched wide), %.2f ms a frame to profile, %.2f to search: $outcome"
-                    .format(Locale.ROOT, profileNanos / 1e6 / frames, result.searchNanos / 1e6 / frames)
+                " over ${result.frames} frames (${result.wide} searched wide), %.2f ms a frame to profile, %.2f to search: %.2f times the typical unit now"
+                    .format(Locale.ROOT, profileNanos / 1e6 / frames, result.searchNanos / 1e6 / frames, speed.share)
         }
         sink?.scrollSpeedChanged()
     }
 
-    /** The other displays than this session's ([Toolkit.DISPLAYS]). */
-    private fun otherDisplays(): List<String> = Toolkit.DISPLAYS.filter { it != speedDisplay }
-
-    /**
-     * The app's speed on this display, down or [across]: its own; for a toolkit whose displays
-     * differ by a steady factor ([Toolkit.displayFactor]) and nothing kept for this display, the
-     * most used other display's profiles copied over by it; else none yet.
-     */
-    private fun loadSpeed(across: Boolean): ScrollSpeed {
-        val file = scrollFile ?: return ScrollSpeed()
-        file.speed(speedDisplay, across)?.let { return ScrollSpeed(it) }
-        val source = otherDisplays().mapNotNull { other ->
-            val factor = Toolkit.displayFactor(toolkit, other, speedDisplay, across) ?: return@mapNotNull null
-            file.speed(other, across)?.let { Triple(other, ScrollSpeed(it), factor) }
-        }.maxByOrNull { it.second.uses }
-        if (source != null) {
-            DebugLog.i { "Viewer: scroll ${if (across) "across" else "down"} starts from ${source.first}'s layouts" }
-            return ScrollSpeed().apply { seed(source.second, source.third) }
-        }
-        return ScrollSpeed()
-    }
-
-    /**
-     * [speed] was learnt on this display: for a toolkit whose displays differ by a steady factor,
-     * the app's speeds kept for its other displays take its profiles again as guesses ([ScrollSpeed.seed]).
-     */
-    private fun shareSpeed(file: ScrollFile, across: Boolean, speed: ScrollSpeed) {
-        for (other in otherDisplays()) {
-            val factor = Toolkit.displayFactor(toolkit, speedDisplay, other, across) ?: continue
-            val kept = file.speed(other, across) ?: continue
-            file.put(other, across, ScrollSpeed(kept).apply { seed(speed, factor) }.saved())
-        }
-    }
+    /** The app's speed on this display, down or [across]: as kept, else none yet. */
+    private fun loadSpeed(across: Boolean) = ScrollSpeed(scrollFile?.speed(speedDisplay, across))
 
     private val OLD_SCROLL_SPEEDS = listOf("scroll-speeds.properties", "scroll-speeds-2.properties")
     /**
      * Framebuffer pixels a drag must be worth (or have moved, for a value) before its measurement
-     * counts, a failure too ([ScrollSpeed.MAX_FAILURES]).
+     * counts, a failure too.
      */
     private const val MIN_MEASURED_TRAVEL = 32f
     /** The toolkit is read at the first touch this long after the viewer opens. */
     private const val TOOLKIT_FIRST_MS = 5_000L
+    private const val TOOLKIT_LOOKS = 3
 
     /**
      * What a wheel notch typically scrolls, in the app's pixels. Measured: a terminal about 45
