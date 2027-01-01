@@ -643,7 +643,9 @@ class FlatpakLauncher(private val context: Context) {
                         continue
                     }
                 }
-                if (triedFallbackFlags && (gpuFailed.get() || code != 0)) {
+                // An error after a long run isn't about the flags.
+                val failedSoon = code != 0 && SystemClock.elapsedRealtime() - attemptStarted < LaunchPlanner.NO_X_DISPLAY_START_MS
+                if (triedFallbackFlags && (gpuFailed.get() || failedSoon)) {
                     // The flags didn't fix it; don't keep them for next time.
                     store.update { it.copy(fallbackElectronFlags = false) }
                     SessionController.log("[flatdroid] the fallback Electron flags didn't help; turned them off again")
@@ -690,7 +692,8 @@ class FlatpakLauncher(private val context: Context) {
             step { helpers.stop() }
             step { endEscaped() }
             // Once nothing of the program's runs any more: what it changed in Alpine.
-            if (alpineBefore != null && checkAlpine && runningSince != null) step {
+            var compared = !checkAlpine || runningSince == null
+            if (alpineBefore != null && !compared) step {
                 val started = SystemClock.elapsedRealtime()
                 val (suspects, changes) = AlpineChanges.compare(rootfs, File(env.paths().l2sDir), alpineBefore.stamps) { alpinePrograms.installedChecksums() }
                 if (changes.size < suspects) SessionController.log("[flatdroid] ${suspects - changes.size} of Alpine's entries changed only their times or are new empty folders; left out")
@@ -699,8 +702,10 @@ class FlatpakLauncher(private val context: Context) {
                     AlpineChanges.keep(context, alpineProgram.name, changes)
                     SessionController.log("[flatdroid] the program changed ${changes.size} of Alpine's files: ${changes.take(5).joinToString()}")
                 }
+                compared = true
             }
-            if (alpineBefore != null) step { AlpineChanges.dropRecord(context) }
+            // Not compared, or the result not written (storage full): the record stays, and is compared before anything runs in Alpine again.
+            if (alpineBefore != null) step { if (compared) AlpineChanges.dropRecord(context) else AlpineChanges.setAsideRecord(context) }
             // proot leaves the private binds' mount points behind in the shared home, where the
             // user sees them (empty .ssh, .bashrc, .config and the rest). Remove the empty ones.
             // A private home gets them too when it shares hidden files (a temporary one goes anyway).

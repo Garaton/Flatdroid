@@ -157,7 +157,7 @@ class SessionProfiler(
             same.mapNotNull { it.cpu }.takeIf { it.isNotEmpty() }?.sum(),
             same.mapNotNull { it.pssKb }.takeIf { it.isNotEmpty() }?.sum(),
         )
-    }.sortedWith(compareByDescending<ProfileGroup> { it.cpu ?: -1f }.thenByDescending { it.pssKb ?: -1L })
+    }.sortedWith(compareByDescending<ProfileGroup> { it.cpu ?: -1f }.thenByDescending { it.pssKb ?: -1L }.thenBy { it.name })
 
     companion object {
         /** The name a hidden proot is shown under. */

@@ -337,6 +337,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
     // ---- Frames
 
     override fun frame(client: Display, frames: FrameDrawer) {
+        // Connected, but without a picture yet: its stand-in has no pixels to draw.
+        if (!client.hasSize) return
         this.client = client
         if (frames !== this.frames) {
             this.frames?.useSurface(null)
@@ -1105,6 +1107,10 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
         context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
+    /** The keyboard uses [connection], perhaps not the last one made ([TextBridge.use]): it is the view's from now on. */
+    private fun used(connection: TextBridge): TextBridge? =
+        bridge?.takeIf { it !== connection && !it.used }?.also { bridge = connection }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_ENTER_ACTION or EditorInfo.IME_ACTION_NONE
@@ -1121,7 +1127,7 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && TextField.isHidden(field.hint, field.purpose)) {
                 outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
-            return TextBridge(this, keys, known, ::editText, bridge) { onLongText?.invoke(it) }.also {
+            return TextBridge(this, keys, known, ::editText, bridge, ::used) { onLongText?.invoke(it) }.also {
                 bridge = it
                 outAttrs.initialSelStart = it.selectionStart
                 outAttrs.initialSelEnd = it.selectionEnd

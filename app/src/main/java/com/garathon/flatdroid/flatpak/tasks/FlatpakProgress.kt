@@ -32,6 +32,11 @@ class FlatpakProgress {
     var finishing = false
         private set
 
+    /** The current step goes on at [percent]. Never [Step.deploying]: Flatpak hasn't got to that. */
+    fun at(percent: Int) {
+        current = current?.copy(percent = percent.coerceIn(0, 99))
+    }
+
     /** Reads one output line; returns true if it was a progress line. */
     fun feed(line: String): Boolean {
         apkStep(line)?.let {

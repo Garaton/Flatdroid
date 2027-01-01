@@ -128,4 +128,15 @@ class FlatpakProgressTest {
             assertFalse(line, FlatpakProgress.isStatus(line))
         }
     }
+
+    @Test
+    fun aStepGoesOnWhileFlatdroidFetchesItsFile() {
+        val progress = FlatpakProgress()
+        progress.feed(" 1.\t\torg.gnome.Platform\t51\ti\tflathub\t< 420.6 MB")
+        progress.feed("Installing 1/3… ████████████████████ 100%  1.4 MB/s  00:00")
+        progress.at(37)
+        assertEquals(FlatpakProgress.Step("Installing", 1, 3, "org.gnome.Platform 51", 37), progress.current)
+        progress.at(100)
+        assertFalse(progress.current!!.deploying)
+    }
 }

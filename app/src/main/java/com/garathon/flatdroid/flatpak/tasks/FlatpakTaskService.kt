@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.StatFs
+import android.system.Os
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.garathon.flatdroid.MainActivity
@@ -52,6 +53,7 @@ import com.garathon.flatdroid.storage.TempHomes
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.DoneNotice
 import com.garathon.flatdroid.util.appScope
+import com.garathon.flatdroid.util.io.httpDownload
 import com.garathon.flatdroid.util.startDataSyncForeground
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import kotlinx.coroutines.CancellationException
@@ -954,11 +956,12 @@ class FlatpakTaskService : Service() {
         flatpakRan = true
         FlatpakTasks.newCommand(phase)
         FlatpakTasks.log("$ ${command.joinToString(" ")}", status = false)
+        var attempt = command
         val result = try {
             againOnNetworkChange {
                 gated { pausedMillis, onStarted ->
-                    env.run(command, timeoutSeconds = TIMEOUT_SECONDS, pausedMillis = pausedMillis, onStarted = onStarted, onLine = FlatpakTasks::output)
-                }
+                    env.run(attempt, timeoutSeconds = TIMEOUT_SECONDS, pausedMillis = pausedMillis, onStarted = onStarted, onLine = FlatpakTasks::output)
+                }.also { if (FlatpakCommands.lostBundle(it.output)) attempt = FlatpakCommands.withoutBundles(command) }
             }
         } catch (e: RunInterruptedException) {
             if (e.killed) killed = true
@@ -994,24 +997,69 @@ class FlatpakTaskService : Service() {
      * on the connection itself, the change being told just after. It runs again once there is a
      * network, behind the gate as before: on mobile data it asks or waits as the setting says. What
      * was downloaded stays in Flatpak's repository (apk's cache), so it goes on from there.
-     * [NETWORK_TRIES] at most; tasks that don't download run once.
+     * [NETWORK_TRIES] times in a row at most when nothing came, [DOWNLOAD_TRIES] when some did, with
+     * longer pauses; tasks that don't download run once. The file the connection broke over is fetched
+     * by itself first ([fetchAlone]).
      */
     private fun againOnNetworkChange(attempt: () -> ProcessResult): ProcessResult {
-        var tries = 1
+        var tries = 0
+        var empty = 0
+        val fetched = HashSet<RepoFile>()
         while (true) {
             val gate = gate
             val before = gate?.changes()
             val result = attempt()
-            if (gate == null || result.timedOut || result.exitCode == 0 || tries >= NETWORK_TRIES) return result
+            tries++
+            empty = if ((FlatpakTasks.ui.value.step?.percent ?: 0) > 0) 0 else empty + 1
+            if (gate == null || result.timedOut || result.exitCode == 0 || empty >= NETWORK_TRIES || tries >= DOWNLOAD_TRIES) return result
             if (gate.changes() == before) {
                 if (!CONNECTION_ERROR.containsMatchIn(result.output)) return result
-                Thread.sleep(NETWORK_SETTLE_MS)
+                Thread.sleep(NETWORK_SETTLE_MS * tries)
             }
             if (!gate.awaitNetwork(NETWORK_WAIT_MS)) return result
             // The new network's DNS reaches Alpine's resolv.conf from its own callback.
             Thread.sleep(NETWORK_SETTLE_MS)
-            tries++
+            // Another whole file each time, so these tries come to an end by themselves.
+            RepoFile.lost(result.output)?.let { if (it !in fetched && fetchAlone(it, gate)) { fetched += it; tries = 0 } }
             FlatpakTasks.log(getString(R.string.task_log_network_retry))
+        }
+    }
+
+    /**
+     * Fetches [file] into Flatpak's repository, going on where a broken connection stopped, for as
+     * long as something comes; whether it is there now. What came stays for the task's next start.
+     */
+    private fun fetchAlone(file: RepoFile, gate: MeteredGate): Boolean {
+        val env = AlpineEnvironment.get(applicationContext)
+        val dir = File(env.cacheDir, RepoFile.CACHE_DIR)
+        val packed = File(dir, file.checksum)
+        val part = File(packed.path + ".part")
+        dir.listFiles()?.forEach { if (it != part && it != packed) it.delete() }
+        FlatpakTasks.log(getString(R.string.task_log_large_file), status = false)
+        var stuck = 0
+        while (!packed.isFile) {
+            val had = part.length()
+            try {
+                gate.await()
+                httpDownload(file.url, packed, RepoFile.MAX_BYTES) { done, total ->
+                    gate.await()
+                    FlatpakTasks.stepProgress(if (total > 0) done.toFloat() / total else 0f)
+                }
+            } catch (e: IOException) {
+                DebugLog.i { "Large file: $e" }
+                stuck = if (part.length() > had) 0 else stuck + 1
+                if (stuck >= NETWORK_TRIES || !gate.awaitNetwork(NETWORK_WAIT_MS)) return false
+                Thread.sleep(NETWORK_SETTLE_MS * (stuck + 1))
+            }
+        }
+        return try {
+            file.unpack(packed, File(env.flatpakDir, "repo")) { unpacked, mode -> Os.chmod(unpacked.path, mode) }
+        } catch (e: IOException) {
+            // Flatpak downloads it as before.
+            DebugLog.i { "Large file: $e" }
+            false
+        } finally {
+            packed.delete()
         }
     }
 
@@ -1145,6 +1193,7 @@ class FlatpakTaskService : Service() {
         /** A command that failed on the connection, as Flatpak (libostree, libcurl) reports it: `While fetching <URL>: [6] Could not resolve hostname`. */
         private val CONNECTION_ERROR = Regex("While fetching \\S+: \\[\\d+]")
         private const val NETWORK_TRIES = 3
+        private const val DOWNLOAD_TRIES = 10
         /** For the next network's callbacks to come. */
         private const val NETWORK_SETTLE_MS = 2_000L
         private const val NETWORK_WAIT_MS = 60_000L

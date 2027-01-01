@@ -75,7 +75,10 @@ class FlatdroidApplication : Application() {
         val killed = LeftoverProcesses.kill()
         if (killed > 0) DebugLog.i { "Ended $killed processes left by an earlier run" }
         // An Alpine program ran when the earlier run ended: what it changed, compared now that it is gone.
-        if (AlpineChanges.setAsideRecord(this)) appScope.launch(Dispatchers.IO) { AlpineEnvironment.get(this@FlatdroidApplication).checkLeftoverAlpine() }
+        if (AlpineChanges.setAsideRecord(this)) appScope.launch(Dispatchers.IO) {
+            // One that fails here is tried again, and refused, before anything runs in Alpine.
+            runCatching { AlpineEnvironment.get(this@FlatdroidApplication).checkLeftoverAlpine() }.onFailure { DebugLog.w { "Alpine not compared: $it" } }
+        }
         // The caches of apps that ran when the earlier run ended, back where Android may clear them.
         try {
             AppData.runningCache(this).putBackAll()

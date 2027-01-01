@@ -165,6 +165,8 @@ class GuestFilesTest {
         for (line in listOf("utmp-helper=none", "osc52=disabled", "launch=/bin/true", "command=/bin/true", "spawn-terminal=none")) assertTrue(line, line in ini)
         // With the clipboard shared, the app may copy to it, never read it.
         assertTrue("osc52=copy-enabled" in GuestFiles.footIni("x", clipboard = true).lines())
+        // The viewer's Paste key.
+        assertTrue(GuestFiles.footIni("x", clipboard = true).lines().any { it.startsWith("clipboard-paste=") && "Shift+Insert" in it })
         val fonts = GuestFiles.terminalFonts("/run/flatdroid/android-fonts")
         assertTrue("<dir>/run/flatdroid/android-fonts</dir>" in fonts)
         assertTrue("<family>Droid Sans Mono</family>" in fonts)

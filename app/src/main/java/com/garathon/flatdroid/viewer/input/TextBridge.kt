@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.viewer.input
 
+import android.os.Build
 import android.os.SystemClock
 import android.text.Editable
 import android.text.Selection
@@ -7,7 +8,9 @@ import android.text.SpannableStringBuilder
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
+import androidx.annotation.RequiresApi
 import com.garathon.flatdroid.util.debug.DebugLog
 import java.text.BreakIterator
 import kotlin.math.max
@@ -38,6 +41,8 @@ class TextBridge(
      * it started the keyboard over itself, this one goes on from its copy.
      */
     previous: TextBridge? = null,
+    /** The keyboard uses this connection now ([use]). Returns the one the view had in its place, if the keyboard never used that. */
+    private val onUse: (TextBridge) -> TextBridge? = { null },
     /** Text longer than [MAX_TYPED] committed at once (a keyboard pasting) that would go as keys: not typed. */
     private val longText: (String) -> Unit = {},
 ) : BaseInputConnection(view, true) {
@@ -103,7 +108,7 @@ class TextBridge(
      * app, which hasn't told yet where its cursor went), the copy is empty, so the keyboard offers
      * nothing for a place that may be wrong, and no word is taken up.
      */
-    private val sync: FieldSync = if (goesOn && previous != null) previous.sync else FieldSync()
+    private var sync: FieldSync = if (goesOn && previous != null) previous.sync else FieldSync()
     /** What the app showed before the edit just sent, and what its deletion leaves before the text that replaces it ([send]). */
     private var from: FieldSync.State? = null
     private var between: FieldSync.State? = null
@@ -161,6 +166,56 @@ class TextBridge(
             // The connection before this one knows better than the app's last report, which can be from before what was typed since.
             show(if (goesOn && previous != null) previous.copied() else field)
         }
+    }
+
+    /** The keyboard has read or edited the copy of this connection. */
+    var used = false
+        private set
+
+    /**
+     * Before anything the keyboard does here. When the user switches keyboards, Android makes several connections in
+     * a row and may give the new keyboard one that isn't the last, while the view tells the last of taps, keys
+     * and the app's reports. The one the keyboard uses takes that one's place, and goes on from what it was told.
+     */
+    private fun use() {
+        if (used) return
+        used = true
+        val other = onUse(this) ?: return
+        DebugLog.i { "Text field: the keyboard uses an earlier connection than the last" }
+        for (waiting in listOf(other.stayed, other.askAgain, other.askNewLine)) view.removeCallbacks(waiting)
+        sync = other.sync
+        told = other.told
+        textKnown = other.textKnown
+        distrusted = other.distrusted
+        skipsDeletions = other.skipsDeletions
+        countsComposing = other.countsComposing
+        tapped = other.tapped
+        entered = other.entered
+        linesAbove.clear()
+        linesAbove.addAll(other.linesAbove)
+        // Nothing is being composed in either: no keyboard has used them.
+        mirror.replace(0, mirror.length, other.mirror.toString())
+        Selection.setSelection(mirror, Selection.getSelectionStart(other.mirror).coerceIn(0, mirror.length), Selection.getSelectionEnd(other.mirror).coerceIn(0, mirror.length))
+        if (sync.unsure && sync.asked) view.postDelayed(stayed, FieldSync.STAYED_MS)
+        if (onNewLine) keyedOnNewLine()
+        // Not where it would start the keyboard over, in the middle of its call.
+        if (waiting == quiet) report()
+    }
+
+    override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
+        use()
+        return super.getTextBeforeCursor(length, flags)
+    }
+
+    override fun getTextAfterCursor(length: Int, flags: Int): CharSequence? {
+        use()
+        return super.getTextAfterCursor(length, flags)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+        use()
+        return super.getSurroundingText(beforeLength, afterLength, flags)
     }
 
     /** What the copy says the app's field holds. */
@@ -314,6 +369,7 @@ class TextBridge(
     }
 
     override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+        use()
         // Pasted onto a new line, it goes as text: the app has long taken the Enter.
         if (!textKnown || onNewLine && text.length <= MAX_TYPED && text.toString() != "\n") {
             // Typed, it would take minutes, as in [KeyInput].
@@ -348,6 +404,7 @@ class TextBridge(
     }
 
     override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
+        use()
         if (!textKnown || onNewLine) return byKeys { super.setComposingText(text, newCursorPosition) }
         val (before, after) = takeUpEdit()
         send(before, after, preedit = text.toString())
@@ -382,6 +439,7 @@ class TextBridge(
      * the cursor, with nothing selected: the app can delete only around its cursor.
      */
     override fun setComposingRegion(start: Int, end: Int): Boolean {
+        use()
         // Past the copy's end: the keyboard hasn't seen the copy start over yet (after its own
         // Enter, it marked its word where the line before would have put it). Finishing what is
         // composed there would type it twice, once here and once by the keyboard's next commit.
@@ -416,6 +474,7 @@ class TextBridge(
     }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+        use()
         if (!textKnown || onNewLine) return deleteByKeys(beforeLength, afterLength)
         // As Android counts: around the selection and the composing text together.
         var a = min(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror))
@@ -469,6 +528,7 @@ class TextBridge(
 
     /** As [deleteSurroundingText], counted in whole characters (Android's own does it on the copy alone). */
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+        use()
         var a = min(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror))
         var b = max(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror))
         if (composingStart() >= 0) {
@@ -494,6 +554,7 @@ class TextBridge(
      * may take later than the edit sent after them.
      */
     override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+        use()
         val from = min(start, end).coerceIn(0, mirror.length)
         val to = max(start, end).coerceIn(0, mirror.length)
         beginBatchEdit()
@@ -517,6 +578,7 @@ class TextBridge(
      * range is then selected from its start, Shift held.
      */
     override fun setSelection(start: Int, end: Int): Boolean {
+        use()
         finishComposing()
         val target = (if (start == end) end else start).coerceIn(0, mirror.length)
         val selStart = min(Selection.getSelectionStart(mirror), Selection.getSelectionEnd(mirror))

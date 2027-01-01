@@ -16,9 +16,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /**
@@ -87,24 +89,27 @@ fun LogText(text: String, scroll: ScrollState, modifier: Modifier = Modifier) {
 
 /**
  * Keeps [scroll] at the end of a log as it grows, until the reader scrolls up to read something:
- * the log follows again once they are back at the end. Opens at the end.
+ * the log follows again once they are back at the end, or nearly. Opens at the end.
  */
 @Composable
 fun FollowEnd(scroll: ScrollState) {
-    LaunchedEffect(scroll) {
+    val slack = with(LocalDensity.current) { END_SLACK.roundToPx() }
+    LaunchedEffect(scroll, slack) {
         var following = true
-        // Judged when a scroll ends, not as the text grows: new lines make the view "not at the end" until it follows.
+        // Only moves tell, against the end as it is then: a log that grows under a finger resting at its end is still followed.
         launch {
-            snapshotFlow { scroll.isScrollInProgress }.collect { moving ->
-                if (!moving) following = scroll.value >= scroll.maxValue - END_SLACK_PX
-            }
+            snapshotFlow { scroll.value }.collect { value -> if (scroll.isScrollInProgress) following = value >= scroll.maxValue - slack }
         }
-        // The end as laid out: new text changes it a frame after it arrives.
-        snapshotFlow { scroll.maxValue }.collect { end -> if (following) scroll.scrollTo(end) }
+        // The end as laid out: new text changes it a frame after it arrives. Never against the reader's own
+        // scroll: that one wins, and its CancellationException would end the following for good.
+        snapshotFlow { scroll.maxValue to scroll.isScrollInProgress }.collect { (end, moving) ->
+            if (following && !moving && scroll.value != end) scroll.scrollTo(end)
+        }
     }
 }
 
-private const val END_SLACK_PX = 8
+/** How near the end a scroll must stop to follow it again: about three lines, as the log goes on while the finger moves. */
+private val END_SLACK = 48.dp
 
 /**
  * How many characters at the start of [shown], whole lines, [text] no longer has, when the rest of

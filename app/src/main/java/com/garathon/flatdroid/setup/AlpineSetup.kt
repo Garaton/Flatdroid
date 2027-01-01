@@ -326,7 +326,7 @@ class AlpineSetup(
          * [CURSORS]): still in an older Alpine's world under their own name, and still Flatdroid's there, not the user's
          * ([com.garathon.flatdroid.alpine.programs.AlpinePrograms.FLATDROID_PACKAGES]).
          */
-        val FORMER_PACKAGES = listOf("wayvnc", CURSORS)
+        val FORMER_PACKAGES = listOf("wayvnc", CURSORS, "tigervnc", "openbox")
 
         /** What the packages must have left in the rootfs (relative to it): the programs setup's later steps and every launch run. */
         val PACKAGE_FILES = listOf(

@@ -23,6 +23,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.garathon.flatdroid.R
 import com.garathon.flatdroid.proot.ProotRunner
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +49,8 @@ fun ProfilerOverlay(view: ProfilerView, counts: () -> Pair<Int, Int>, modifier: 
     if (view == ProfilerView.OFF) return
     var rates by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var profile by remember { mutableStateOf<Profile?>(null) }
-    LaunchedEffect(view) {
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(view, owner) {
         val profiler = if (view == ProfilerView.GROUPS) {
             val uid = Process.myUid()
             val files = ProcFiles()
@@ -57,22 +61,25 @@ fun ProfilerOverlay(view: ProfilerView, counts: () -> Pair<Int, Int>, modifier: 
             )
         } else null
         if (profiler == null) profile = null
-        counts() // From now on.
-        var since = SystemClock.elapsedRealtime()
-        var second = 0
-        while (isActive) {
-            profiler?.let { p ->
-                val proots = ProotRunner.running().mapNotNull { proot -> proot.pid?.let { it to proot.runsApp } }.toMap()
-                val full = second % FULL_EVERY == 0
-                profile = withContext(Dispatchers.IO) { p.sample(proots, full, SystemClock.elapsedRealtimeNanos()) }
+        // Nothing is read while the viewer is hidden.
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            counts() // From now on.
+            var since = SystemClock.elapsedRealtime()
+            var second = 0
+            while (isActive) {
+                profiler?.let { p ->
+                    val proots = ProotRunner.running().mapNotNull { proot -> proot.pid?.let { it to proot.runsApp } }.toMap()
+                    val full = second % FULL_EVERY == 0
+                    profile = withContext(Dispatchers.IO) { p.sample(proots, full, SystemClock.elapsedRealtimeNanos()) }
+                }
+                second++
+                delay(1_000)
+                val now = SystemClock.elapsedRealtime()
+                val (updates, shown) = counts()
+                val elapsed = (now - since).coerceAtLeast(1)
+                rates = (updates * 1000f / elapsed).roundToInt() to (shown * 1000f / elapsed).roundToInt()
+                since = now
             }
-            second++
-            delay(1_000)
-            val now = SystemClock.elapsedRealtime()
-            val (updates, shown) = counts()
-            val elapsed = (now - since).coerceAtLeast(1)
-            rates = (updates * 1000f / elapsed).roundToInt() to (shown * 1000f / elapsed).roundToInt()
-            since = now
         }
     }
     val style = TextStyle(color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 12.sp)

@@ -108,7 +108,7 @@ class SetupService : Service() {
                 SavedSizes.changedAll(applicationContext)
                 SetupController.end()
                 val ui = SetupController.state.value
-                if (!resetOnly && ui.isComplete) refreshCatalogAfterSetup()
+                if (!resetOnly && ui.isComplete) withContext(Dispatchers.Main) { refreshCatalogAfterSetup() }
                 if (!resetOnly && (ui.isComplete || ui.failed != null)) {
                     val title = getString(if (ui.isComplete) R.string.setup_notification_done else R.string.setup_notification_failed)
                     DoneNotice.post(applicationContext, DoneNotice.SETUP_ID, title, ui.error, failed = !ui.isComplete)

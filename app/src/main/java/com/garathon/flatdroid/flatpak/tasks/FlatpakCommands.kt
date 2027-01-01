@@ -105,6 +105,20 @@ object FlatpakCommands {
         "sh",
     ) + paths.map { require(it.startsWith("${FlatpakInstallation.ALPINE_PATH}/") && "/../" !in "$it/") { "Not in the installation: $it" }; it }
 
+    private val LOST_BUNDLE = Regex("While fetching \\S+/deltas/\\S+: \\[\\d+]")
+
+    /** Whether a failed command's [output] says that the connection broke over a bundle of files (a static delta's part, up to 32 MB). */
+    fun lostBundle(output: String): Boolean = LOST_BUNDLE.containsMatchIn(output)
+
+    /**
+     * An install or update [command] that downloads file by file: OSTree starts a bundle from zero
+     * after a break, but keeps each file it has, and [RepoFile] goes on with a large one.
+     */
+    fun withoutBundles(command: List<String>): List<String> {
+        val at = command.indexOfFirst { it == "install" || it == "update" }
+        return if (at < 0) command else command.take(at + 1) + "--no-static-deltas" + command.drop(at + 1)
+    }
+
     /** Removes runtimes and extensions no installed app uses any more. */
     val uninstallUnused = listOf(FLATPAK, "--user", "uninstall", "-y", "--unused")
 

@@ -86,7 +86,8 @@ object GuestFiles {
      * command, no utmp helper runs, and no key opens another terminal (it would be a shell among the
      * helpers). The app may set the clipboard by escape sequence only when it shares the
      * [clipboard], and never read it. Android's monospace font with Android's others as fallbacks
-     * ([terminalFonts]); [title] is the window's until the app sets its own.
+     * ([terminalFonts]); [title] is the window's until the app sets its own. The keys an Android keyboard's Copy
+     * and Paste press ([com.garathon.flatdroid.viewer.input.Keysyms.PASTE]) work on the clipboard: foot's own Shift+Insert pastes the primary selection, which is off here.
      */
     fun footIni(title: String, clipboard: Boolean, fontSize: Int = TERMINAL_FONT_SIZE): String = """
         |[main]
@@ -109,6 +110,9 @@ object GuestFiles {
         |[key-bindings]
         |spawn-terminal=none
         |show-urls-launch=none
+        |clipboard-copy=Control+Shift+c Control+Insert XF86Copy
+        |clipboard-paste=Control+Shift+v Shift+Insert XF86Paste
+        |primary-paste=none
         |""".trimMargin()
 
     /** The terminal's font size in points, scaled by the output's scale (the app's Interface size). */

@@ -1,7 +1,6 @@
 package com.garathon.flatdroid.ui.home
 
 import android.content.res.Configuration
-import androidx.compose.animation.Animatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -48,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -330,11 +331,13 @@ private fun AppRow(
     onLaunch: () -> Unit, onSettings: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val background = remember(app.id, fadeFromHighlight) { Animatable(if (fadeFromHighlight) colors.secondaryContainer else colors.surface) }
-    val fade = motion(tween<androidx.compose.ui.graphics.Color>(ROW_FADE_MILLIS))
-    LaunchedEffect(app.id, fadeFromHighlight) { if (fadeFromHighlight) background.animateTo(colors.surface, fade) }
+    // A share, not a color: the colors are the theme's at each draw (Android's dark mode changes them in place).
+    val highlight = remember(app.id, fadeFromHighlight) { Animatable(if (fadeFromHighlight) 1f else 0f) }
+    val fade = motion(tween<Float>(ROW_FADE_MILLIS))
+    LaunchedEffect(app.id, fadeFromHighlight) { if (fadeFromHighlight) highlight.animateTo(0f, fade) }
     Row(
-        modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT).background(background.value).clickable(enabled = enabled, onClick = onLaunch)
+        modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT)
+            .drawBehind { drawRect(lerp(colors.surface, colors.secondaryContainer, highlight.value)) }.clickable(enabled = enabled, onClick = onLaunch)
             .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

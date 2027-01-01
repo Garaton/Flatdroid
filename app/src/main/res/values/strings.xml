@@ -431,6 +431,7 @@
     <string name="task_log_baselines_at_launch">Baselines not recorded yet are recorded when each app next starts.</string>
     <string name="task_log_retrying">Trying again after the repair</string>
     <string name="task_log_network_retry">The network changed: trying again</string>
+    <string name="task_log_large_file">Going on with the file the connection broke on</string>
     <plurals name="task_log_removed_broken">
         <item quantity="one">(removed %1$d file whose content was gone)</item>
         <item quantity="other">(removed %1$d files whose content was gone)</item>
@@ -850,6 +851,8 @@
     <string name="storage_no_app_settings">No app has settings or app data.</string>
     <string name="storage_no_apps_in_zip">The zip has no app folders (named by app ID).</string>
     <string name="storage_no_settings_in_zip">The zip has none of an app\'s settings folders (.config, .local, .pki, .var/app/%1$s).</string>
+    <string name="alpine_changes_unknown">(what changed isn\'t known)</string>
+    <string name="alpine_changes_program_unknown">an Alpine app</string>
     <plurals name="storage_imported_all_homes">
         <item quantity="one">Replaced the home of %1$d app</item>
         <item quantity="other">Replaced the homes of %1$d apps</item>

@@ -288,6 +288,8 @@ object FlatpakTasks {
         SessionController.dismissMessage()
         var started = false
         _ui.update {
+            // Run again when another thread changed the state meanwhile: only the last try counts.
+            started = false
             if (it.running != null) it else {
                 started = true
                 it.copy(running = task, step = null, finishing = false, phase = null, status = null, progress = null, finished = null, cancelling = false, meteredWait = null)
@@ -315,6 +317,12 @@ object FlatpakTasks {
 
     /** The running task's progress, 0 to 1; null when it can't say. */
     internal fun progress(fraction: Float?) = _ui.update { it.copy(progress = fraction?.coerceIn(0f, 1f)) }
+
+    /** How far the step still showing is, from Flatdroid's own part of its download ([RepoFile]); to the user it is the same install. */
+    internal fun stepProgress(fraction: Float) {
+        progress.at((fraction * 100).toInt())
+        _ui.update { it.copy(step = progress.current) }
+    }
 
     internal fun cancelling(phase: String) = _ui.update { it.copy(phase = phase, cancelling = true, meteredWait = null) }
 

@@ -3,7 +3,9 @@ package com.garathon.flatdroid.util.image
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ColorSpace
 import android.graphics.RectF
+import android.os.Build
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import com.caverock.androidsvg.SVG
@@ -50,6 +52,8 @@ object ImageDecode {
         val options = BitmapFactory.Options().apply {
             inSampleSize = plan.sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            // Only the pixels are handed on, and read as sRGB.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
             if (scaling != null) {
                 inScaled = true
                 inDensity = scaling.first

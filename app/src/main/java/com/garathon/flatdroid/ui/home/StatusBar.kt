@@ -2,6 +2,7 @@ package com.garathon.flatdroid.ui.home
 
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,7 +123,10 @@ fun StatusBar(
                 }
             }
         }
-        if (manage && (task.queue.isNotEmpty() || failures.isNotEmpty())) {
+        // Emptied while it was open: the next waiting task or failure doesn't open it by itself.
+        val listed = task.queue.isNotEmpty() || failures.isNotEmpty()
+        LaunchedEffect(listed) { if (!listed) manage = false }
+        if (manage && listed) {
             val both = task.queue.isNotEmpty() && failures.isNotEmpty()
             FlatdroidAlertDialog(
                 onDismissRequest = { manage = false },

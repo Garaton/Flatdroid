@@ -225,18 +225,26 @@ object AlpineChanges {
     /**
      * Compares Alpine with the record of a program whose session never ended here ([setAsideRecord]),
      * once its processes are gone, and keeps the changes as after any session. Done at start and
-     * before anything runs in Alpine, whichever comes first; the other waits for it.
+     * before anything runs in Alpine, whichever comes first; the other waits for it. Throws, and
+     * leaves the record, when the comparison or writing its result fails, so nothing runs in
+     * Alpine unchecked; a record that can't be read counts as changes.
      */
     fun checkLeftover(context: Context, rootfs: File, l2sDir: File, installed: () -> Map<String, String>) {
         synchronized(leftoverLock) {
             val file = earlierRecord(context).takeIf { it.isFile } ?: return
-            try {
-                val (program, before) = DataInputStream(BufferedInputStream(file.inputStream())).use(::readRecord)
+            val record = try {
+                DataInputStream(BufferedInputStream(file.inputStream())).use(::readRecord)
+            } catch (e: IOException) {
+                DebugLog.w { "The record before an Alpine program couldn't be read: $e" }
+                null
+            }
+            if (record == null) {
+                keep(context, context.getString(R.string.alpine_changes_program_unknown), listOf(context.getString(R.string.alpine_changes_unknown)))
+            } else {
+                val (program, before) = record
                 val (suspects, changes) = compare(rootfs, l2sDir, before, installed)
                 DebugLog.i { "Alpine compared after $program, whose session an ended run left: $suspects suspects, ${changes.size} changes" }
                 if (changes.isNotEmpty()) keep(context, program, changes)
-            } catch (e: IOException) {
-                DebugLog.w { "The record before an Alpine program couldn't be read: $e" }
             }
             file.delete()
         }

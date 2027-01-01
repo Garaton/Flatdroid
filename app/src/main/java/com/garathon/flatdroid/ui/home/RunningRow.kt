@@ -1,6 +1,6 @@
 package com.garathon.flatdroid.ui.home
 
-import androidx.compose.animation.Animatable
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,10 +76,11 @@ fun RunningRow(
         ExternalViewerDialog(state, onDismiss = { viewerInfo = false })
     }
     val colors = MaterialTheme.colorScheme
-    val background = remember { Animatable(if (fromRow) colors.surface else colors.secondaryContainer) }
-    val fade = motion(tween<androidx.compose.ui.graphics.Color>(300))
-    LaunchedEffect(Unit) { if (fromRow) background.animateTo(colors.secondaryContainer, fade) }
-    Column(modifier.fillMaxWidth().background(background.value)) {
+    // As a list row's: a share of the highlight, the colors the theme's at each draw.
+    val highlight = remember { Animatable(if (fromRow) 0f else 1f) }
+    val fade = motion(tween<Float>(300))
+    LaunchedEffect(Unit) { if (fromRow) highlight.animateTo(1f, fade) }
+    Column(modifier.fillMaxWidth().drawBehind { drawRect(lerp(colors.surface, colors.secondaryContainer, highlight.value)) }) {
         Row(
             Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

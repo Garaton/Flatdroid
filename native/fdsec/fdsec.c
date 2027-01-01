@@ -404,7 +404,8 @@ static int write_whole(const char *file, const char *text, unsigned long n)
 	long written = sys3(__NR_write, fd, text, n);
 	sys3(__NR_close, fd, 0, 0);
 	if (written != (long)n) return -1;
-	return sys6(__NR_renameat2, AT_FDCWD, (long)partial, AT_FDCWD, (long)file, 0, 0) == 0 ? 0 : -1;
+	/* Not renameat2, which kernels before 3.15 lack. */
+	return sys6(__NR_renameat, AT_FDCWD, (long)partial, AT_FDCWD, (long)file, 0, 0) == 0 ? 0 : -1;
 }
 
 static __attribute__((noreturn)) void tty_failed(const char *what, const char *path)
