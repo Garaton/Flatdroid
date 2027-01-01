@@ -173,6 +173,34 @@ object ScrollMeter {
         return area.flat(before) || area.flat(after)
     }
 
+    /** The part of a frame that scrolls: its rows (or columns) from [top] until [bottom], in [bands]. */
+    class Part(val top: Int, val bottom: Int, val bands: BooleanArray) {
+        /** Both parts, and what lies between them. */
+        fun with(other: Part) = Part(minOf(top, other.top), maxOf(bottom, other.bottom), BooleanArray(BANDS) { bands[it] || other.bands[it] })
+
+        /** [other] lies within it. */
+        fun holds(other: Part): Boolean = top <= other.top && bottom >= other.bottom && (0 until BANDS).all { bands[it] || !other.bands[it] }
+    }
+
+    /** The part that changed from [before] to [after]. */
+    fun part(before: IntArray, after: IntArray, rows: Int): Part = Area.of(before, after, rows).let { Part(it.top, it.bottom, it.bands) }
+
+    /**
+     * How much of [part] stayed as it was from [before] to [after], of what a move by [move] ([shift]'s)
+     * would have changed: near 0 for a whole frame, and a large share for one drawn only in part yet.
+     */
+    fun stayed(before: IntArray, after: IntArray, rows: Int, move: Int, part: Part): Float {
+        var stayed = 0
+        var moving = 0
+        for (y in maxOf(part.top, part.top + move) until minOf(part.bottom, rows + minOf(move, 0))) for (band in 0 until BANDS) if (part.bands[band]) {
+            val at = y * BANDS + band
+            if (before[at - move * BANDS] == before[at]) continue
+            moving++
+            if (after[at] == before[at]) stayed++
+        }
+        return if (moving == 0) 0f else stayed.toFloat() / moving
+    }
+
     /**
      * How many rows (or columns) the content moved from [before] to [after] (profiles of [rows]
      * lines): up (or left) when [up] (scrolled down or right), by [min] to [max] lines. Null when a
@@ -336,12 +364,22 @@ object ScrollMeter {
         companion object {
             /** The area of [before] and [after] ([rows] lines), the bands in [out] left out. */
             fun of(before: IntArray, after: IntArray, rows: Int, out: List<Int> = emptyList()): Area {
-                fun same(y: Int) = (0 until BANDS).all { it in out || before[y * BANDS + it] == after[y * BANDS + it] }
+                // Plain loops: every frame of a drag is read through here.
+                val compared = BooleanArray(BANDS) { it !in out }
+                fun same(y: Int): Boolean {
+                    val at = y * BANDS
+                    for (band in 0 until BANDS) if (before[at + band] != after[at + band] && compared[band]) return false
+                    return true
+                }
                 var top = 0
                 while (top < rows && same(top)) top++
                 var bottom = rows
                 while (bottom > top && same(bottom - 1)) bottom--
-                val bands = BooleanArray(BANDS) { band -> band !in out && (top until bottom).any { before[it * BANDS + band] != after[it * BANDS + band] } }
+                fun changed(band: Int): Boolean {
+                    for (at in top * BANDS + band until bottom * BANDS step BANDS) if (before[at] != after[at]) return true
+                    return false
+                }
+                val bands = BooleanArray(BANDS) { compared[it] && changed(it) }
                 return Area(before, after, rows, top, bottom, bands)
             }
 

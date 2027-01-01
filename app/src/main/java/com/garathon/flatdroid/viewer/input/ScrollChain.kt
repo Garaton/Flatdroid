@@ -9,6 +9,8 @@ import kotlin.math.roundToInt
  * the one the frames before it predict, and among every plausible move only when nothing lines up
  * there. A frame that lines up with nothing (the content changed otherwise, a frame read halfway)
  * is passed over, and the next is compared with the last good one, up to [MAX_MISSED] in a row.
+ * So is a frame drawn only in part yet ([torn]): an app may send one move in two pieces, each of which
+ * lines up by itself and would count the move again.
  * Moves stay small from frame to frame, so a drag or fling of any length is measured, where one
  * comparison over the whole drag can only measure what stays on screen.
  *
@@ -83,6 +85,8 @@ class ScrollChain(
         private set
     private var changes = 0
     private var moved = 0
+    /** The part of the frame that moved so far, in any of its good frames. */
+    private var part: ScrollMeter.Part? = null
     /** The last good frame's move a frame (frames passed over count). */
     private var step = 0
     private var missed = 0
@@ -142,7 +146,16 @@ class ScrollChain(
             return profile
         }
         val t0 = System.nanoTime()
-        val found = find(profile)
+        var found = find(profile)
+        if (found != null) {
+            val now = ScrollMeter.part(last, profile, lines)
+            val all = part?.with(now) ?: now
+            if (torn(last, profile, found, all)) found = null
+            else {
+                if (part?.holds(now) == false) fromBefore(profile, all)?.let { found = it }
+                part = all
+            }
+        }
         searchNanos += System.nanoTime() - t0
         if (found == null) {
             // Something drawn over content that stayed (a tooltip, a lit link): no move.
@@ -172,6 +185,29 @@ class ScrollChain(
         return old?.takeIf { it !== baseline }
     }
 
+    /** From [from] to [to], [move] lines on, much of [all] stayed: [to] is drawn only in part yet. */
+    private fun torn(from: IntArray, to: IntArray, move: Int, all: ScrollMeter.Part): Boolean =
+        ScrollMeter.stayed(from, to, lines, if (notches > 0) -move else move, all) > TORN
+
+    /**
+     * More of the frame scrolls ([all]) than was known when [last] was taken for a whole frame: when
+     * it was drawn only in part, its move is taken back, and [profile]'s from the frame before it is
+     * returned. Null when it was whole, or when [profile] doesn't line up with that frame either.
+     */
+    private fun fromBefore(profile: IntArray, all: ScrollMeter.Part): Int? {
+        val from = before ?: return null
+        val lastMove = moved - moveCounts[moveCounts.lastIndex - 1]
+        if (!torn(from, last, lastMove, all)) return null
+        val most = minOf((lines * MAX_STEP).toInt().toFloat(), abs(notches) * perNotch - (moved - lastMove)).toInt()
+        val move = ScrollMeter.shift(from, profile, lines, notches > 0, 1, maxOf(1, most), fit = true)?.let(::abs) ?: return null
+        if (torn(from, profile, move, all)) return null
+        moved -= lastMove
+        moveTimes.removeAt(moveTimes.lastIndex)
+        moveCounts.removeAt(moveCounts.lastIndex)
+        last = from
+        return move
+    }
+
     /** [profile] is the newest frame, not lined up: the one it replaces is returned. */
     private fun newest(profile: IntArray): IntArray? {
         val old = newest
@@ -186,7 +222,8 @@ class ScrollChain(
         val widest = minOf((lines * MAX_STEP).toInt(), if (reach >= Int.MAX_VALUE) Int.MAX_VALUE else maxOf(1, reach.toInt()))
         if (step > 0) {
             val predicted = step * (missed + 1)
-            val min = maxOf(1, predicted / 2 - SLACK)
+            // From one frame's move on: frames passed over as drawn only in part may hold no move of their own.
+            val min = maxOf(1, step / 2 - SLACK)
             val max = minOf(widest, predicted * 2 + SLACK)
             val near = ScrollMeter.shift(last, profile, lines, up, min, max, fit = true)?.let(::abs)
             // At an end of the range, the best may lie beyond it.
@@ -357,6 +394,8 @@ class ScrollChain(
         const val MAX_STEP = 0.3f
         /** Frames in a row that may line up with nothing before the drag gives no value. */
         const val MAX_MISSED = 3
+        /** A frame is drawn only in part when more than this share of what scrolls stayed ([torn]). */
+        private const val TORN = 0.15f
         /** Lines around the predicted move (half to twice it) also searched. */
         private const val SLACK = 2
         /** The first frame against the last is searched this many lines, and a 1/[CONFIRM_SHARE] of the sum, either side of it (rounding adds up over frames). */

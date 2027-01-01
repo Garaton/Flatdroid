@@ -145,6 +145,7 @@ object ViewerConnection {
         scrollFile = appId?.let { ScrollFile(AppData.scrollFile(context, it), scrollWorker) }
         toolkitRead = false
         toolkitLooks = 0
+        main.removeCallbacks(toolkitLook)
         scrollRecorder = ScrollRecorder.create(
             cacheDir,
             size = { display?.framebuffer?.let { it.width to it.height } },
@@ -385,7 +386,11 @@ object ViewerConnection {
         frames?.let { sink?.frame(display, it)?.also { shownCount.incrementAndGet() } }
         requestIfWanted()
         // Before the first touch, so that an app's first drag already starts at its toolkit's speed.
-        if (toolkit == null) findToolkit(looks = TOOLKIT_LOOKS - 1)
+        if (toolkit == null && !toolkitRead && toolkitLooks < TOOLKIT_LOOKS - 1) {
+            // Later when it is too early: this may be the app's last frame until it is touched.
+            main.removeCallbacks(toolkitLook)
+            main.postDelayed(toolkitLook, maxOf(0L, toolkitFrom - android.os.SystemClock.uptimeMillis()))
+        }
     }
 
     /** Updates from the display server and frames shown, counted for the profiler ([takeCounts]). */
@@ -672,6 +677,8 @@ object ViewerConnection {
     private var toolkitRead = false
     /** How often it was looked for this session. */
     private var toolkitLooks = 0
+    /** A frame's look. */
+    private val toolkitLook = Runnable { if (toolkit == null) findToolkit(looks = TOOLKIT_LOOKS - 1) }
 
     /**
      * Reads the app's toolkit, once a session, at the first touch from [TOOLKIT_FIRST_MS] on (its

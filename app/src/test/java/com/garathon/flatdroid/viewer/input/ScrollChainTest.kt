@@ -336,6 +336,41 @@ class ScrollChainTest {
         assertEquals(3, result.units)
     }
 
+    /** A frame drawn in pieces: [top]'s content above row [split], [rest]'s below it. */
+    private fun pieces(top: Double, rest: Double, split: Int = 90): IntArray =
+        screen(top).copyOf(split * ScrollMeter.BANDS) + screen(rest).let { it.copyOfRange(split * ScrollMeter.BANDS, it.size) }
+
+    @Test
+    fun aMoveDrawnInTwoPiecesCountsOnce() {
+        // 20 notches of 12 rows, more than the frame shows: each move's top is drawn a frame before the rest.
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        for (i in 1..20) {
+            val at = i * 32L
+            chain.notch(1, at * ms)
+            chain.frame(pieces(i * 12.0, (i - 1) * 12.0), (at + 5) * ms)
+            chain.frame(screen(i * 12.0), (at + 21) * ms)
+        }
+        val result = chain.finish()
+        assertEquals(20, result.units)
+        assertEquals(240, result.moved)
+    }
+
+    @Test
+    fun aPieceStillMissingWhenTheNextMoveStartsCountsOnce() {
+        // Every other frame holds the end of one move and the start of the next.
+        val chain = ScrollChain(rows, screen(0.0), 0)
+        for (i in 1..20) {
+            val at = i * 32L
+            chain.notch(1, at * ms)
+            if (i % 2 == 1) chain.frame(pieces(i * 12.0, (i - 1) * 12.0), (at + 5) * ms)
+            else {
+                chain.frame(pieces(i * 12.0, (i - 1) * 12.0), (at + 5) * ms)
+                chain.frame(screen(i * 12.0), (at + 21) * ms)
+            }
+        }
+        assertEquals(240, chain.finish().moved)
+    }
+
     @Test
     fun contentThatSettledAFewLinesOnGivesNoValue() {
         // Too small a move to tell from a part that changed otherwise.
