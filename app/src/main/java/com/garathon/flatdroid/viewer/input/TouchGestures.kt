@@ -288,7 +288,6 @@ class TouchGestures(private val output: PointerOutput, private val slop: Float, 
 
         /** RFB button numbers (bit positions in the pointer message's mask). */
         const val BUTTON_LEFT = 0
-        const val BUTTON_MIDDLE = 1
         const val BUTTON_RIGHT = 2
     }
 }

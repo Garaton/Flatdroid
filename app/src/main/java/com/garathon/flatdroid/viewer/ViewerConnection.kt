@@ -423,6 +423,10 @@ object ViewerConnection {
     /** The viewer that gets frames (shown or not: see [shown]). Main thread. */
     fun attach(sink: ViewerSink) {
         this.sink = sink
+        // What the app told while another viewer, or none, was here.
+        if (display == null) return
+        sink.pointerHidden(cursorHidden)
+        waylandClient?.focusedField?.let(sink::textField)
     }
 
     /** [sink] is gone; a newer one may already be attached (rotation, reopening). Main thread. */
@@ -512,7 +516,7 @@ object ViewerConnection {
             this.buttons = buttons
             pointerX = (pointerX + dx).coerceIn(0, width - 1)
             pointerY = (pointerY + dy).coerceIn(0, height - 1)
-            wayland.pointerBy(buttons, dx, dy)
+            send { wayland.pointerBy(buttons, dx, dy) }
             return
         }
         pointer(buttons, (pointerX + dx).coerceIn(0, width - 1), (pointerY + dy).coerceIn(0, height - 1))
@@ -526,14 +530,15 @@ object ViewerConnection {
         send { c.pointer(buttons, x, y) }
     }
 
-    fun key(down: Boolean, keysym: Int) {
+    /** [asTyped] as in [Display.key]. */
+    fun key(down: Boolean, keysym: Int, asTyped: Boolean = false) {
         input()
         if (keysym in PASTE_MODIFIERS) {
             if (down) modifiersHeld += keysym else modifiersHeld -= keysym
         } else if (down && isPaste(keysym)) {
             sink?.beforePaste()
         }
-        if (Keysyms.outsideKeymap(keysym)) typed(down, keysym) else display?.let { c -> send { c.key(down, keysym) } }
+        if (Keysyms.outsideKeymap(keysym)) typed(down, keysym) else display?.let { c -> send { c.key(down, keysym, asTyped) } }
     }
 
     /** The app scrolls sideways only by Shift and its vertical wheel ([Toolkit.sidewaysByShift]). */
@@ -559,12 +564,13 @@ object ViewerConnection {
             keysym == Keysyms.INSERT && (Keysyms.SHIFT_L in modifiersHeld || Keysyms.SHIFT_R in modifiersHeld)
 
     /**
-     * [keysym] as typed text: on Wayland on [WaylandClient]'s keyboard, else to the X server.
+     * [keysym] as typed text: on Wayland on [WaylandClient]'s keyboard, else to the X server. In
+     * the other keys' queue, so a Backspace sent before it stays before it.
      */
     fun typed(down: Boolean, keysym: Int) {
         input()
         val wayland = waylandClient?.takeIf { it.canType }
-        if (wayland != null) wayland.key(down, keysym) else display?.let { c -> send { c.key(down, keysym) } }
+        if (wayland != null) send { wayland.key(down, keysym) } else display?.let { c -> send { c.key(down, keysym) } }
     }
 
     fun resize(width: Int, height: Int) {

@@ -10,6 +10,7 @@ import android.system.StructPollfd
 import com.garathon.flatdroid.util.PipeOutputStream
 import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.viewer.clipboard.ImageTypes
+import com.garathon.flatdroid.viewer.input.Keysyms
 import com.garathon.flatdroid.viewer.input.TextField
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -69,6 +70,15 @@ object WaylandWire {
         /** [keysym]'s key code (Wayland's, Linux's) and level (1: with Shift), or null without one yet. */
         fun key(keysym: Int): Pair<Int, Int>? =
             US[keysym] ?: extras.indexOf(keysym).takeIf { it >= 0 }?.let { FREE_CODES[it] to 0 }
+
+        /**
+         * Shift, in [held], is left out for [keysym]: a character the user's keyboard has on Shift and
+         * this one without (a German "/"). Not with Ctrl, Alt or Super: that is a shortcut.
+         */
+        fun withoutShift(keysym: Int, held: Set<Int>): Boolean {
+            val (code, level) = key(keysym) ?: return false
+            return level == 0 && held.isNotEmpty() && held.all { it in MODIFIERS.getValue("Shift") } && US_KEYS.any { it.first == code && it.second.size == 2 }
+        }
 
         /** Puts [keysym] on a free code; with none left the others added before are dropped. */
         fun add(keysym: Int) {
@@ -284,6 +294,9 @@ class WaylandClient(
     /** A virtual pointer can be had ([scroll]). */
     @Volatile var canScroll = false
         private set
+    /** The app's focused text field as last told to [onTextField]. */
+    @Volatile var focusedField: TextField? = null
+        private set
     private val pastes = AtomicInteger()
 
     // All on the sender's thread.
@@ -475,8 +488,31 @@ class WaylandClient(
         return true
     }
 
-    /** [keysym] is pressed or released on the virtual keyboard. */
-    fun key(down: Boolean, keysym: Int) = input(key = true) {
+    /** [key] got a Backspace, and no other key since. */
+    private var afterBackspace = false
+    /** When Backspace last went out ([press]); the sender's thread. */
+    private var backspaceSent = 0L
+
+    /**
+     * [keysym] is pressed or released on the virtual keyboard. Another key waits until
+     * [BACKSPACE_GAP_MS] after a Backspace: an app that runs Backspace as a command does so once it has nothing
+     * else to read, so letters sent along with it were typed first and then deleted. Always from the same thread.
+     * [asTyped] as in [Display.key].
+     */
+    fun key(down: Boolean, keysym: Int, asTyped: Boolean = false) {
+        if (keysym == Keysyms.BACKSPACE) afterBackspace = true
+        else if (down && afterBackspace) {
+            afterBackspace = false
+            input(key = true) {
+                val left = backspaceSent + BACKSPACE_GAP_MS - SystemClock.uptimeMillis()
+                if (left > 0) pause(left)
+            }
+        }
+        press(down, keysym, asTyped)
+    }
+
+    private fun press(down: Boolean, keysym: Int, asTyped: Boolean) = input(key = true) {
+        if (keysym == Keysyms.BACKSPACE) backspaceSent = SystemClock.uptimeMillis()
         if (keyboards == 0 || (!down && keymap.key(keysym) == null)) return@input
         ensureKeyboard()
         val (code, level) = keymap.key(keysym) ?: run {
@@ -486,9 +522,12 @@ class WaylandClient(
         }
         // A character on Shift's level typed without Shift (a soft keyboard's capital): Shift for this press alone.
         val shift = down && level == 1 && held.none { it in SHIFTS }
+        // The other way round: no Shift for this press.
+        val bare = down && asTyped && keymap.withoutShift(keysym, held)
         if (shift) sendModifiers(MODIFIER_MASKS.getValue("Shift"))
+        if (bare) send(WaylandWire.message(keyboard, KEYBOARD_MODIFIERS, 0, 0, 0, 0))
         send(WaylandWire.message(keyboard, KEYBOARD_KEY, SystemClock.uptimeMillis().toInt(), code, if (down) 1 else 0))
-        if (shift) sendModifiers()
+        if (shift || bare) sendModifiers()
         if (WaylandWire.MODIFIERS.values.any { keysym in it }) {
             if (down) held += keysym else held -= keysym
             sendModifiers()
@@ -950,12 +989,14 @@ class WaylandClient(
                         byOther = fieldCause != CAUSE_INPUT_METHOD, textKnown = fieldTextKnown,
                     )
                 fieldCause = CAUSE_INPUT_METHOD
+                focusedField = field
                 onTextField?.invoke(field)
             }
             METHOD_UNAVAILABLE -> {
                 DebugLog.w("Wayland client: the compositor already has an input method")
                 send(WaylandWire.message(inputMethod, METHOD_DESTROY))
                 inputMethod = 0
+                focusedField = null
                 onTextField?.invoke(null)
             }
         }
@@ -1037,17 +1078,22 @@ class WaylandClient(
     private fun release() {
         pausing = false
         var afterKey = false
-        while (unconfirmed == null) {
+        while (unconfirmed == null && !pausing) {
             val next = heldInput.peekFirst() ?: break
             if (afterKey && !next.key) {
-                pausing = true
-                later(KEY_GAP_MS, ::release)
+                pause(KEY_GAP_MS)
                 return
             }
             heldInput.pollFirst()
             runCatching(next.action).onFailure { if (!closed) DebugLog.w { "Wayland client: $it" } }
             afterKey = next.key
         }
+    }
+
+    /** Input waits [ms] from now ([release]). */
+    private fun pause(ms: Long) {
+        pausing = true
+        later(ms, ::release)
     }
 
     private fun reportWindows() {
@@ -1212,6 +1258,7 @@ class WaylandClient(
         const val REFOCUS_MS = 300L
         /** How long input held behind an edit waits after a key ([release]). */
         const val KEY_GAP_MS = 30L
+        const val BACKSPACE_GAP_MS = 100L
         /**
          * A touch scroll step, in the app's pixels: small enough to look smooth where an app scrolls
          * by the pixel. 0.5 made a fling's distance in Gecko vary by up to a screen.

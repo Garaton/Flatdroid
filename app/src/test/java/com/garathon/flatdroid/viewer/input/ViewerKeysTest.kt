@@ -140,4 +140,20 @@ class ViewerKeysTest {
         keys.releaseAll()
         assertEquals(listOf(false to Keysyms.ALT_L), sent)
     }
+
+    @Test
+    fun theRowsModifiersAreOnWhileTheirKeyIsSent() {
+        val on = mutableListOf<Boolean>()
+        lateinit var keys: ViewerKeys
+        keys = ViewerKeys({ _, keysym -> if (keysym == 'a'.code) on += keys.modifiersOn })
+        keys.toggle(Keysyms.SHIFT_L)
+        keys.type("aa")
+        keys.hold(Keysyms.SHIFT_L)
+        keys.type("a")
+        keys.release(Keysyms.SHIFT_L, tapped = true)
+        // A hardware keyboard's own Shift isn't the row's.
+        keys.down(Keysyms.SHIFT_L)
+        keys.type("a")
+        assertEquals(listOf(true, true, false, false, true, true, false, false), on)
+    }
 }

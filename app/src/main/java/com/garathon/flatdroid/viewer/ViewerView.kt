@@ -59,16 +59,20 @@ import com.garathon.flatdroid.settings.LiveSettings
 class ViewerView(context: Context, private val connection: ViewerConnection) : View(context), ViewerSink, PointerOutput {
     var onClosed: ((String?) -> Unit)? = null
     /** Key presses, with the extra keys row's latched Ctrl and Alt. */
-    val keys = ViewerKeys(
+    val keys: ViewerKeys = ViewerKeys(
         { down, keysym ->
             if (down) keyToApp(keysym)
-            connection.key(down, keysym)
+            keyAsTyped(down, keysym)
         },
         { down, keysym ->
             if (down) keyToApp(keysym)
             connection.typed(down, keysym)
         },
     )
+
+    /** A hardware key's character has its Shift in it already. The extra keys row's Shift still applies to the key. */
+    private fun keyAsTyped(down: Boolean, keysym: Int) = connection.key(down, keysym, asTyped = !keys.modifiersOn)
+
     /** Keysyms sent for keys held down, by key code: the release sends the same one. */
     private val heldKeys = HashMap<Int, Int>()
     /** Modifiers pressed for a key whose event only said they were on, by key code: released with it. */
@@ -788,7 +792,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     private fun pointer(buttons: Int, x: Float, y: Float) {
         hoverX = -1
-        if (buttons != 0 && appButtons == 0) pressToApp(tap = true)
+        // The bits above the buttons are wheel notches, which move no cursor.
+        if (buttons and BUTTONS_MASK != 0 && appButtons and BUTTONS_MASK == 0) pressToApp(tap = true)
         appButtons = buttons
         flushRelease()
         val (rx, ry) = remote(x, y)
@@ -1103,10 +1108,10 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
             val known = if (fieldUnsure || waiting) TextField(hint = field.hint, purpose = field.purpose, textKnown = field.textKnown) else field
             outAttrs.inputType = if (waiting) (type or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES.inv() else type
             // A hidden field's text isn't learnt by the keyboard.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (type and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && TextField.isHidden(field.hint, field.purpose)) {
                 outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
-            return TextBridge(this, keys, known, ::editText, bridge).also {
+            return TextBridge(this, keys, known, ::editText, bridge) { onLongText?.invoke(it) }.also {
                 bridge = it
                 outAttrs.initialSelStart = it.selectionStart
                 outAttrs.initialSelEnd = it.selectionEnd
@@ -1279,6 +1284,8 @@ class ViewerView(context: Context, private val connection: ViewerConnection) : V
 
     companion object {
         private const val MAX_ZOOM = 8f
+        /** RFB's left, middle and right button. */
+        private const val BUTTONS_MASK = 7
         /**
          * How long a tap holds the button ([click]). Minecraft 1.0's world list at 3 frames/s on a
          * Cortex-A53 took 100 ms in every try, 75 ms in most, 50 ms and less rarely.

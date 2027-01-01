@@ -18,7 +18,27 @@ package com.garathon.flatdroid.viewer.input
  */
 class FieldSync {
     /** The app's side of the field: its text and cursor (a composing text isn't the app's yet). */
-    data class State(val text: String, val cursor: Int)
+    data class State(val text: String, val cursor: Int) {
+        /**
+         * [other] is the same place, told with more or less of the lines around it. GTK 4 tells the cursor's
+         * line and as far as three words to each side, so where its text begins and ends changes as words are
+         * typed. Only whole lines may be missing: an app that leaves out part of the cursor's own line tells something else.
+         */
+        fun sameAs(other: State): Boolean {
+            if (this == other) return true
+            val at = cursor.coerceIn(0, text.length)
+            val otherAt = other.cursor.coerceIn(0, other.text.length)
+            val long = if (at >= otherAt) text.substring(0, at) else other.text.substring(0, otherAt)
+            val short = if (at >= otherAt) other.text.substring(0, otherAt) else text.substring(0, at)
+            if (long.length != short.length && (short.isEmpty() || long.length - short.length > long.lastIndexOf('\n') + 1)) return false
+            if (!long.endsWith(short)) return false
+            val after = text.substring(at)
+            val otherAfter = other.text.substring(otherAt)
+            val longAfter = if (after.length >= otherAfter.length) after else otherAfter
+            val shortAfter = if (after.length >= otherAfter.length) otherAfter else after
+            return longAfter.startsWith(shortAfter) && (longAfter.length == shortAfter.length || longAfter.indexOf('\n') in 0..shortAfter.length)
+        }
+    }
 
     /** What a tap or key may do in the app ([letGo]). */
     enum class Press {
@@ -36,6 +56,8 @@ class FieldSync {
         ADOPT,
         /** The app reached a state the edit would leave only done wrong ([sent]'s `wrong`): its reports can't be followed. */
         WRONG,
+        /** The app counts the composing text as its own ([sent]'s `counting`): its reports are right, read that way. */
+        COUNTED,
         /** The copy shows it already. */
         IN_SYNC,
         /** It doesn't tell the app's state now: left out. */
@@ -53,6 +75,8 @@ class FieldSync {
     private val recent = ArrayDeque<Pair<State, Long>>()
     /** States the edits would leave only if the app did them wrong, with when. */
     private val wrongs = ArrayDeque<Pair<State, Long>>()
+    /** What an app that counts the composing text as its own tells after the edits, with when. */
+    private val counted = ArrayDeque<Pair<State, Long>>()
 
     /** A tap or key went to the app, which hasn't told yet where its cursor went. */
     var unsure = false
@@ -79,15 +103,18 @@ class FieldSync {
      * app's state, a word typed on the line before an Enter was replaced on the line after it,
      * deleting the Enter (typing a letter and Enter fast in a GTK 3 editor).
      *
-     * [wrong]: the states the edit leaves when the app does it wrong (it shows the composing text
-     * as its text, or leaves out the deletion). One the copy also went through isn't wrong.
+     * [wrong]: the states the edit leaves when the app does it wrong (it leaves out the deletion).
+     * [counting]: what an app tells that counts the composing text as its own. One the copy also
+     * went through is neither.
      */
-    fun sent(after: State, now: Long, between: State? = null, from: State? = null, wrong: List<State> = emptyList()) {
+    fun sent(after: State, now: Long, between: State? = null, from: State? = null, wrong: List<State> = emptyList(), counting: State? = null) {
         if (unsure) edited = true
         val states = listOfNotNull(from, between, after)
         for (state in states) recent.addLast(state to now)
-        wrongs.removeAll { it.first in states }
+        wrongs.removeAll { (wrong, _) -> states.any(wrong::sameAs) }
         for (state in wrong) if (state !in states) wrongs.addLast(state to now)
+        counted.removeAll { (told, _) -> states.any(told::sameAs) }
+        if (counting != null && counting !in states) counted.addLast(counting to now)
     }
 
     /** The keyboard's keys went to the app (Backspace on an empty copy). */
@@ -114,6 +141,10 @@ class FieldSync {
     /** The app hasn't answered asking ([ask]): an app that tells every change has nothing to tell, so the cursor stayed. */
     fun stayed(): State? = before?.takeIf { unsure && asked }
 
+    /** [state] is from before the last tap or key, or one the copy went through lately: it doesn't tell how the app takes the edits since. */
+    fun known(state: State, now: Long): Boolean =
+        before?.sameAs(state) == true || recent.any { (it, at) -> now - at <= ANSWER_MS && it.sameAs(state) }
+
     /** The copy now shows the app's state. */
     fun adopted() {
         unsure = false
@@ -135,8 +166,15 @@ class FieldSync {
     private fun verdict(state: State, selected: Boolean, byOther: Boolean, inSync: Boolean, now: Long): Verdict {
         while (recent.isNotEmpty() && now - recent.first().second > ANSWER_MS) recent.removeFirst()
         while (wrongs.isNotEmpty() && now - wrongs.first().second > ANSWER_MS) wrongs.removeFirst()
-        val late = recent.any { it.first == state }
-        if (!late && wrongs.any { it.first == state }) return Verdict.WRONG
+        while (counted.isNotEmpty() && now - counted.first().second > ANSWER_MS) counted.removeFirst()
+        val late = recent.any { it.first.sameAs(state) }
+        if (!late && wrongs.any { it.first.sameAs(state) }) return Verdict.WRONG
+        if (!late && counted.any { it.first.sameAs(state) }) {
+            // The ones before are the app's states too, and may still be told.
+            recent.addAll(counted)
+            counted.clear()
+            return Verdict.COUNTED
+        }
         if (!unsure) {
             return when {
                 inSync -> Verdict.IN_SYNC
@@ -147,12 +185,13 @@ class FieldSync {
         if (byOther) {
             // GTK 3 tells its state as it takes a tap or key, before acting on it: asked now,
             // its answer tells. Another app telling where a tap went is taken.
-            if (before != null && state != before && press != Press.SELECT && !keyed) return Verdict.ADOPT
+            if (before?.sameAs(state) == false && press != Press.SELECT && !keyed) return Verdict.ADOPT
             if (!asked) took = true
             return if ((press == Press.MOVE || keyed) && !asked) Verdict.ASK else Verdict.LATE
         }
-        if (edited) return if (late) Verdict.LATE else Verdict.ADOPT
-        val unmoved = state == before
+        // In a field that was empty before the tap, a report equal to the copy can only be its state.
+        if (edited) return if (late && !(inSync && before?.text?.isEmpty() == true)) Verdict.LATE else Verdict.ADOPT
+        val unmoved = before?.sameAs(state) == true
         return when {
             press == Press.SELECT -> if (selected) Verdict.ADOPT else Verdict.LATE
             // GTK 3 had taken the tap when it was asked: its answer is its state.
@@ -166,13 +205,29 @@ class FieldSync {
 
     companion object {
         /**
-         * After the keyboard's Enter, while the copy is empty ([unsure]), the app's cursor starts a
-         * line: [state] with [composing] right after a line break before its cursor shows the
-         * composing text as the app's text ([Verdict.WRONG]).
+         * [state] shows that the app has taken the keyboard's Enters and what was typed after the last one, [typed]:
+         * [above] are the lines before it, the nearest last, as the keyboard typed them. The app may have put an
+         * indentation in front. When it could as well be a state from an earlier line (the same letter on each), it shows nothing.
          */
-        fun countsComposingAfterEnter(state: State, composing: String): Boolean {
-            if (composing.isEmpty() || state.cursor !in 0..state.text.length) return false
-            return state.text.substring(0, state.cursor).endsWith("\n" + composing)
+        fun hasTaken(state: State, above: List<String>, typed: State): Boolean {
+            val cursor = state.cursor.coerceIn(0, state.text.length)
+            val told = state.text.substring(0, cursor).split('\n')
+            val at = typed.cursor.coerceIn(0, typed.text.length)
+            val line = typed.text.substring(0, at)
+            if (told.last().trimStart() != line.trimStart() || state.text.substring(cursor).substringBefore('\n') != typed.text.substring(at)) return false
+            // An app that tells the cursor's line alone (GTK 3).
+            if (told.size == 1) return line.isNotBlank() && above.none { it.trimStart().startsWith(line.trimStart()) }
+            return follows(told, above) && above.indices.none { above[it].trimStart().startsWith(line.trimStart()) && follows(told, above.subList(0, it)) }
+        }
+
+        /** The lines [told] above the cursor's are the last ones of [above]. The topmost of either may be a part. */
+        private fun follows(told: List<String>, above: List<String>): Boolean {
+            val count = minOf(told.size - 1, above.size)
+            return (1..count).all { i ->
+                val a = told[told.size - 1 - i].trim()
+                val b = above[above.size - i].trim()
+                a == b || i == count && (a.endsWith(b) || b.endsWith(a))
+            }
         }
 
         /** How long an app may take to answer an edit: later, a report of the same state is the app's own. */
@@ -181,5 +236,11 @@ class FieldSync {
         const val STAYED_MS = 400L
         /** How long after an answer that may be early the app is asked again ([Verdict.ASK_AGAIN]). */
         const val ASK_AGAIN_MS = 300L
+        /** How long after typing on a new line the app is asked whether it has got there. */
+        const val ASK_TYPED_MS = 150L
+        /** An app that told its text this long after the last key has taken it, whatever it made of it. */
+        const val TAKEN_MS = 1000L
+        /** How often it is asked: an app may not answer. */
+        const val MAX_ASKS = 8
     }
 }

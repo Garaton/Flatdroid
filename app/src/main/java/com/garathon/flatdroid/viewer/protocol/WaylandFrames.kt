@@ -138,8 +138,8 @@ class WaylandFrames(
         startFrame()
     }
 
-    override fun key(down: Boolean, keysym: Int) {
-        input.key(down, keysym)
+    override fun key(down: Boolean, keysym: Int, asTyped: Boolean) {
+        input.key(down, keysym, asTyped)
     }
 
     override fun pointer(buttons: Int, x: Int, y: Int) {

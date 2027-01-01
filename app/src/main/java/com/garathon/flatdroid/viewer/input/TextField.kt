@@ -60,19 +60,23 @@ data class TextField(
             else -> 4
         }
 
+        /** What is typed there isn't for others to see or for the keyboard to learn. */
+        fun isHidden(hint: Int, purpose: Int): Boolean =
+            hint and (HINT_HIDDEN_TEXT or HINT_SENSITIVE_DATA) != 0 || purpose == PURPOSE_PASSWORD || purpose == PURPOSE_PIN
         /**
          * Android's input type for a field of text-input's [hint] and [purpose]: suggestions where
          * the field takes words, none for passwords and other hidden text, digits and phone
          * numbers on their own keyboards. Null for a terminal: it takes keys, not words.
          */
         fun inputType(hint: Int, purpose: Int): Int? {
-            val hidden = hint and (HINT_HIDDEN_TEXT or HINT_SENSITIVE_DATA) != 0
+            val hidden = isHidden(hint, purpose)
             return when (purpose) {
                 PURPOSE_TERMINAL -> null
                 PURPOSE_PASSWORD -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 PURPOSE_PIN -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-                PURPOSE_DIGITS -> InputType.TYPE_CLASS_NUMBER
-                PURPOSE_NUMBER -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+                PURPOSE_DIGITS -> InputType.TYPE_CLASS_NUMBER or (if (hidden) InputType.TYPE_NUMBER_VARIATION_PASSWORD else 0)
+                PURPOSE_NUMBER -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED or
+                    (if (hidden) InputType.TYPE_NUMBER_VARIATION_PASSWORD else 0)
                 PURPOSE_PHONE -> InputType.TYPE_CLASS_PHONE
                 PURPOSE_DATE -> InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE
                 PURPOSE_TIME -> InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME

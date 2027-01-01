@@ -2,8 +2,10 @@ package com.garathon.flatdroid.viewer.protocol
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -100,5 +102,21 @@ class WaylandWireTest {
         for (cut in 5..7) assertEquals(4, WaylandWire.wholeUtf8(text.copyOf(cut)))
         assertEquals(0, WaylandWire.wholeUtf8(ByteArray(0)))
         assertEquals(3, WaylandWire.wholeUtf8("abc".toByteArray()))
+    }
+
+    @Test
+    fun aCharacterTheUsersKeyboardHasOnShiftGoesWithoutIt() {
+        val keymap = WaylandWire.Keymap()
+        val shift = setOf(0xffe1)
+        // Shift+7 on a German keyboard, Shift+1 on a French one.
+        assertTrue(keymap.withoutShift('/'.code, shift))
+        assertTrue(keymap.withoutShift('1'.code, setOf(0xffe2)))
+        // On Shift here too, no Shift held, or a shortcut.
+        assertFalse(keymap.withoutShift('A'.code, shift))
+        assertFalse(keymap.withoutShift('/'.code, emptySet()))
+        assertFalse(keymap.withoutShift('/'.code, shift + 0xffe3))
+        // Shift+Left selects, Shift+Tab goes back.
+        assertFalse(keymap.withoutShift(0xff51, shift))
+        assertFalse(keymap.withoutShift(0xff09, shift))
     }
 }

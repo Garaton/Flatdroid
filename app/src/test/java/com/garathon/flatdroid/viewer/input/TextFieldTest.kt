@@ -88,4 +88,14 @@ class TextFieldTest {
         assertEquals(listOf(mixed), textParts(mixed))
         assertEquals(emptyList<String>(), textParts(""))
     }
+
+    @Test
+    fun aSensitiveNumberIsntLearnt() {
+        for (purpose in listOf(TextField.PURPOSE_DIGITS, TextField.PURPOSE_NUMBER)) {
+            val type = TextField.inputType(TextField.HINT_SENSITIVE_DATA, purpose)!!
+            assertEquals(InputType.TYPE_CLASS_NUMBER, type and InputType.TYPE_MASK_CLASS)
+            assertEquals(InputType.TYPE_NUMBER_VARIATION_PASSWORD, type and InputType.TYPE_MASK_VARIATION)
+            assertEquals(0, TextField.inputType(0, purpose)!! and InputType.TYPE_MASK_VARIATION)
+        }
+    }
 }

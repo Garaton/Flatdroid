@@ -2,6 +2,7 @@ package com.garathon.flatdroid.viewer.input
 
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.TextAttribute
 import com.garathon.flatdroid.viewer.ViewerView
 
 /**
@@ -41,27 +42,22 @@ class KeyInput(
         return true
     }
 
-    /**
-     * A keyboard's editing commands (Copy, Cut, Paste, Select all), done by the app with its own
-     * keys: X's selection isn't something this field holds. A keyboard that instead reads the
-     * selected text to copy it gets none.
-     */
-    override fun performContextMenuAction(id: Int): Boolean {
-        when (id) {
-            android.R.id.copy -> keys.chord(Keysyms.COPY)
-            android.R.id.cut -> keys.chord(Keysyms.CUT)
-            android.R.id.paste -> keys.chord(Keysyms.PASTE)
-            android.R.id.selectAll -> keys.chord(Keysyms.CONTROL_L to 'a'.code)
-            else -> return false
-        }
+    /** A keyboard that instead reads the selected text to copy it gets none. */
+    override fun performContextMenuAction(id: Int): Boolean = keys.editingCommand(id)
+
+    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+        // A keyboard clears a field with the largest number: no more than it could have typed at once.
+        repeat(beforeLength.coerceIn(0, MAX_TYPED)) { keys.tap(Keysyms.BACKSPACE) }
+        repeat(afterLength.coerceIn(0, MAX_TYPED)) { keys.tap(Keysyms.DELETE) }
         return true
     }
 
-    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-        repeat(beforeLength) { keys.tap(Keysyms.BACKSPACE) }
-        repeat(afterLength) { keys.tap(Keysyms.DELETE) }
-        return true
-    }
+    /** Each key deletes a whole character already. */
+    override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean = deleteSurroundingText(beforeLength, afterLength)
+
+    /** Android 14: this field tells the keyboard no text, so there is none to replace. */
+    override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
+        commitText(text, newCursorPosition)
 
     /** The composing text becomes [text]: Backspace over what differs, then type the rest. */
     private fun replace(text: String) {

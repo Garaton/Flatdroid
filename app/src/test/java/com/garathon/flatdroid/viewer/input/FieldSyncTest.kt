@@ -226,11 +226,82 @@ class FieldSyncTest {
     }
 
     @Test
-    fun composingTextRightAfterTheKeyboardsEnterIsTheAppShowingItAsItsText() {
-        assertTrue(FieldSync.countsComposingAfterEnter(State("one\nf\ntwo", 5), "f"))
-        // An app following the protocol: its cursor starts the line.
-        assertFalse(FieldSync.countsComposingAfterEnter(State("one\n\ntwo", 4), "f"))
-        assertFalse(FieldSync.countsComposingAfterEnter(State("one\nff", 6), "f"))
-        assertFalse(FieldSync.countsComposingAfterEnter(State("one\nf", 5), ""))
+    fun anAppCountingTheComposingTextAsItsOwn() {
+        val sync = FieldSync()
+        // "s" typed after "jeff": the editor's text holds the word being composed already.
+        sync.sent(State("", 0), now = 0, between = State("", 0), from = State("jeff", 4), wrong = listOf(State("jeffjeffs", 9)), counting = State("jeffs", 5))
+        assertEquals(Verdict.LATE, sync.reportOf(State("jeff", 4)))
+        assertEquals(Verdict.COUNTED, sync.reportOf(State("jeffs", 5)))
+        // Told again, it is known.
+        assertEquals(Verdict.LATE, sync.reportOf(State("jeffs", 5)))
+        assertEquals(Verdict.WRONG, sync.reportOf(State("jeffjeffs", 9)))
+    }
+
+    @Test
+    fun aCountedStateTheCopyWentThroughTooTellsNothing() {
+        val sync = FieldSync()
+        sync.sent(State("abc", 3), now = 0, counting = State("abca", 4))
+        sync.sent(State("abca", 4), now = 0, from = State("abc", 3))
+        assertEquals(Verdict.IN_SYNC, sync.reportOf(State("abca", 4), inSync = true))
+    }
+
+    @Test
+    fun aCountedStateLongAfterTheEditIsTheAppsOwn() {
+        val sync = FieldSync()
+        sync.sent(State("abc", 3), now = 0, counting = State("abca", 4))
+        assertEquals(Verdict.ADOPT, sync.reportOf(State("abca", 4), now = FieldSync.ANSWER_MS + 1))
+    }
+
+    @Test
+    fun aStateToldWithFewerOfTheLinesAroundIsTheSame() {
+        val told = State("one\ntwo\nthree\nfour", 13)
+        assertTrue(told.sameAs(State("three", 5)))
+        assertTrue(State("three\nfour", 5).sameAs(told))
+        // Without a part of the cursor's own line it is another one.
+        assertFalse(told.sameAs(State("ree", 3)))
+        assertFalse(told.sameAs(State("one\ntwo\nthre", 12)))
+        assertFalse(told.sameAs(State("", 0)))
+        // At a line's start, nothing tells which line it is.
+        assertFalse(State("one\n", 4).sameAs(State("", 0)))
+    }
+
+    @Test
+    fun aLateReportWithMoreLinesAround() {
+        val sync = FieldSync()
+        sync.sent(State("b\nc", 3), now = 0, from = State("b\n", 2))
+        assertEquals(Verdict.LATE, sync.reportOf(State("a\nb\n", 4)))
+    }
+
+    @Test
+    fun theAppHasTakenANewLine() {
+        val above = listOf("one", "two")
+        assertTrue(FieldSync.hasTaken(State("one\ntwo\nf", 9), above, State("f", 1)))
+        // From before the letter, and from before the Enter.
+        assertFalse(FieldSync.hasTaken(State("one\ntwo\n", 8), above, State("f", 1)))
+        assertFalse(FieldSync.hasTaken(State("one\ntwo", 7), above, State("f", 1)))
+        // The app indents, and tells only a part of the topmost line.
+        assertTrue(FieldSync.hasTaken(State("ne\ntwo\n    f", 12), above, State("f", 1)))
+        // Told the cursor's line alone (GTK 3), one like a line above tells nothing.
+        assertTrue(FieldSync.hasTaken(State("f", 1), above, State("f", 1)))
+        assertFalse(FieldSync.hasTaken(State("t", 1), above, State("t", 1)))
+    }
+
+    @Test
+    fun aLineLikeTheOneAbove() {
+        // "g", Enter, "g": the app may tell the first one still.
+        assertFalse(FieldSync.hasTaken(State("g", 1), listOf("g"), State("g", 1)))
+        assertTrue(FieldSync.hasTaken(State("g\ng", 3), listOf("a", "g"), State("g", 1)))
+    }
+
+    @Test
+    fun aStateTheCopyWentThroughLongAgoTellsAgain() {
+        // "wrod" typed in one cell, and again in another later.
+        val sync = FieldSync()
+        sync.sent(State("wrod", 4), now = 0, from = State("wro", 3))
+        assertTrue(sync.known(State("wrod", 4), now = FieldSync.ANSWER_MS))
+        assertFalse(sync.known(State("wrod", 4), now = FieldSync.ANSWER_MS + 1))
+        // The state before the last key stays known.
+        sync.letGo(State("wrod", 4), Press.MOVE)
+        assertTrue(sync.known(State("wrod", 4), now = FieldSync.ANSWER_MS * 10))
     }
 }

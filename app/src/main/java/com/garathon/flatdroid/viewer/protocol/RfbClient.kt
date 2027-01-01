@@ -125,7 +125,7 @@ class RfbClient(
         send(Rfb.updateRequest(incremental, left, top, width.coerceIn(0, fb.width - left), height.coerceIn(0, fb.height - top)))
     }
 
-    override fun key(down: Boolean, keysym: Int) = send(Rfb.keyEvent(down, keysym))
+    override fun key(down: Boolean, keysym: Int, asTyped: Boolean) = send(Rfb.keyEvent(down, keysym))
 
     override fun pointer(buttons: Int, x: Int, y: Int) = send(Rfb.pointerEvent(buttons, x, y))
 

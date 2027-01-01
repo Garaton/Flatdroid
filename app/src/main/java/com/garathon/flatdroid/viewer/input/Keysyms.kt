@@ -213,6 +213,21 @@ class ViewerKeys(
         send(false, modifier)
     }
 
+    /**
+     * A keyboard's editing command [id] (Copy, Cut, Paste, Select all), done by the app with its own
+     * keys: X's selection isn't something a connection to the keyboard holds. False for another.
+     */
+    fun editingCommand(id: Int): Boolean {
+        when (id) {
+            android.R.id.copy -> chord(Keysyms.COPY)
+            android.R.id.cut -> chord(Keysyms.CUT)
+            android.R.id.paste -> chord(Keysyms.PASTE)
+            android.R.id.selectAll -> chord(Keysyms.CONTROL_L to 'a'.code)
+            else -> return false
+        }
+        return true
+    }
+
     /** Types [text] character by character (what a soft keyboard commits). */
     fun type(text: String) {
         val keysyms = text.codePoints().toArray().toList().mapNotNull(Keysyms::ofChar)
