@@ -1,17 +1,17 @@
 diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
-index 256dfee..d6f2b80 100644
+index c3269de..0447500 100644
 --- a/src/extension/link2symlink/link2symlink.c
 +++ b/src/extension/link2symlink/link2symlink.c
-@@ -10,7 +10,7 @@
- #include <limits.h>    /* PATH_MAX, */
- #include <ctype.h>     /* isdigit, */
+@@ -12,7 +12,7 @@
  #include <stdbool.h>   /* bool, true, false, */
+ #include <stddef.h>    /* offsetof(), */
+ #include <stdint.h>    /* uint*_t, */
 -#include <dirent.h>    /* DT_LNK, IFTODT, */
 +#include <dirent.h>    /* DT_LNK, DT_UNKNOWN, IFTODT, */
  #include <talloc.h>    /* talloc_*, */
  
  #include "cli/note.h"
-@@ -1848,30 +1848,16 @@ static void forget_removed_link(Extension *extension)
+@@ -1851,30 +1851,16 @@ static void forget_removed_link(Extension *extension)
  }
  
  /**
@@ -49,7 +49,7 @@ index 256dfee..d6f2b80 100644
  }
  
  /**
-@@ -1887,12 +1873,22 @@ static int get_faked_hard_link_type(const char path[PATH_MAX])
+@@ -1890,12 +1876,22 @@ static int get_faked_hard_link_type(const char path[PATH_MAX])
   *   names it had listed them by, while removing those names renamed
   *   them, so a final file was left behind.
   *
@@ -78,7 +78,7 @@ index 256dfee..d6f2b80 100644
   *
   * This syscall is never failed: an entry that can't be checked is left
   * as the kernel reported it.  When every entry it returned is left out,
-@@ -1999,11 +1995,8 @@ static int handle_getdents_exit(Tracee *tracee)
+@@ -2002,11 +1998,8 @@ static int handle_getdents_exit(Tracee *tracee)
  			if (status >= 0 && status < PATH_MAX) {
  				if (is_internal_file(path, type))
  					left_out = true;

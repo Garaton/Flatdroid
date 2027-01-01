@@ -29,7 +29,7 @@ index ffd069a..d2b531e 100644
  	talloc_enable_leak_report();
  
 diff --git a/src/tracee/event.c b/src/tracee/event.c
-index 9b8993f..aa82689 100644
+index 914d848..e89b2ec 100644
 --- a/src/tracee/event.c
 +++ b/src/tracee/event.c
 @@ -23,6 +23,7 @@
@@ -40,7 +40,28 @@ index 9b8993f..aa82689 100644
  #include <sys/types.h>  /* waitpid(2), */
  #include <sys/wait.h>   /* waitpid(2), */
  #include <sys/utsname.h> /* uname(2), */
-@@ -120,6 +121,15 @@ int launch_process(Tracee *tracee, char *const argv[])
+@@ -166,6 +167,8 @@ int launch_process(Tracee *tracee, char *const argv[])
+ 	bool is_seized = false;
+ 	bool can_seize;
+ 	int answer[2];
++	int ready[2];
++	char byte;
+ 	long status;
+ 	pid_t pid;
+ 
+@@ -181,6 +184,11 @@ int launch_process(Tracee *tracee, char *const argv[])
+ 	remember_filtered_sysnums(tracee);
+ 
+ 	can_seize = (pipe(answer) == 0);
++	if (can_seize && pipe(ready) < 0) {
++		close(answer[0]);
++		close(answer[1]);
++		can_seize = false;
++	}
+ 
+ 	pid = fork();
+ 	switch(pid) {
+@@ -201,6 +209,21 @@ int launch_process(Tracee *tracee, char *const argv[])
  		 * system, like container runtimes do.  */
  		signal(SIGPIPE, SIG_DFL);
  
@@ -53,6 +74,27 @@ index 9b8993f..aa82689 100644
 +			return -errno;
 +		}
 +
++		/* PRoot can seize this process from now on.  */
++		if (can_seize) {
++			close(ready[0]);
++			close(ready[1]);
++		}
++
  		/* Declare myself as ptraceable before executing the
- 		 * requested program. */
- 		status = ptrace(PTRACE_TRACEME, 0, NULL, NULL);
+ 		 * requested program, unless PRoot traces me already.  */
+ 		if (can_seize) {
+@@ -239,6 +262,14 @@ int launch_process(Tracee *tracee, char *const argv[])
+ 		/* Both ends are open until the answer is written: the
+ 		 * death of the child mustn't raise SIGPIPE.  */
+ 		if (can_seize) {
++			/* The kernel refuses to seize a process that isn't
++			 * dumpable: wait for the child to close its end, once
++			 * it is again.  */
++			close(ready[1]);
++			while (read(ready[0], &byte, sizeof(byte)) < 0 && errno == EINTR)
++				;
++			close(ready[0]);
++
+ 			seize_first_tracee(pid, answer[1]);
+ 			close(answer[0]);
+ 			close(answer[1]);

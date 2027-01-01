@@ -1,7 +1,8 @@
 diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
+index 0447500..f3b2e12 100644
 --- a/src/extension/link2symlink/link2symlink.c
 +++ b/src/extension/link2symlink/link2symlink.c
-@@ -71,8 +71,27 @@
+@@ -74,8 +74,27 @@ typedef struct {
  	 * Empty otherwise.  */
  	char removed_link[PATH_MAX];
  	char removed_intermediate[PATH_MAX];
@@ -29,8 +30,35 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  /**
   * Return the configuration of this @extension, allocating it first if
   * @allocate is true.  This function returns NULL if there's none.
-@@ -2627,6 +2646,9 @@
- 		remember_opened_link(extension, translated_path);
+@@ -2708,10 +2727,11 @@ static void translated_path(Extension *extension, char translated_path[PATH_MAX]
+  * -EEXIST if there is something at this path already.  The copy is made
+  * under a temporary name in the same directory: if PRoot is killed
+  * meanwhile, an incomplete file doesn't stay at @path, where it would
+- * make the next try fail.  This function returns -errno if an error
+- * occured, otherwise 0.
++ * make the next try fail.  @copy gets the metadata of the copy.  This
++ * function returns -errno if an error occured, otherwise 0.
+  */
+-static int copy_to_new_name(int source_fd, const struct stat *stats, const char path[PATH_MAX])
++static int copy_to_new_name(int source_fd, const struct stat *stats, const char path[PATH_MAX],
++			struct stat *copy)
+ {
+ 	char temporary[PATH_MAX];
+ 	char buffer[64 * 1024];
+@@ -2770,6 +2790,11 @@ static int copy_to_new_name(int source_fd, const struct stat *stats, const char
+ 	 * store a mode.  */
+ 	(void) fchmod(fd, stats->st_mode & 07777);
+ 
++	if (fstat(fd, copy) < 0) {
++		status = -errno;
++		goto error;
++	}
++
+ 	/* Some filesystems report write errors only now.  */
+ 	status = close(fd);
+ 	fd = -1;
+@@ -2804,6 +2829,9 @@ error:
+ 	return status;
  }
  
 +static void remember_relink(Extension *extension, const char *proc_path,
@@ -39,7 +67,7 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  /**
   * Handler for linkat(..., "/proc/X/fd/Y", ..., AT_SYMLINK_FOLLOW)
   *
-@@ -2638,7 +2660,8 @@
+@@ -2815,7 +2843,8 @@ error:
   *   <0 if operation failed
   *      (Syscall should be marked as failed without further actions)
   */
@@ -49,29 +77,29 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  	/* Read source path, return if it doesn't belong to /proc  */
  	char proc_path[128];
  	ssize_t size = read_string(tracee, proc_path, peek_reg(tracee, CURRENT, SYSARG_2), sizeof(proc_path));
-@@ -2725,13 +2748,160 @@
- 		}
- 	}
+@@ -2860,15 +2889,158 @@ static int handle_linkat_from_proc_fd(Tracee *tracee) {
+ 	/* Point of no return, below we no longer are allowed to "return 0",
+ 	 * any errors will be propagated to caller  */
+ 
+-	status = copy_to_new_name(source_fd, &stats, target_path);
++	struct stat copy;
++	status = copy_to_new_name(source_fd, &stats, target_path, &copy);
+ 	close(source_fd);
+ 	if (status < 0)
+ 		return status;
  
 -	/* Copy successful, nothing more to be done for this syscall  */
-+	/* Copy successful  */
-+	struct stat copy;
-+	bool copy_known = (fstat(target_fd, &copy) == 0);
- 	close(source_fd);
- 	close(target_fd);
-+
 +	/* The name is a copy, not the file: what the tracee writes
 +	 * through its descriptor afterwards wouldn't reach it, so an
 +	 * unnamed temporary file named first and written then (Qt's
 +	 * QTemporaryFile::fileName()) would be read back empty.  When the
 +	 * descriptor is the tracee's own, it is reopened on the name once
 +	 * this syscall is done, c.f. relink_chained_exit().  */
-+	if (copy_known)
-+		remember_relink(extension, proc_path, &stats, &copy, peek_reg(tracee, CURRENT, SYSARG_4));
++	remember_relink(extension, proc_path, &stats, &copy, peek_reg(tracee, CURRENT, SYSARG_4));
  	return 1;
  }
  
- /**
++/**
 + * Remember the descriptor of @tracee that @proc_path -- a host
 + * "/proc/<pid>/fd/<fd>" naming the file @stats describes -- names, its
 + * offset and flags, to reopen it on the copy @copy describes, at @name
@@ -207,11 +235,10 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 +	force_chain_final_result(tracee, 0);
 +}
 +
-+/**
+ /**
   * Handler for this @extension.  It is triggered each time an @event
   * occurred.  See ExtensionEvent for the meaning of @data1 and @data2.
-  */
-@@ -2883,7 +3053,7 @@
+@@ -3021,7 +3193,7 @@ int link2symlink_callback(Extension *extension, ExtensionEvent event,
  			 * Handle linkat(..., "/proc/X/fd/Y", ..., AT_SYMLINK_FOLLOW)
  			 */
  			if (peek_reg(tracee, CURRENT, SYSARG_5) & AT_SYMLINK_FOLLOW) {
@@ -220,7 +247,7 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  				if (status < 0)
  					return status;
  				if (status == 1) {
-@@ -2922,6 +3092,8 @@
+@@ -3060,6 +3232,8 @@ int link2symlink_callback(Extension *extension, ExtensionEvent event,
  	}
  
  	case SYSCALL_EXIT_END: {
@@ -229,7 +256,7 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  		return handle_sysexit_end(extension);
  	}
  
-@@ -2930,6 +3102,11 @@
+@@ -3068,6 +3242,11 @@ int link2symlink_callback(Extension *extension, ExtensionEvent event,
  		word_t sysnum = get_sysnum(tracee, ORIGINAL);
  		word_t chained_sysnum = get_sysnum(tracee, CURRENT);
  

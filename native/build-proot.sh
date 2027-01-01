@@ -10,7 +10,7 @@
 set -eu
 
 PROOT_REPO=https://github.com/termux/proot.git
-PROOT_COMMIT=c0b2d098469a64a88c0a7e240b1a1dc252988cdb # master, 2026-11-24 (after v5.1.107.102)
+PROOT_COMMIT=38186ea7fbdd3b2dafdac8c60d441b4933694109 # master, 2026-12-30 (v5.1.107.107)
 TALLOC_VERSION=2.5.0
 TALLOC_SHA256=912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007
 API=24
@@ -100,9 +100,7 @@ printf '#!/bin/sh\necho %s-dirty\n' "$(printf %s "$PROOT_COMMIT" | cut -c1-8)" >
 chmod 0755 "$WORK/bin/proot-describe"
 # LOADER_CFLAGS/LOADER_LDFLAGS from the environment are prepended to the makefile's own (+=).
 # The loader runs before any libc or TLS exists: no stack protector, no FORTIFY, no PIE/RELRO.
-# extension/ashmem_memfd/ashmem_memfd.c calls strcmp/memset without <string.h>: keep that a
-# warning (clang uses the builtin declarations) and fail below on any other undeclared function.
-CFLAGS="$HARDEN_CFLAGS -I$WORK/talloc/include -Wno-error=implicit-function-declaration" \
+CFLAGS="$HARDEN_CFLAGS -I$WORK/talloc/include" \
 LDFLAGS="$HARDEN_LDFLAGS -L$WORK/talloc/lib" \
 LOADER_CFLAGS="-fno-stack-protector -U_FORTIFY_SOURCE" \
 LOADER_LDFLAGS="-Wl,-z,max-page-size=$PAGE_SIZE" \
@@ -111,9 +109,6 @@ make -j"$(nproc)" V=1 proot \
     GIT="$WORK/bin/proot-describe" \
     PROOT_UNBUNDLE_LOADER="$NO_LOADER_DIR" HAS_LOADER_32BIT= >"$WORK/proot-make.log" 2>&1 \
     || { tail -30 "$WORK/proot-make.log"; exit 1; }
-
-undeclared=$(sed -n "s/.*call to undeclared .*function '\\([a-z_0-9]*\\)'.*/\\1/p" "$WORK/proot-make.log" | sort -u | tr '\n' ' ')
-[ "$undeclared" = "memset strcmp " ] || { echo "unexpected undeclared functions: $undeclared" >&2; exit 1; }
 
 "$TC/bin/llvm-strip" --strip-unneeded -o "$OUT/libproot.so" proot
 "$TC/bin/llvm-strip" --strip-unneeded -o "$OUT/libproot-loader.so" loader/loader
