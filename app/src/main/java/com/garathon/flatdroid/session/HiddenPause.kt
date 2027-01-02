@@ -253,7 +253,7 @@ object HiddenPause {
             stopped = true
             now.player?.paused = true
             now.onPaused?.invoke(true)
-            DebugLog.i { "Paused: the app is stopped ($traced processes)" + (if (helpersStopped) ", and its helpers ($helpers)" else "") }
+            DebugLog.i { "Paused: the app is stopped (${traced.size} processes)" + (if (helpersStopped) ", and its helpers (${helpers?.size})" else "") }
             if (wanted()) then()
             settle(now)
         }
@@ -268,16 +268,19 @@ object HiddenPause {
     fun <T> standingStill(prootPids: () -> List<Int>?, block: () -> T): T? = synchronized(freezing) {
         val pids = prootPids()
         if (pids.isNullOrEmpty()) return null
-        val still = ArrayList<Int>()
+        val still = HashMap<Int, List<Int>>()
         synchronized(this) { held = true }
         try {
             // One that ended meanwhile changes nothing any more.
-            for (pid in pids) if (ProotFreeze.stop(pid) != null) still += pid else if (pid in prootPids().orEmpty()) return null
+            for (pid in pids) {
+                val traced = ProotFreeze.stop(pid)
+                if (traced != null) still[pid] = traced else if (pid in prootPids().orEmpty()) return null
+            }
             block()
         } finally {
             synchronized(this) {
                 held = false
-                for (pid in still) if (!stopped || pid != session?.prootPid) ProotFreeze.go(pid)
+                for ((pid, traced) in still) if (!stopped || pid != session?.prootPid) ProotFreeze.go(pid, traced)
             }
         }
     }

@@ -60,8 +60,9 @@ class HostRuns(
         thread(name = "host-command", isDaemon = true) {
             val signal = AtomicInteger(0)
             val run = {
+                val before = ProcTable.pids()
                 val proc = launch(command, plan, held, signal)
-                val pid = proc?.let(::commandOf)
+                val pid = proc?.let { commandOf(it, before) }
                 // Before another command may start, for which this one stands still. The session ended while it started: it doesn't outlive it.
                 val kept = pid != null && synchronized(procs) { if (stopped) false else { procs[pid] = proc; true } }
                 Triple(proc, pid, kept)
@@ -143,16 +144,21 @@ class HostRuns(
     }
 
     /**
-     * proot's first process (fdsec, then the command in its place), once proot has started it. A
-     * command that ended between two looks gets its proot's pid instead, and its status follows at once.
+     * proot's first process (fdsec, then the command in its place), once proot has started it. Only
+     * processes that weren't there [before] are read: the app stands still meanwhile, and reading all
+     * of them takes longer than the wait between two looks. A command that ended between two looks gets its proot's pid instead, and its status follows at once.
      * proot itself never shows in /proc ([ProcTable]).
      */
-    private fun commandOf(proc: ProotProcess): Int? {
+    private fun commandOf(proc: ProotProcess, before: Set<Int>): Int? {
         val proot = proc.pid ?: return null
+        var old = before
         val until = SystemClock.elapsedRealtime() + START_WAIT_MS
         while (SystemClock.elapsedRealtime() < until) {
             val ended = !proc.isAlive
-            ProcTable.read().entries.firstOrNull { it.value.tracer == proot && it.value.ppid == proot }?.let { return it.key }
+            val now = ProcTable.pids()
+            // One that ended isn't old any more: the command could get its number.
+            old = old intersect now
+            (now - old).firstOrNull { pid -> ProcTable.of(pid)?.let { it.tracer == proot && it.ppid == proot } == true }?.let { return it }
             if (ended) return proot
             Thread.sleep(POLL_MS)
         }
@@ -189,7 +195,7 @@ class HostRuns(
         const val ENV = "/usr/bin/env"
         val DEV_NULL = File("/dev/null")
         const val START_WAIT_MS = 5_000L
-        const val POLL_MS = 20L
+        const val POLL_MS = 2L
         /** Of a command line in the log: a script given with -c can be long. */
         const val LOGGED_CHARS = 160
     }

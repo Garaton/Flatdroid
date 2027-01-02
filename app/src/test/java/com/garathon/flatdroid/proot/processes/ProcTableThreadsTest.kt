@@ -45,6 +45,19 @@ class ProcTableThreadsTest {
     }
 
     @Test
+    fun oneProcessWithoutReadingTheOthers() {
+        val proc = tmp.newFolder("proc")
+        File(proc, "100").mkdirs()
+        File(proc, "100/status").writeText("Name:\tsh\nState:\tS (sleeping)\nPPid:\t90\nTracerPid:\t80\nUid:\t1\t1\t1\t1\n")
+        File(proc, "101").mkdirs() // its status can't be read
+        File(proc, "self").mkdirs()
+        assertEquals(setOf(100, 101), ProcTable.pids(proc))
+        assertEquals(Proc(-1, 90, 80), ProcTable.of(100, proc))
+        assertNull(ProcTable.of(101, proc))
+        assertNull(ProcTable.of(102, proc))
+    }
+
+    @Test
     fun statesOfEveryThread() {
         val proc = tmp.newFolder("proc")
         fun thread(tid: Int, line: String) = File(proc, "100/task/$tid").apply { mkdirs() }.resolve("stat").writeText(line)
