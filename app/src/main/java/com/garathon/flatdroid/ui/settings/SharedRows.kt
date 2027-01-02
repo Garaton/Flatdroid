@@ -89,6 +89,15 @@ fun homeModeNames(): Map<HomeMode, String> = mapOf(
     HomeMode.ANDROID to stringResource(R.string.app_settings_home_android),
 )
 
+/** What each home mode means for an app, for the default home and an app's; [sharedHome] is its folder's name. */
+@Composable
+fun homeModeHint(mode: HomeMode, sharedHome: String): String = when (mode) {
+    HomeMode.SHARED -> stringResource(R.string.app_settings_home_shared_hint, sharedHome)
+    HomeMode.PRIVATE -> stringResource(R.string.app_settings_home_private_hint)
+    HomeMode.TEMPORARY -> stringResource(R.string.app_settings_home_temporary_hint)
+    HomeMode.ANDROID -> stringResource(R.string.app_settings_home_android_hint)
+}
+
 /**
  * The camera's frame rate and size, which Flatdroid sets for every app (the Audio and video page)
  * and an app can override (its Overrides page, with [onResetRate] and [onResetResolution] to remove an
@@ -194,6 +203,7 @@ val SecuritySaver: Saver<SecuritySettings, Any> = listSaver(
             it.extraSyscallFilter, it.hideHelperProcesses, it.permissionsFromMetadata, it.defaultHomeMode.name,
             it.limitDevices, it.hideScreen, it.checkFilesBeforeLaunch,
             it.androidFonts, it.shareClipboard, it.shareLocale, it.appNotifications, it.offerX11,
+            it.guardHostCommands,
         )
     },
     restore = {
@@ -210,6 +220,7 @@ val SecuritySaver: Saver<SecuritySettings, Any> = listSaver(
             shareLocale = it[9] as Boolean,
             appNotifications = it[10] as Boolean,
             offerX11 = it[11] as Boolean,
+            guardHostCommands = it[12] as Boolean,
         )
     },
 )

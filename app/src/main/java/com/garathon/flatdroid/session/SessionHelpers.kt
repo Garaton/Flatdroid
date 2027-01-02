@@ -184,7 +184,8 @@ class SessionHelpers(private val context: Context, private val env: AlpineEnviro
         val error = File(vncDir, named.name + ".error")
         val failed = context.getString(R.string.launch_terminal_failed)
         if (!waitForFile(listOf(named, error), TERMINAL_TIMEOUT_MS, null) || !named.exists()) {
-            val detail = error.readTextUpTo(512)?.trim()?.filter { it >= ' ' }
+            // Not there when foot itself never came so far.
+            val detail = error.takeIf { it.exists() }?.readTextUpTo(512)?.trim()?.filter { it >= ' ' }
             if (detail != null) SessionController.log("[display] $detail")
             throw LaunchException(if (detail != null) "$failed ($detail)" else failed)
         }

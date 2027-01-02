@@ -25,6 +25,7 @@ import com.garathon.flatdroid.proot.ProotCommand
 import com.garathon.flatdroid.proot.ProotPaths
 import com.garathon.flatdroid.proot.ProotRunner
 import com.garathon.flatdroid.setup.rootfs.AndroidTarFs
+import com.garathon.flatdroid.setup.rootfs.deleteTree
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.setup.rootfs.RootfsInstaller
 import com.garathon.flatdroid.util.io.writeTextAtomically
@@ -291,9 +292,15 @@ class AlpineEnvironment private constructor(private val context: Context) {
     private fun rootfsFile(path: String): String =
         runCatching { File(installer.rootfs, path).readTextUpTo() }.getOrNull().orEmpty()
 
+    /**
+     * A generated file with [content]. An app that had it bound may have left anything in its place:
+     * a file nobody may read or far larger than it was, or a folder.
+     */
     private fun write(name: String, content: String): File {
         val file = File(generatedDir, name)
-        if (!file.isFile || file.readText() != content) file.writeTextAtomically(content, durable = false)
+        if (AndroidTarFs.isSymlink(file) || file.isDirectory) AndroidTarFs.deleteTree(file)
+        val same = file.isFile && runCatching { file.readTextUpTo() }.getOrNull() == content
+        if (!same) file.writeTextAtomically(content, durable = false)
         return file
     }
 

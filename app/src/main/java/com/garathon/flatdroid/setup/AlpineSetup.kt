@@ -115,27 +115,37 @@ class AlpineSetup(
 
     /**
      * The packages the user had added before a reset that kept Flatpaks ([AlpineReset]), added
-     * again. One try: a package gone from Alpine since only shows in the log, and setup goes on.
+     * again. apk refuses a whole list for one package Alpine no longer has, so those are left out
+     * and named in the log, as is any other error of theirs: setup doesn't fail over them. Only without
+     * the network does the step fail and the note stay, so Retry goes on from it.
      */
     private fun addBackUserPackages(cache: File, reporter: SetupReporter) {
         val file = SetupController.userPackagesFile(context)
         // Not what the fresh Alpine has already (its own base packages, setup's).
         val present = AlpinePrograms.worldOf(env.installer.rootfs)
         val names = runCatching { file.readText() }.getOrNull()?.lines()?.filter { AlpinePackages.isPackageName(it) && it !in present }.orEmpty()
-        if (names.isNotEmpty()) {
+        if (names.isNotEmpty()) try {
             reporter.progress(null, context.getString(R.string.setup_progress_user_packages))
-            try {
-                val run = apk(listOf("add") + names, cache, reporter)
-                if (run.exitCode != 0 || !run.summary.ok) reporter.log("Your packages weren't all added back: ${run.summary.errors.firstOrNull() ?: run.summary.line ?: "exit ${run.exitCode}"}")
-                // With them, the cursor theme they had ([CURSORS]).
-                if (!File(env.installer.rootfs, CURSORS_THEME_DIR).isDirectory) apk(addArgs(CURSORS_VIRTUAL, listOf(CURSORS)), cache, reporter)
-            } catch (e: IOException) {
-                // apk refused (a package no longer in Alpine): setup itself is done, so it doesn't fail for this.
-                reporter.log("Your packages weren't added back: ${e.message}")
+            var run = apk(listOf("add") + names, cache, reporter)
+            if (run.summary.unselectable) {
+                val missing = run.summary.missingPackages.toSet()
+                val left = names.filter { it !in missing }
+                reporter.log("Not in Alpine any more, so not added back: ${missing.joinToString(" ")}")
+                if (missing.isNotEmpty() && left.isNotEmpty()) run = apk(listOf("add") + left, cache, reporter)
             }
+            if (run.exitCode != 0 || !run.summary.ok) reporter.log("Your packages weren't all added back: ${run.summary.errors.firstOrNull() ?: run.summary.line ?: "exit ${run.exitCode}"}")
+            // With them, the cursor theme they had ([CURSORS]).
+            if (!File(env.installer.rootfs, CURSORS_THEME_DIR).isDirectory) apk(addArgs(CURSORS_VIRTUAL, listOf(CURSORS)), cache, reporter)
+        } catch (e: Unreachable) {
+            throw e
+        } catch (e: IOException) {
+            reporter.log("Your packages weren't all added back: ${e.message}")
         }
         file.delete()
     }
+
+    /** The package servers can't be reached. */
+    private class Unreachable(message: String) : IOException(message)
 
     /** An apk command's end: its exit code and what it printed last. */
     private class ApkRun(val exitCode: Int?, val summary: ApkSummary)
@@ -182,11 +192,8 @@ class AlpineSetup(
         val setupThread = Thread.currentThread()
         val unreachable = AtomicReference<String?>(null)
         val failure = AtomicReference<String?>(null)
-        fun failed(line: String) = IOException(
-            unreachable.get()?.let { context.getString(R.string.setup_error_network, it) }
-                ?: if (ApkSummary.isNoSpace(line)) context.getString(R.string.setup_error_disk_full)
-                else context.getString(R.string.setup_error_apk_line, line),
-        )
+        fun failed(line: String) = unreachable.get()?.let { Unreachable(context.getString(R.string.setup_error_network, it)) }
+            ?: IOException(if (ApkSummary.isNoSpace(line)) context.getString(R.string.setup_error_disk_full) else context.getString(R.string.setup_error_apk_line, line))
         val result = try {
             run(
                 apkCommand(args),

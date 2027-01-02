@@ -109,7 +109,7 @@ class SettingsBackupTest {
         assertEquals(zip.copy(
             flatpakLanguages = device.flatpakLanguages, vncViewer = device.vncViewer, externalViewer = true,
             security = device.security, shellFilter = false, alpineSafeLaunch = false,
-            alpineShellUser = AlpineShellUser.APP_USER,
+            alpineShellUser = AlpineShellUser.APP_USER, mobileData = device.mobileData,
         ), kept)
     }
 }

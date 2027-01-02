@@ -70,8 +70,9 @@ data class UserSettings(
     val flatpakLanguages: String,
     /**
      * Shows settings Flatdroid normally manages itself (such as an Electron app's flags). Off, a
-     * developer setting keeps working, unless it lowers protection: those go back to their default
-     * (their value is kept for when developer options are on again).
+     * developer setting keeps working (the external viewer and shared key files too: whoever turned
+     * them on knows what they do), except a switched-off filter or Alpine safe launch and an app's
+     * whole /dev, which don't count then (their value is kept for when developer options are on again).
      */
     val developerOptions: Boolean = false,
     /**
@@ -301,6 +302,7 @@ class UserSettingsStore(private val file: File) {
         return SecuritySettings(
             extraSyscallFilter = flag(KEY_EXTRA_SYSCALLS, default.extraSyscallFilter),
             hideHelperProcesses = flag(KEY_HIDE_HELPERS, default.hideHelperProcesses),
+            guardHostCommands = flag(KEY_GUARD_HOST_COMMANDS, default.guardHostCommands),
             permissionsFromMetadata = flag(KEY_PERMISSIONS_FROM_METADATA, default.permissionsFromMetadata),
             defaultHomeMode = HomeMode.entries.firstOrNull { it.name.lowercase() == props.getProperty(KEY_DEFAULT_HOME) } ?: default.defaultHomeMode,
             limitDevices = flag(KEY_LIMIT_DEVICES, default.limitDevices),
@@ -309,7 +311,8 @@ class UserSettingsStore(private val file: File) {
             androidFonts = flag(KEY_ANDROID_FONTS, default.androidFonts),
             shareClipboard = flag(KEY_SHARE_CLIPBOARD, default.shareClipboard),
             appNotifications = flag(KEY_APP_NOTIFICATIONS, default.appNotifications),
-            offerX11 = flag(KEY_OFFER_X11, default.offerX11),
+            // v1.0.0's Custom had no such setting, and offered no app X11 by itself.
+            offerX11 = flag(KEY_OFFER_X11, false),
             shareLocale = flag(KEY_SHARE_LOCALE, default.shareLocale),
         )
     }
@@ -347,6 +350,7 @@ class UserSettingsStore(private val file: File) {
             val s = settings.security
             props.setProperty(KEY_EXTRA_SYSCALLS, s.extraSyscallFilter.toString())
             props.setProperty(KEY_HIDE_HELPERS, s.hideHelperProcesses.toString())
+            props.setProperty(KEY_GUARD_HOST_COMMANDS, s.guardHostCommands.toString())
             props.setProperty(KEY_PERMISSIONS_FROM_METADATA, s.permissionsFromMetadata.toString())
             props.setProperty(KEY_DEFAULT_HOME, s.defaultHomeMode.name.lowercase())
             props.setProperty(KEY_LIMIT_DEVICES, s.limitDevices.toString())
@@ -373,6 +377,7 @@ class UserSettingsStore(private val file: File) {
         private const val KEY_PERFORMANCE_LEVEL = "performance.level"
         private const val KEY_EXTRA_SYSCALLS = "security.extraSyscalls"
         private const val KEY_HIDE_HELPERS = "security.hideHelpers"
+        private const val KEY_GUARD_HOST_COMMANDS = "security.guardHostCommands"
         private const val KEY_PERMISSIONS_FROM_METADATA = "security.permissionsFromMetadata"
         private const val KEY_DEFAULT_HOME = "security.defaultHome"
         private const val KEY_LIMIT_DEVICES = "security.limitDevices"

@@ -34,6 +34,26 @@ class HomeZipTest {
     }
 
     @Test
+    fun aFileThatIsNoWholeZipIsToldApart() {
+        val out = tmp.newFolder("out")
+        fun extracted(bytes: ByteArray) = HomeZip.extract(bytes.inputStream(), out, { File(out, it) }, HomeZip.Clash.REPLACE, minFreeBytes = 0)
+        val home = tmp.newFolder("home")
+        File(home, "a.txt").writeText("a")
+        File(home, "b.txt").writeText("b")
+        val zip = ByteArrayOutputStream().also { HomeZip.write(home, it, isLink = { false }) }.toByteArray()
+        assertTrue(extracted(zip).complete)
+        // A comment and a few bytes after the end are still a zip.
+        assertTrue(extracted(zip + ByteArray(10)).complete)
+        assertFalse(extracted(ByteArray(0)).complete)
+        assertFalse(extracted("not a zip".toByteArray()).complete)
+        // Cut exactly between two entries: reads as a zip of one file.
+        val second = (4 until zip.size).first { zip[it] == 'P'.code.toByte() && zip[it + 1] == 'K'.code.toByte() && zip[it + 2].toInt() == 3 && zip[it + 3].toInt() == 4 }
+        val cut = extracted(zip.copyOf(second))
+        assertEquals(1, cut.files)
+        assertFalse(cut.complete)
+    }
+
+    @Test
     fun zipsFilesAndFoldersWithoutSettingsOrLinks() {
         val home = tmp.newFolder("home")
         File(home, "Pictures").mkdir()

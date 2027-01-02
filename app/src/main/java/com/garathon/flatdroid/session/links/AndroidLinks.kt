@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -23,7 +24,7 @@ import java.io.File
 import java.io.FileDescriptor
 
 /**
- * Opens an app's links through Android's chooser, every time: addresses as they are, files
+ * Asks before it opens an app's links, every time ([LinkQuestion], or Android's chooser outside the viewer): addresses as they are, files
  * through [OpenedFilesProvider], folders in the Files app ([FolderDocuments]), by descriptor or
  * by host path (`FileManager1`). Only while
  * Flatdroid is on screen: Android doesn't let an app in the background start one (Android 10 and
@@ -102,9 +103,14 @@ class AndroidLinks(private val context: Context, private val log: (String) -> Un
             return false
         }
         return try {
-            context.startActivity(Intent.createChooser(target, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // The viewer's bar asks. Without the viewer Android's chooser does, also (from Android 10) for the only app that matches.
+            if (!LinkQuestion.ask(target)) {
+                val chooser = Intent.createChooser(target, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) chooser.putExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, false)
+                context.startActivity(chooser)
+            }
             lastShown = now
-            log("[flatdroid] the app opened $what")
+            log("[flatdroid] the app asked to open $what")
             true
         } catch (e: ActivityNotFoundException) {
             false

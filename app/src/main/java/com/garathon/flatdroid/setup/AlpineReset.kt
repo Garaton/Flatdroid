@@ -6,6 +6,7 @@ import com.garathon.flatdroid.alpine.programs.AlpinePrograms
 import com.garathon.flatdroid.setup.rootfs.RootfsInstaller
 import com.garathon.flatdroid.setup.rootfs.TarFs
 import com.garathon.flatdroid.setup.rootfs.deleteTree
+import com.garathon.flatdroid.util.debug.DebugLog
 import com.garathon.flatdroid.util.io.readTextUpTo
 import com.garathon.flatdroid.util.io.writeTextAtomically
 import java.io.File
@@ -79,7 +80,8 @@ class AlpineReset(
         if (mode != ResetMode.KEEP_FLATPAKS) flatpakFiles.forEach { fs.deleteTree(it) }
         if (mode == ResetMode.WIPE) userData.forEach { fs.deleteTree(it) }
         installer.wipe()
-        temporary.forEach { fs.deleteTree(it) }
+        // Caches and leftovers: one that can't be deleted must not keep the reset pending for good.
+        temporary.forEach { file -> runCatching { fs.deleteTree(file) }.onFailure { DebugLog.w { "Reset: $it" } } }
         pendingFile.delete()
     }
 }

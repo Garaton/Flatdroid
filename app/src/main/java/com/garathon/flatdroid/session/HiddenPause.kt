@@ -65,6 +65,8 @@ object HiddenPause {
     private val freezing = Any()
     /** Android's screen is off ([screenOff]). */
     @Volatile private var screenIsOff = false
+    /** The app stands still for [standingStill]: it goes on when that ends, not before. */
+    private var held = false
 
     /**
      * A session started with Flatdroid's own viewer. With [pauseWhenHidden] (the app's "Continue
@@ -251,9 +253,35 @@ object HiddenPause {
             stopped = true
             now.player?.paused = true
             now.onPaused?.invoke(true)
-            DebugLog.i { "Paused: the app is stopped ($traced processes)" + (if (helpersStopped) ", and its helpers ($helpers)" else "") }
+            DebugLog.i { "Paused: the app is stopped (${traced.size} processes)" + (if (helpersStopped) ", and its helpers (${helpers?.size})" else "") }
             if (wanted()) then()
             settle(now)
+        }
+    }
+
+    /**
+     * Runs [block] while everything under [prootPids] (the app's proot and those of its commands, asked once
+     * it is this one's turn) stands still, so none of it changes the folders the block looks at. An app that is paused
+     * stays so afterwards. Null without the block when one of them couldn't be stopped, or none is
+     * given. Not on the main thread.
+     */
+    fun <T> standingStill(prootPids: () -> List<Int>?, block: () -> T): T? = synchronized(freezing) {
+        val pids = prootPids()
+        if (pids.isNullOrEmpty()) return null
+        val still = HashMap<Int, List<Int>>()
+        synchronized(this) { held = true }
+        try {
+            // One that ended meanwhile changes nothing any more.
+            for (pid in pids) {
+                val traced = ProotFreeze.stop(pid)
+                if (traced != null) still[pid] = traced else if (pid in prootPids().orEmpty()) return null
+            }
+            block()
+        } finally {
+            synchronized(this) {
+                held = false
+                for ((pid, traced) in still) if (!stopped || pid != session?.prootPid) ProotFreeze.go(pid, traced)
+            }
         }
     }
 
@@ -262,7 +290,7 @@ object HiddenPause {
         stopped = false
         now.player?.paused = false
         helpersGo(now)
-        ProotFreeze.go(now.prootPid)
+        if (!held) ProotFreeze.go(now.prootPid)
         now.onPaused?.invoke(false)
         DebugLog.i("Shown: the app goes on")
     }

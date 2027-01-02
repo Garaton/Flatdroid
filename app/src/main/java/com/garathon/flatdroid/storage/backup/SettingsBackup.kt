@@ -24,6 +24,8 @@ object SettingsBackup {
     const val APP_SETTINGS = "appsettings/"
     private const val SUFFIX = ".properties"
     private const val MAX_FILE_BYTES = 64 * 1024
+    private const val MAX_ENTRIES = 5000
+    private const val MAX_TOTAL_BYTES = 8 * 1024 * 1024
 
     fun write(out: OutputStream, settings: File, appSettingsDir: File) {
         val zip = ZipOutputStream(out)
@@ -47,14 +49,20 @@ object SettingsBackup {
      */
     fun read(input: InputStream): Map<String, ByteArray> {
         val files = linkedMapOf<String, ByteArray>()
+        var entries = 0
+        var total = 0L
         ZipInputStream(input).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
+                // A small zip can hold far more than fits in memory, in wanted entries or in others.
+                if (++entries > MAX_ENTRIES) throw IOException("Too many files for a settings export")
                 val name = entry.name
                 val wanted = name == SETTINGS || (name.startsWith(APP_SETTINGS) && appId(name.removePrefix(APP_SETTINGS)) != null)
                 if (entry.isDirectory || !wanted) continue
                 val bytes = ByteArrayOutputStream()
                 zip.copyWithProgress(bytes) { if (it > MAX_FILE_BYTES) throw IOException("$name is too large for a settings file") }
+                total += bytes.size()
+                if (total > MAX_TOTAL_BYTES) throw IOException("Too large for a settings export")
                 files[name] = bytes.toByteArray()
             }
         }
@@ -86,8 +94,10 @@ object SettingsBackup {
     /**
      * An imported [settings] with what stays this device's: the viewer (it gets every session's
      * VNC password), the security level and the Alpine shell's and Alpine programs' settings
-     * (they decide how far apps reach), and the Flatpak languages (a zip's value would go to
-     * Flatpak as it is). Without saved settings of its own ([device] null) the zip's are kept.
+     * (they decide how far apps reach), the shared home's folder (every app in Shared home mode gets
+     * it), developer options, the mobile data choice, and the Flatpak languages (a zip's value would
+     * go to Flatpak as it is). Without saved settings of its own ([device] null) the zip's are kept,
+     * except those that widen what apps reach.
      */
     fun keepingDevice(settings: UserSettings, device: UserSettings?): UserSettings = settings.copy(
         vncViewer = device?.vncViewer,
@@ -97,6 +107,9 @@ object SettingsBackup {
         alpineSafeLaunch = device?.alpineSafeLaunch ?: true,
         alpineShellUser = device?.alpineShellUser ?: AlpineShellUser.ROOT,
         flatpakLanguages = device?.flatpakLanguages ?: settings.flatpakLanguages,
+        sharedHome = device?.sharedHome,
+        developerOptions = device?.developerOptions ?: false,
+        mobileData = device?.mobileData ?: settings.mobileData,
     )
 
     /** The app ID of an app-settings file name, or null for any other name. */

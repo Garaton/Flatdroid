@@ -20,12 +20,12 @@ object ProotFreeze {
     /** Rounds of [stopEveryThread]: a thread busy in the kernel may take its signal late. */
     private const val PASSES = 3
 
-    /** How many processes [prootPid] traces, now stopped with it; null when proot couldn't be signalled (it ended). */
-    fun stop(prootPid: Int): Int? {
+    /** The processes [prootPid] traces, now stopped with it; null when proot couldn't be signalled (it ended). */
+    fun stop(prootPid: Int): List<Int>? {
         if (!signal(prootPid, OsConstants.SIGSTOP)) return null
         val traced = tracedBy(prootPid)
         stopEveryThread(traced)
-        return traced.size
+        return traced
     }
 
     /**
@@ -50,9 +50,12 @@ object ProotFreeze {
     /** How many of [pid]'s threads aren't stopped ([ProcTable.threadStates]); 0 when it ended. */
     private fun runningThreads(pid: Int): Int = ProcTable.threadStates(pid).count { !ProcTable.isStopped(it) }
 
-    fun go(prootPid: Int) {
+    fun go(prootPid: Int) = go(prootPid, tracedBy(prootPid))
+
+    /** As above, with what [stop] found: one that came since was never stopped, and looking again reads all of /proc. */
+    fun go(prootPid: Int, traced: List<Int>) {
         signal(prootPid, OsConstants.SIGCONT)
-        tracedBy(prootPid).forEach { signal(it, OsConstants.SIGCONT) }
+        traced.forEach { signal(it, OsConstants.SIGCONT) }
     }
 
     private fun signal(pid: Int, signal: Int): Boolean = try {

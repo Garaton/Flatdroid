@@ -35,12 +35,26 @@ class ExtraData(private val env: AlpineEnvironment, private val stateFile: File,
      */
     fun pending(commits: Set<String>? = null): List<File> {
         val done = applied()
-        return listOf("app", "runtime").flatMap { kind ->
-            File(env.flatpakDir, kind).listFiles().orEmpty().flatMap { id ->
-                id.listFiles().orEmpty().flatMap { arch -> arch.listFiles().orEmpty().flatMap { it.listFiles().orEmpty().toList() } }
-            }
-        }.filter { (commits == null || it.name in commits) && !AndroidTarFs.isSymlink(it) && File(it, "files/bin/apply_extra").exists() && it.path !in done }
+        return deployments().filter { (commits == null || it.name in commits) && hasScript(it) && it.path !in done }
     }
+
+    /**
+     * Notes every deployment without a script as done too. Apps can write to their deployments, so
+     * a script that turns up in one later isn't the one it was installed with, and isn't run.
+     */
+    fun settleOthers() {
+        val done = applied()
+        val others = deployments().filter { it.path !in done && !hasScript(it) }.map { it.path }
+        if (others.isNotEmpty()) stateFile.writeTextAtomically((done + others).joinToString("\n", postfix = "\n"))
+    }
+
+    private fun deployments(): List<File> = listOf("app", "runtime").flatMap { kind ->
+        File(env.flatpakDir, kind).listFiles().orEmpty().flatMap { id ->
+            id.listFiles().orEmpty().flatMap { arch -> arch.listFiles().orEmpty().flatMap { it.listFiles().orEmpty().toList() } }
+        }
+    }.filter { !AndroidTarFs.isSymlink(it) }
+
+    private fun hasScript(deployment: File) = File(deployment, "files/bin/apply_extra").exists()
 
     /**
      * Forgets that the scripts under [branches] (`<kind>/<ID>/<arch>/<branch>`, relative to the

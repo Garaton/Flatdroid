@@ -17,6 +17,8 @@ interface TarFs {
      * get the cache group, which Android counts as cache wherever the file later moves.
      */
     fun useOwnGroup(file: File) {}
+    /** Deletes [file] and everything below it in one go; false where this can't ([TarFs.deleteTree] then does it entry by entry). */
+    fun deleteAll(file: File): Boolean = false
 }
 
 /**
@@ -35,6 +37,7 @@ fun TarFs.useOwnGroupTree(dir: File) {
  * back to its owner first, or its files couldn't be removed. Throws if anything is left.
  */
 fun TarFs.deleteTree(file: File) {
+    if (deleteAll(file)) return
     if (!isSymlink(file) && file.isDirectory) {
         if (!file.canRead() || !file.canWrite() || !file.canExecute()) chmod(file, 0x1c0)
         file.listFiles()?.forEach { deleteTree(it) }

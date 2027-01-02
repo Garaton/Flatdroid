@@ -3,8 +3,10 @@ package com.garathon.flatdroid
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.garathon.flatdroid.alpine.AlpineCommands
 import com.garathon.flatdroid.alpine.AlpineEnvironment
 import com.garathon.flatdroid.flatpak.tasks.FlatpakTaskService
+import com.garathon.flatdroid.flatpak.tasks.FlatpakTasks
 import com.garathon.flatdroid.storage.AppData
 import com.garathon.flatdroid.proot.Fdsec
 import com.garathon.flatdroid.proot.ProotProcess
@@ -107,15 +109,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val before = SetupController.settings(app).load()
                 val commands = settings.commands().takeIf { before == null || it != before.commands() }.orEmpty()
-                // Never during a session: the app could take the commands over (see AlpineCommands).
-                if (commands.isNotEmpty() && SessionController.isBusy) throw IOException(text(R.string.settings_app_running))
-                runInterruptible {
-                    val env = AlpineEnvironment.get(app)
-                    for (command in commands) {
-                        DebugLog.i { "$ ${command.joinToString(" ")}" }
-                        val result = env.run(command, timeoutSeconds = UserSettings.APPLY_TIMEOUT_SECONDS, onLine = DebugLog::i)
-                        if (result.exitCode != 0) {
-                            throw IOException(result.output.lines().lastOrNull { it.isNotBlank() } ?: "exit ${result.exitCode}")
+                if (commands.isNotEmpty()) AlpineCommands.hold {
+                    // Never during a session: the app could take the commands over (see AlpineCommands). Nor beside a task's.
+                    if (SessionController.isBusy) throw IOException(text(R.string.settings_app_running))
+                    if (FlatpakTasks.ui.value.running != null) throw IOException(text(R.string.task_busy))
+                    runInterruptible {
+                        val env = AlpineEnvironment.get(app)
+                        for (command in commands) {
+                            DebugLog.i { "$ ${command.joinToString(" ")}" }
+                            val result = env.run(command, timeoutSeconds = UserSettings.APPLY_TIMEOUT_SECONDS, onLine = DebugLog::i)
+                            if (result.exitCode != 0) {
+                                throw IOException(result.output.lines().lastOrNull { it.isNotBlank() } ?: "exit ${result.exitCode}")
+                            }
                         }
                     }
                 }
@@ -133,6 +138,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _settingsError.value = e.message ?: e.toString()
             } finally {
                 _applying.value = false
+                // What waited meanwhile.
+                withContext(NonCancellable + Dispatchers.Main) { FlatpakTaskService.startNext(app) }
             }
         }
     }

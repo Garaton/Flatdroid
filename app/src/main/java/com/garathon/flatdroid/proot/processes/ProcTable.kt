@@ -21,6 +21,12 @@ object ProcTable {
             readOne(dir, uidOf)?.let { pid to it }
         }?.toMap().orEmpty()
 
+    /** The pids in [procDir], without a look at the processes: far cheaper than [read]. */
+    fun pids(procDir: File = File("/proc")): Set<Int> = procDir.list().orEmpty().mapNotNullTo(HashSet()) { it.toIntOrNull() }
+
+    /** One process as in [read], its owner not read; null when it is gone or not readable. */
+    fun of(pid: Int, procDir: File = File("/proc")): Proc? = readOne(File(procDir, pid.toString()), null)
+
     /** The state letter of each of [pid]'s threads (field 3 of `task/<tid>/stat`), unreadable ones left out. */
     fun threadStates(pid: Int, procDir: File = File("/proc")): List<Char> =
         threads(pid, procDir).mapNotNull { tid ->

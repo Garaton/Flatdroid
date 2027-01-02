@@ -164,9 +164,10 @@ static entry_t *find(check_t *c, const char *path) {
 /* Reads the manifest as FileIntegrity.read does: a line of other than 6 fields, or with a bad number, is skipped; the last line of a path counts. */
 static int read_manifest(check_t *c) {
     int fd = open(c->manifest, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return CHECK_NO_BASELINE;
+    /* Only a missing manifest means there is no baseline yet; one that is there but can't be read must not be made anew from the files as they are. */
+    if (fd < 0) return errno == ENOENT ? CHECK_NO_BASELINE : CHECK_FAILED;
     struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return CHECK_NO_BASELINE; }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return CHECK_FAILED; }
     size_t n = (size_t)st.st_size, got = 0;
     c->text = malloc(n + 1);
     if (!c->text) { close(fd); return CHECK_FAILED; }
@@ -235,14 +236,33 @@ static int open_dir(const check_t *c, size_t dir) {
     char *path = joined(c->root, c->dirs[dir]);
     if (!path) return -1;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int why = errno; /* the caller asks why it failed */
     free(path);
+    errno = why;
     return fd;
 }
 
 /*
  * FileIntegrity.walk: every leaf (anything but a real directory) under the root, recursing only
- * real directories, so a link to a directory is a leaf. A folder that can't be listed adds nothing.
+ * real directories, so a link to a directory is a leaf. A folder that can't be opened or listed is
+ * a leaf itself: an app that closes one could otherwise hide files in it that others can still run.
  */
+static int add_closed(check_t *c, size_t dir) {
+    /* Named from the root, so it is read there like any leaf. */
+    char *rel = strdup(c->dirs[dir]);
+    if (!rel) return 0;
+    if (ignored(c, rel)) { free(rel); return 1; }
+    if (!grow((void **)&c->leaves, &c->capleaves, c->nleaves + 1, sizeof(leaf_t)) ||
+        !grow((void **)&c->items, &c->capitems, c->nitems + 1, sizeof(item_t))) { free(rel); return 0; }
+    leaf_t *l = &c->leaves[c->nleaves];
+    memset(l, 0, sizeof *l);
+    l->rel = rel;
+    l->name = rel;
+    l->dir = 0;
+    c->items[c->nitems++] = (item_t){0, c->nleaves, c->nleaves + 1};
+    c->nleaves++;
+    return 1;
+}
 static int walk(check_t *c) {
     c->dirs = malloc(sizeof(char *) * 1024);
     if (!c->dirs || !(c->dirs[0] = strdup(""))) return CHECK_FAILED;
@@ -251,9 +271,11 @@ static int walk(check_t *c) {
     for (size_t d = 0; d < c->ndirs; d++) {
         if (atomic_load(&c->cancelled)) return CHECK_CANCELLED;
         int fd = open_dir(c, d);
-        if (fd < 0) continue;
+        /* Gone since its parent was read: nothing. The root itself: every file is then missing. */
+        if (fd < 0 && (errno == ENOENT || d == 0)) continue;
+        if (fd < 0) { if (!add_closed(c, d)) return CHECK_FAILED; continue; }
         DIR *dp = fdopendir(fd);
-        if (!dp) { close(fd); continue; }
+        if (!dp) { close(fd); return CHECK_FAILED; }
         size_t first = c->nleaves;
         struct dirent *e;
         while ((e = readdir(dp)) != NULL) {

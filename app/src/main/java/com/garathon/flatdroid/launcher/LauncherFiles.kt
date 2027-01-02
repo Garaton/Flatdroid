@@ -25,6 +25,8 @@ class LauncherFiles(val dir: File, private val uid: Int, private val gid: Int) {
     val fontDirs get() = File(dir, "font-dirs.xml")
 
     fun write() {
+        // An app of an earlier version may have put folders in their places.
+        for (file in listOf(hosts, passwd, group, fontDirs)) if (file.isDirectory) file.deleteRecursively()
         hosts.writeTextAtomically(GuestFiles.hosts(), durable = false)
         // The machine-id identifies this installation: generated once, never replaced.
         if (!machineId.isFile) machineId.writeTextAtomically(GuestFiles.machineId())

@@ -59,7 +59,11 @@ object FileIntegrity {
         val out = mutableListOf<String>()
         fun recurse(dir: File, prefix: String) {
             if (cancelled()) return
-            val children = fs.list(dir)?.sortedBy { it.first } ?: return
+            // A folder that can't be listed is a leaf itself, as in fdcheck.c: files in it can still be run by name.
+            val children = fs.list(dir)?.sortedBy { it.first } ?: run {
+                if (prefix.isNotEmpty()) out += prefix
+                return
+            }
             for ((name, isDirectory) in children) {
                 if (cancelled()) return // the walk (sequential, before hashing) must also stop on a skip
                 val rel = if (prefix.isEmpty()) name else "$prefix/$name"
@@ -96,6 +100,20 @@ object FileIntegrity {
     ) {
         val clean: Boolean get() = tampered.isEmpty() && removed.isEmpty()
     }
+
+    /**
+     * What proot makes where it binds something the deployment doesn't have: an empty file or a
+     * folder, without any rights. It removes them as it ends, but not when it is killed with
+     * Flatdroid. Nothing can be read there, so a new one isn't a change. A file with content is,
+     * whatever its rights.
+     */
+    fun leftByProot(mode: Int, size: Long): Boolean = mode and RIGHTS == 0 &&
+        (mode and FILE_TYPE == FOLDER || mode and FILE_TYPE == REGULAR && size == 0L)
+
+    private const val RIGHTS = 0xFFF
+    private const val FILE_TYPE = 0xF000
+    private const val FOLDER = 0x4000
+    private const val REGULAR = 0x8000
 
     /**
      * Compares [current] against [baseline]. [needsHash] is called for each path whose shape

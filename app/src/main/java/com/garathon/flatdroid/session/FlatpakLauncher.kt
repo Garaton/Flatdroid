@@ -94,6 +94,9 @@ import com.garathon.flatdroid.settings.Rendering
 import com.garathon.flatdroid.settings.Resampler
 import com.garathon.flatdroid.settings.SecuritySettings
 import com.garathon.flatdroid.settings.UserSettings
+import com.garathon.flatdroid.util.io.Confined
+import com.garathon.flatdroid.util.io.MAX_FLATPAK_TEXT_BYTES
+import com.garathon.flatdroid.util.io.readBytesUpTo
 import com.garathon.flatdroid.viewer.DisplayRefresh
 import com.garathon.flatdroid.setup.AlpineSetup
 import com.garathon.flatdroid.setup.ApkProgress
@@ -111,7 +114,6 @@ import com.garathon.flatdroid.storage.tasks.StorageTasks
 import com.garathon.flatdroid.storage.TempHomes
 import com.garathon.flatdroid.viewer.ViewerSize
 import com.garathon.flatdroid.util.debug.DebugLog
-import com.garathon.flatdroid.util.io.readTextUpTo
 import com.garathon.flatdroid.util.io.httpDownload
 import com.garathon.flatdroid.util.io.sha256
 import com.garathon.flatdroid.util.io.writeAtomically
@@ -256,6 +258,11 @@ class FlatpakLauncher(private val context: Context) {
         if (!FlatdroidApplication.nonDumpable) throw LaunchException(context.getString(R.string.launch_dumpable))
         // Before the file check: a process left from an earlier session could change files after it.
         endEscaped()
+        // Bound into the last app's root, writable: it may have left folders in the files' places.
+        for (dir in listOf(etcDir, hostCommandsDir)) {
+            AndroidTarFs.deleteTree(dir)
+            dir.mkdirs()
+        }
         // Read once for the whole launch; the app's settings change only through [store] below.
         val userSettings = SetupController.settings(context).load()
         val store = AppData.settings(context, appId)
@@ -430,7 +437,7 @@ class FlatpakLauncher(private val context: Context) {
         var portal: SessionPortal? = null
         // Commands the app runs "on the host" over D-Bus, for apps that may ask for the host (not Alpine programs, as the stand-ins).
         val hostRuns = if (alpineRoot != null || !HostCommands.hostAllowed(plan.app.metadata.sessionBusPolicy, plan.app.metadata.context.sockets)) null
-            else HostRuns(prootPaths(appId), SessionController::log)
+            else HostRuns(prootPaths(appId), SessionController::log, security.guardHostCommands, ::checkBindSources)
         val streamers = LinkedHashMap<String, FrameStreamer>()
         var camera: CameraSession? = null
         try {
@@ -517,7 +524,10 @@ class FlatpakLauncher(private val context: Context) {
             // The helpers run under proot, which keeps them dumpable: hide what runs now from the app.
             val hidden = if (security.hideHelperProcesses) HelperProcesses.procPaths(ProotRunner.runningPids()) else emptyList()
             // /proc entries Android doesn't let apps read, where Flatdroid knows the real value (the kernel's version, say).
-            val procStandIns = env.realProcStandIns()
+            // Copies of this session's own: binds are writable, and Flatdroid's are read by every later proot.
+            val procStandIns = env.realProcStandIns().mapValues { (_, host) ->
+                File(etcDir, "proc/${File(host).name}").apply { writeTextAtomically(File(host).readText(), durable = false) }.path
+            }
             // Preloaded first into every app and Alpine program: the library that answers on device
             // mode's cameras, or without them its device event socket alone. Android refuses that
             // socket, and without it libudev gives no monitor and libusb doesn't start (programs
@@ -575,6 +585,7 @@ class FlatpakLauncher(private val context: Context) {
                     SessionController.log("[app] $line")
                 }
                 app.runsApp = true
+                hostRuns?.app = app.pid
                 // Hidden, the app goes quiet and then pauses, unless it continues while hidden, and with no
                 // window it is paused whatever it continues; with an external viewer Flatdroid can't tell
                 // what is on screen or open.
@@ -973,12 +984,23 @@ class FlatpakLauncher(private val context: Context) {
         }
         File(etcDir, GSETTINGS_DEFAULTS).writeTextAtomically(DesktopConfig.gsettingsDefaults(theme), durable = false)
         // Only KDE runtimes have it.
-        val scheme = File(plan.runtime.files, DesktopConfig.breeze(dark)).takeIf { it.isFile }?.let { runCatching { it.readTextUpTo() }.getOrNull() }
+        val scheme = deployedBytes(File(plan.runtime.files, DesktopConfig.breeze(dark)), plan.runtime.files, MAX_FLATPAK_TEXT_BYTES)?.toString(Charsets.UTF_8)
         DesktopConfig.kdeglobals(dark, scheme, accent)?.let { File(desktopDir, "kdeglobals").writeTextAtomically(it, durable = false) }
     }
 
     private fun gtkThemeFiles(plan: LaunchPlan) =
         GtkThemeFiles(desktopDir, listOf(plan.app.files, plan.runtime.files), LaunchEnvironment.triplet(arch), rootfs)
+
+    /**
+     * [file]'s bytes, at most [max]: only from inside [base] (a deployment's folder) or link2symlink's
+     * store. The deployments are bound writable, so an app can leave a link to anything in them.
+     */
+    private fun deployedBytes(file: File, base: File, max: Long): ByteArray? {
+        if (base.canonicalPath != base.absolutePath) return null
+        val resolved = Confined.resolve(file, base) ?: Confined.resolve(file, File(env.paths().l2sDir)) ?: return null
+        val held = Confined.openRegular(resolved) ?: return null
+        return runCatching { ParcelFileDescriptor.AutoCloseInputStream(held).use { it.readBytesUpTo(max) } }.getOrNull()
+    }
 
     /** What [fd] (a descriptor an app passed on the bus) is open on, such as `/dev/pts/3`; null when unreadable. */
     private fun descriptorPath(fd: java.io.FileDescriptor): String? =
@@ -990,7 +1012,10 @@ class FlatpakLauncher(private val context: Context) {
         val allowed = HostCommands.hostAllowed(metadata.sessionBusPolicy, metadata.context.sockets)
         hostCommandsDir.mkdirs()
         for ((name, text) in listOf(HostCommands.FLATPAK_SPAWN to HostCommands.flatpakSpawn(allowed), HostCommands.HOST_SPAWN to HostCommands.hostSpawn(allowed))) {
-            File(hostCommandsDir, name).apply { writeTextAtomically(text, durable = false) }.setExecutable(true, false)
+            // At a relaunch the app has run: a folder it left in the file's place goes.
+            val file = File(hostCommandsDir, name)
+            if (file.isDirectory) AndroidTarFs.deleteTree(file)
+            file.apply { writeTextAtomically(text, durable = false) }.setExecutable(true, false)
         }
         plan.zypakStandIn?.let { text ->
             File(hostCommandsDir, ZYPAK).apply { writeTextAtomically(text, durable = false) }.setExecutable(true, false)
@@ -1035,7 +1060,8 @@ class FlatpakLauncher(private val context: Context) {
             languageTags = if (security.shareLocale) context.resources.configuration.locales.toLanguageTags().split(',').filter { it.isNotBlank() } else emptyList(),
             audio = settings.audioAllowed(app?.metadata?.context?.sockets.orEmpty()),
             network = settings.networkAllowed(app?.metadata?.context?.shared.orEmpty()),
-            extraSyscalls = if (developerOptions) settings.blocksExtraSyscalls else security.extraSyscallFilter,
+            // Without developer options only what lowers protection goes back: the app's own filter stays on.
+            extraSyscalls = if (developerOptions) settings.blocksExtraSyscalls else security.extraSyscallFilter || settings.blockExtraSyscalls == true,
             limitDevices = security.limitDevices,
             reduceMotion = user?.reduceMotion == true,
             withoutBrowserSandbox = settings.withoutBrowserSandbox,
@@ -1127,19 +1153,12 @@ class FlatpakLauncher(private val context: Context) {
             privateFiles = dotFiles?.let { dir -> AppFiles.PRIVATE_DOT_FILES.map { File(dir, it) to "$home/$it" } }.orEmpty(),
             // These /etc files are overridden at launch, so the integrity check leaves the
             // deployment's copies out (IntegrityGuard.OVERRIDDEN_ETC must list the same names).
-            etc = LaunchPlanner.ETC_OVERRIDES.associateWithTo(linkedMapOf()) { name ->
-                when (name) {
-                    "hosts" -> launcher.hosts
-                    "passwd" -> launcher.passwd
-                    "group" -> launcher.group
-                    // resolv.conf, shells, FLTK's options and the machine-id's copy, written per launch
-                    else -> File(etcDir, name.substringAfterLast('/'))
-                }
-            },
+            // Each is this session's own copy (writeSessionFiles): binds are writable.
+            etc = LaunchPlanner.ETC_OVERRIDES.associateWithTo(linkedMapOf()) { name -> File(etcDir, name.substringAfterLast('/')) },
             x11Sockets = helpers.x11Dir,
             waylandSockets = helpers.waylandDir,
             pulseSockets = helpers.pulseDir,
-            fontDirs = launcher.fontDirs,
+            fontDirs = File(etcDir, launcher.fontDirs.name),
             hostFonts = SessionHelpers.ANDROID_FONTS.takeIf { androidFonts && it.isDirectory },
             desktopConfig = desktopDir,
             gsettingsDefaults = File(etcDir, GSETTINGS_DEFAULTS),
@@ -1273,11 +1292,10 @@ class FlatpakLauncher(private val context: Context) {
      */
     private fun writeTimeZone(plan: LaunchPlan, share: Boolean) {
         val wanted = TimeZone.getDefault().id.takeIf { share && ZONE_ID.matches(it) }
-        val zoneDirs = plan.binds.extensions.filter { it.second == "/usr/share/zoneinfo" }.map { File(it.first) } +
-            File(plan.runtime.files, "share/zoneinfo")
-        fun zoneFile(id: String) = zoneDirs.map { File(it, id) }.firstOrNull { it.isFile }
-        val (id, file) = wanted?.let { zone -> zoneFile(zone)?.let { zone to it } } ?: (UTC to zoneFile(UTC))
-        val bytes = file?.takeIf { it.length() <= MAX_ZONE_BYTES }?.let { runCatching { it.readBytes() }.getOrNull() } ?: ByteArray(0)
+        val zoneDirs = plan.binds.extensions.filter { it.second == "/usr/share/zoneinfo" }.map { File(it.first) to File(it.first) } +
+            (File(plan.runtime.files, "share/zoneinfo") to plan.runtime.files)
+        fun zone(id: String) = zoneDirs.firstNotNullOfOrNull { (dir, base) -> deployedBytes(File(dir, id), base, MAX_ZONE_BYTES) }
+        val (id, bytes) = wanted?.let { name -> zone(name)?.let { name to it } } ?: (UTC to (zone(UTC) ?: ByteArray(0)))
         File(etcDir, LaunchPlanner.LOCALTIME).writeAtomically(durable = false) { it.write(bytes) }
         File(etcDir, LaunchPlanner.TIMEZONE).writeTextAtomically("$id\n", durable = false)
     }
@@ -1310,7 +1328,10 @@ class FlatpakLauncher(private val context: Context) {
     private fun writeSessionFiles(cameraNodes: List<CameraScript.Node>, cameraDevices: List<Fdv4l2.Device>, androidClasses: List<String>) {
         val launcher = AppData.launcherFiles(context)
         launcher.write()
-        File(etcDir, "machine-id").writeTextAtomically(launcher.machineId.readText(), durable = false)
+        // Copies: what the app does to them ends with the session.
+        for (file in listOf(launcher.machineId, launcher.hosts, launcher.passwd, launcher.group, launcher.fontDirs)) {
+            File(etcDir, file.name).writeTextAtomically(file.readText(), durable = false)
+        }
         File(etcDir, "resolv.conf").writeTextAtomically(env.resolvConf(), durable = false)
         File(etcDir, LaunchPlanner.SHELLS).writeTextAtomically(GuestFiles.shells(), durable = false)
         File(etcDir, LaunchPlanner.FLTK_PREFS.substringAfterLast('/')).writeTextAtomically(GuestFiles.fltkPrefs(), durable = false)

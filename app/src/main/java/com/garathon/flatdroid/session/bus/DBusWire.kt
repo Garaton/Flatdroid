@@ -261,7 +261,12 @@ object DBusWire {
 
     /** Writes values little-endian, aligned as from the message's start (body and header both start at 0 mod 8). */
     internal class Writer {
-        private val out = ByteArrayOutputStream()
+        /** Lets an array's length be written once its elements are. */
+        private val out = object : ByteArrayOutputStream() {
+            fun putInt(at: Int, value: Int) {
+                ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN).putInt(at, value)
+            }
+        }
         private val scratch = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
         private var depth = 0
 
@@ -356,11 +361,7 @@ object DBusWire {
                 val list = value as? List<*> ?: throw WireException("$value isn't a list")
                 for (item in list) write(element, item)
             }
-            val length = out.size() - start
-            val bytes = out.toByteArray()
-            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(lengthAt, length)
-            out.reset()
-            out.write(bytes)
+            out.putInt(lengthAt, out.size() - start)
         }
     }
 }

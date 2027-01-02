@@ -14,15 +14,18 @@
  *   stats(dir, names, starts, count, follow, out[count * STAT_FIELDS])
  *                                     -> per name: inode, ctime (ns), size, mode, allocated bytes;
  *                                        mode -1 when it can't be stat'ed
+ *   deleteTree(path)                  -> 0, or the errno of the first thing that couldn't be deleted
  *
  * The names are read from a blob at the given start offsets, each up to its NUL: a list() result
  * given back as it came (so names a walk lists aren't encoded again), or names joined by NativeFs.
  */
+#define _GNU_SOURCE /* O_PATH in glibc's headers, for the host tests */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -192,4 +195,100 @@ Java_com_garathon_flatdroid_util_io_NativeFs_stats(JNIEnv *env, jclass cls, jbyt
     if (!failed) (*env)->SetLongArrayRegion(env, out, 0, (jsize)count * STAT_FIELDS, values);
     free(values);
     return failed ? JNI_FALSE : JNI_TRUE;
+}
+
+/* ---- deleting */
+
+/* Folders are opened this deep; what lies deeper is moved up first, so a tree of any depth needs few descriptors and little stack. */
+enum { MAX_DELETE_DEPTH = 64 };
+
+typedef struct { int top; unsigned moved; int error; } delete_t;
+
+static void failed(delete_t *d) { if (!d->error) d->error = errno ? errno : EIO; }
+
+/* The folder name in parent, itself (never where a link leads), with its owner's rights given back; -1 when it isn't one. */
+static int open_to_empty(int parent, const char *name) {
+    int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 && errno == EACCES) {
+        /* Not readable: its mode is changed through a descriptor of the folder itself, not by name. */
+        int path = openat(parent, name, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (path < 0) return -1;
+        char self[32];
+        snprintf(self, sizeof self, "/proc/self/fd/%d", path);
+        if (!chmod(self, 0700)) fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(path);
+    }
+    if (fd >= 0 && !fstat(fd, &st) && (st.st_mode & 0700) != 0700) (void)!fchmod(fd, 0700);
+    return fd;
+}
+
+/* Moves the folder name of parent into the top folder, whose own loop then finds it. */
+static int move_up(delete_t *d, int parent, const char *name) {
+    for (int tries = 0; tries < 1000; tries++) {
+        char to[32];
+        snprintf(to, sizeof to, ".fdwalk-%u", d->moved++);
+        if (!faccessat(d->top, to, F_OK, 0)) continue;
+        if (!renameat(parent, name, d->top, to)) return 0;
+        if (errno != ENOTEMPTY && errno != EEXIST && errno != ENOTDIR) return -1;
+    }
+    return -1;
+}
+
+static void empty(delete_t *d, int fd, int depth);
+
+static void delete_entry(delete_t *d, int parent, const char *name, int depth) {
+    if (!unlinkat(parent, name, 0) || errno == ENOENT) return;
+    int why = errno;
+    int fd = open_to_empty(parent, name);
+    if (fd < 0) { errno = why == EISDIR || why == EPERM ? errno : why; failed(d); return; }
+    if (depth >= MAX_DELETE_DEPTH) {
+        close(fd);
+        if (move_up(d, parent, name)) failed(d);
+        return;
+    }
+    empty(d, fd, depth); /* closes it */
+    if (unlinkat(parent, name, AT_REMOVEDIR) && errno != ENOENT) failed(d);
+}
+
+/* Deletes everything in the folder open at fd, and closes it. Read again until nothing goes any more: entries move up into the top folder meanwhile. */
+static void empty(delete_t *d, int fd, int depth) {
+    DIR *dir = fdopendir(fd);
+    if (!dir) { failed(d); close(fd); return; }
+    for (;;) {
+        int seen = 0;
+        struct dirent *e;
+        while ((e = readdir(dir)) != NULL) {
+            if (e->d_name[0] == '.' && (!e->d_name[1] || (e->d_name[1] == '.' && !e->d_name[2]))) continue;
+            seen = 1;
+            delete_entry(d, dirfd(dir), e->d_name, depth + 1);
+        }
+        if (!seen || d->error) break;
+        rewinddir(dir);
+    }
+    closedir(dir);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_garathon_flatdroid_util_io_NativeFs_deleteTree(JNIEnv *env, jclass cls, jbyteArray path) {
+    (void)cls;
+    char *p = c_path(env, path);
+    if (!p) return EINVAL;
+    delete_t d = {-1, 0, 0};
+    if (unlink(p) && errno != ENOENT) {
+        int why = errno;
+        int fd = open_to_empty(AT_FDCWD, p);
+        if (fd < 0) { errno = why == EISDIR || why == EPERM ? errno : why; failed(&d); }
+        else {
+            d.top = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+            if (d.top < 0) { failed(&d); close(fd); }
+            else {
+                empty(&d, fd, 0);
+                close(d.top);
+                if (rmdir(p) && errno != ENOENT) failed(&d);
+            }
+        }
+    }
+    free(p);
+    return d.error;
 }

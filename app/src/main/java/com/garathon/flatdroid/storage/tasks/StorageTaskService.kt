@@ -243,17 +243,19 @@ class StorageTaskService : Service() {
         }
         StorageTask.ImportAllHomes -> {
             val staging = staging(task)
-            extractFrom(task, uris.single(), staging) { path -> appPath(path)?.let { (appId, rest) -> File(staging, "$appId/$rest") } }
+            requireWhole(extractFrom(task, uris.single(), staging) { path -> appPath(path)?.let { (appId, rest) -> File(staging, "$appId/$rest") } })
             val apps = stagedApps(staging)
+            // A zip of every app's data has the same app folders, with none of a home's files in them.
+            if (apps.all { !holdsHome(File(staging, it)) }) throw IOException(getString(R.string.storage_zip_no_files))
             for (appId in apps) putInPlace(File(staging, appId), AppData.privateHome(this, appId).also { it.parentFile?.mkdirs() })
             AndroidTarFs.deleteTree(staging)
             getString(R.string.storage_imported_title) to resources.getQuantityString(R.plurals.storage_imported_all_homes, apps.size, apps.size)
         }
         StorageTask.ImportAllAppFiles -> {
             val staging = staging(task)
-            extractFrom(task, uris.single(), staging) { path ->
+            requireWhole(extractFrom(task, uris.single(), staging) { path ->
                 appPath(path)?.let { (appId, rest) -> if (rest.isEmpty()) File(staging, appId) else AppFiles.destination(File(staging, appId), appId, rest) }
-            }
+            })
             val apps = stagedApps(staging)
             for (appId in apps) {
                 val appData = appData(appId).apply { mkdirs() }
@@ -271,7 +273,8 @@ class StorageTaskService : Service() {
         }
         StorageTask.ImportSharedDotfiles -> {
             val staging = staging(task)
-            extractFrom(task, uris.single(), staging) { File(staging, it) }
+            requireWhole(extractFrom(task, uris.single(), staging) { File(staging, it) })
+            if (staging.list().isNullOrEmpty()) throw IOException(getString(R.string.storage_zip_no_files))
             putInPlace(staging, AppData.sharedDotfilesDir(this))
             getString(R.string.storage_imported_title) to getString(R.string.storage_imported_shared_dotfiles)
         }
@@ -283,13 +286,14 @@ class StorageTaskService : Service() {
         }
         is StorageTask.ImportHome -> {
             val staging = staging(task)
-            extractFrom(task, uris.single(), staging) { File(staging, it) }
+            requireWhole(extractFrom(task, uris.single(), staging) { File(staging, it) })
+            if (!holdsHome(staging)) throw IOException(getString(R.string.storage_zip_no_files))
             putInPlace(staging, AppData.privateHome(this, task.appId))
             getString(R.string.storage_imported_title) to getString(R.string.storage_imported_home, label(task.appId))
         }
         is StorageTask.ImportAppFiles -> {
             val staging = staging(task)
-            extractFrom(task, uris.single(), staging) { AppFiles.destination(staging, task.appId, it) }
+            requireWhole(extractFrom(task, uris.single(), staging) { AppFiles.destination(staging, task.appId, it) })
             if (AppFiles.layout(task.appId).none { File(staging, it.first).isDirectory }) {
                 throw IOException(getString(R.string.storage_no_settings_in_zip, task.appId))
             }
@@ -308,10 +312,12 @@ class StorageTaskService : Service() {
                 onEntry = { pending.progress(record, it) },
                 onResume = { dest -> dest.parentFile?.let { removeAtomicLeftovers(it, record.created) } },
             ) { File(home, it) }
+            if (!result.complete && result.files + result.kept + result.skipped == 0) throw IOException(getString(R.string.storage_zip_incomplete))
             getString(R.string.storage_imported_title) to
                 resources.getQuantityString(R.plurals.storage_imported, result.files, result.files, SharedHome.display(home)) + "." +
                 (if (result.kept > 0) " " + resources.getQuantityString(R.plurals.storage_kept, result.kept, result.kept) else "") +
-                (if (result.skipped > 0) " " + resources.getQuantityString(R.plurals.storage_skipped, result.skipped, result.skipped) else "")
+                (if (result.skipped > 0) " " + resources.getQuantityString(R.plurals.storage_skipped, result.skipped, result.skipped) else "") +
+                (if (!result.complete) " " + getString(R.string.storage_zip_cut_off) else "")
         }
         }
     }
@@ -340,6 +346,19 @@ class StorageTaskService : Service() {
     private fun stagedApps(staging: File): List<String> =
         staging.list().orEmpty().filter { InstalledApps.isValidId(it) && File(staging, it).isDirectory }.sorted()
             .ifEmpty { throw IOException(getString(R.string.storage_no_apps_in_zip)) }
+
+    /**
+     * An import that replaces files needs the whole zip: a file that isn't one, or one that was cut
+     * off, would replace them with nothing or with a part.
+     */
+    private fun requireWhole(result: HomeZip.Extracted) {
+        if (!result.complete) throw IOException(getString(R.string.storage_zip_incomplete))
+    }
+
+    /** [dir], extracted, has something of a home's own: not nothing, nor only what an app's data or a settings export holds. */
+    private fun holdsHome(dir: File): Boolean = dir.list().orEmpty().any {
+        it !in HomeZip.SETTINGS_DIRS && it != SettingsBackup.SETTINGS && "$it/" != SettingsBackup.APP_SETTINGS
+    }
 
     private fun failed(task: StorageTask, e: Exception): Pair<String, String> {
         // Asked again in Flatdroid instead of being deleted unseen.
@@ -465,7 +484,11 @@ class StorageTaskService : Service() {
         if (record.done > 0) {
             // Where the file the stop cut off was being written: the import folder, or beside the file being adopted.
             removeAtomicLeftovers(dir, record.created)
-            uris.getOrNull(record.done)?.let { PickedFiles.pathOf(this, it) }?.parentFile?.let { removeAtomicLeftovers(it, record.created) }
+            uris.getOrNull(record.done)?.let { PickedFiles.pathOf(this, it) }?.let { path ->
+                path.parentFile?.let { removeAtomicLeftovers(it, record.created) }
+                // Stopped between deleting the original and naming the copy: the copy is the file.
+                if (!path.exists()) adoptedCopy(path).takeIf { it.isFile }?.renameTo(path)
+            }
         }
         for (i in record.done until uris.size) {
             val uri = uris[i]
@@ -499,22 +522,36 @@ class StorageTaskService : Service() {
         val dir = path.parentFile ?: throw IOException(path.path)
         val copy = File.createTempFile(".${path.name}.", ".part", dir)
         try {
-            open(uri).use { input -> copy.outputStream().use { input.copyWithProgress(it, onCopied) } }
+            open(uri).use { input ->
+                copy.outputStream().use { out ->
+                    input.copyWithProgress(out, onCopied)
+                    out.fd.sync()
+                }
+            }
         } catch (e: Exception) {
             copy.delete()
             throw e
         }
+        // A name of its own before the original goes: a temporary one would be deleted as a leftover on Continue.
+        val kept = adoptedCopy(path)
+        if (!copy.renameTo(kept)) {
+            copy.delete()
+            throw IOException("Could not name the copy of ${path.name}")
+        }
         val deleted = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
-        if (deleted && copy.renameTo(path)) return true
+        if (deleted && kept.renameTo(path)) return true
         // A hidden file can still hold a name, so each free-looking name is tried in turn.
         val base = path.nameWithoutExtension.ifEmpty { path.name }
         val ext = if (base == path.name) "" else ".${path.extension}"
         for (n in 1..MAX_COPIES) {
             val candidate = File(dir, "$base ($n)$ext")
-            if (!candidate.exists() && copy.renameTo(candidate)) return false
+            if (!candidate.exists() && kept.renameTo(candidate)) return false
         }
         throw IOException("No free name for ${path.name}")
     }
+
+    /** Where [adopt]'s finished copy of [path] waits while the original is deleted. */
+    private fun adoptedCopy(path: File) = File(path.parentFile, ".${path.name}.adopted")
 
     private fun queryName(uri: Uri): String? = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null

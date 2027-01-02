@@ -38,6 +38,8 @@ sealed interface Executable {
         }
 
         fun of(file: File): Executable = try {
+            // A pipe an app left there would hold the read for good.
+            if (!file.isFile) return Unknown
             val header = file.inputStream().use { it.readUpTo(20) }
             of(header) { file.inputStream().use { String(it.readUpTo(MAX_SCRIPT_BYTES)) } }
         } catch (_: Exception) {

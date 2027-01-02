@@ -56,6 +56,7 @@ import com.garathon.flatdroid.ui.settings.LanguagesRow
 import com.garathon.flatdroid.ui.settings.PerformanceLevelRow
 import com.garathon.flatdroid.ui.settings.SecurityLevelRow
 import com.garathon.flatdroid.ui.settings.SettingsPageColumn
+import com.garathon.flatdroid.ui.settings.homeModeHint
 import com.garathon.flatdroid.ui.settings.homeModeNames
 import com.garathon.flatdroid.ui.storage.ConfirmDialog
 import com.garathon.flatdroid.ui.common.DropdownRow
@@ -206,11 +207,12 @@ fun GlobalDefaultsPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
         val homes = homeModeNames()
         DropdownRow(
             selected = security.defaultHomeMode,
-            options = HomeMode.entries.toList(),
+            // As an app's own choice: Android's storage needs All files access, and stays listed while chosen.
+            options = HomeMode.entries.filter { it != HomeMode.ANDROID || s.env.allFilesAccess != false || security.defaultHomeMode == HomeMode.ANDROID },
             onSelect = { v -> s.editSettings { copy(security = security.copy(defaultHomeMode = v)) } },
             label = homes::getValue,
             title = stringResource(R.string.security_default_home),
-            hint = stringResource(R.string.security_default_home_hint),
+            hint = stringResource(R.string.security_default_home_hint) + " " + homeModeHint(security.defaultHomeMode, s.env.sharedHome),
         )
         SwitchRow(
             security.permissionsFromMetadata, { v -> s.editSettings { copy(security = security.copy(permissionsFromMetadata = v)) } },
@@ -385,6 +387,16 @@ fun GlobalSecurityPage(s: GlobalPageState) = SettingsPageColumn(R.string.setting
         SwitchRow(
             security.hideHelperProcesses, { v -> s.editSettings { copy(security = security.copy(hideHelperProcesses = v)) } },
             stringResource(R.string.security_hide_helpers), stringResource(R.string.security_hide_helpers_hint),
+            developer = true,
+        )
+        SwitchRow(
+            security.guardHostCommands, { v -> s.editSettings { copy(security = security.copy(guardHostCommands = v)) } },
+            stringResource(R.string.security_guard_host_commands), stringResource(R.string.security_guard_host_commands_hint),
+            developer = true,
+        )
+        SwitchRow(
+            security.extraSyscallFilter, { v -> s.editSettings { copy(security = security.copy(extraSyscallFilter = v)) } },
+            stringResource(R.string.app_settings_extra_syscalls), stringResource(R.string.security_extra_syscalls_hint),
         )
         SwitchRow(
             security.hideScreen, { v -> s.editSettings { copy(security = security.copy(hideScreen = v)) } },

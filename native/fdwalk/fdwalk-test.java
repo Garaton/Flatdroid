@@ -11,6 +11,7 @@ class NativeFs {
     static native byte[] list(byte[] dir);
     static native byte[] readlinks(byte[] dir, byte[] names, int[] starts, int count);
     static native boolean stats(byte[] dir, byte[] names, int[] starts, int count, boolean follow, long[] out);
+    static native int deleteTree(byte[] path);
 }
 
 /** Checks fdwalk.c on a Linux host (fdwalk/test.sh builds and runs it). */
@@ -100,6 +101,27 @@ public class FdwalkTest {
         check(NativeFs.readlinks(utf8(root.getPath()), joined(names), new int[]{0, 999999}, 2) == null, "readlinks: refuses an offset outside the names");
         check(NativeFs.readlinks(utf8(new File(root, "missing").getPath()), joined(names), starts(names), names.size()) == null, "readlinks: a missing folder is null");
 
+
+        File doomed = new File(root, "doomed");
+        File outside = new File(root, "outside");
+        outside.mkdir();
+        Files.write(new File(outside, "kept").toPath(), utf8("x"));
+        // Two chains of folders, each just short enough to be named, one moved under the end of the other.
+        String part = "d".repeat(200) + "/";
+        File a = new File(doomed, "a/" + part.repeat(17)), b = new File(root, "b/" + part.repeat(17));
+        check(a.mkdirs() && b.mkdirs() && new File(root, "b").renameTo(new File(a, "b")), "delete: a tree deeper than a path can name");
+        File flat = doomed;
+        for (int i = 0; i < 300; i++) flat = new File(flat, "e");
+        flat.mkdirs();
+        Files.createSymbolicLink(new File(doomed, "out").toPath(), outside.toPath());
+        File closed = new File(doomed, "closed");
+        closed.mkdir();
+        Files.write(new File(closed, "in").toPath(), utf8("x"));
+        closed.setReadable(false); closed.setWritable(false); closed.setExecutable(false);
+        check(NativeFs.deleteTree(utf8(doomed.getPath())) == 0 && !doomed.exists(), "delete: all of it goes, closed folders too");
+        check(new File(outside, "kept").isFile(), "delete: a link goes, not what it leads to");
+        check(NativeFs.deleteTree(utf8(doomed.getPath())) == 0, "delete: a missing path is nothing to do");
+        check(NativeFs.deleteTree(utf8(new File(outside, "kept").getPath())) == 0 && !new File(outside, "kept").exists(), "delete: a single file");
         System.out.println(failures == 0 ? "all passed" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }

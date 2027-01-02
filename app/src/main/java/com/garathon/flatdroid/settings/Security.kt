@@ -15,6 +15,12 @@ data class SecuritySettings(
      * Slows an app's launch (proot checks every bind on every file lookup), so not in Performant.
      */
     val hideHelperProcesses: Boolean = true,
+    /**
+     * An app stands still for a moment while each command it runs "on the host" starts, so it can't
+     * put a link in a folder's place then and reach other apps' files. The folders are looked at
+     * either way. An app that runs many commands feels it, so not in Performant.
+     */
+    val guardHostCommands: Boolean = true,
     /** Network and sound follow what an app's metadata asks for; otherwise they're off until allowed. */
     val permissionsFromMetadata: Boolean = true,
     /** The home an app gets until the user picks one. */
@@ -57,7 +63,7 @@ enum class SecurityLevel(
     override val hintRes: Int,
 ) : Preset<SecuritySettings> {
     PERFORMANT(
-        SecuritySettings(extraSyscallFilter = false, hideHelperProcesses = false),
+        SecuritySettings(extraSyscallFilter = false, hideHelperProcesses = false, guardHostCommands = false),
         R.string.security_level_performant, R.string.security_level_performant_hint,
     ),
     DEFAULT(SecuritySettings(), R.string.security_level_default, R.string.security_level_default_hint),
