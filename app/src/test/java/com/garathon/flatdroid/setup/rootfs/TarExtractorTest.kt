@@ -68,10 +68,16 @@ class TarExtractorTest {
 
     @Test
     fun setuidBitsAreDroppedAndOwnerKeepsWrite() {
-        val dest = extract(Tar().apply { entry("s", '0', 0xded /* 06755 */, "x".toByteArray()) })
-        val perms = Files.getPosixFilePermissions(File(dest, "s").toPath())
-        assertTrue(PosixFilePermission.OWNER_WRITE in perms)
-        assertTrue(PosixFilePermission.OTHERS_EXECUTE in perms)
+        val modes = HashMap<String, Int>()
+        val recording = object : TarFs by JvmTarFs {
+            override fun chmod(file: File, mode: Int) { modes[file.name] = mode; JvmTarFs.chmod(file, mode) }
+        }
+        val tar = Tar().apply {
+            entry("s", '0', 0xded /* 06755 */, "x".toByteArray())
+            entry("r", '0', 0x124 /* 0444 */, "x".toByteArray())
+        }
+        TarExtractor(recording).extract(ByteArrayInputStream(tar.bytes()), tmp.newFolder("root"))
+        assertEquals(mapOf("s" to 0x1ed, "r" to 0x1a4), modes)
     }
 
     @Test(expected = IOException::class)

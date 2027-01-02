@@ -45,8 +45,19 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.1" "ndk;30.0.16248370" > /dev/null
 
-      - name: Unit tests, debug build and lint
-        run: ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug lintArm64Debug
+      - name: Unit tests, debug and release builds, and lint
+        # The release build is unsigned here.
+        run: ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug assembleRelease lintArm64Debug
+
+      - name: Native tests
+        run: |
+          sudo apt-get install -y --no-install-recommends strace libseccomp-dev
+          ndk="$ANDROID_HOME/ndk/30.0.16248370"
+          native/fdwalk/test.sh --sanitize
+          native/fdframe/test.sh --sanitize
+          native/fdview/test.sh --sanitize
+          native/fdsec/test.sh "$ndk"
+          native/fdv4l2/test.sh "$ndk"
 
       - name: Debug APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

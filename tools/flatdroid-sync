@@ -200,9 +200,10 @@ while read -r z; do
     # Neither Flatdroid's zips nor this tool's hold links; one could point to this PC's own files.
     [ -z "$(find "$dir" ! -type d ! -type f | head -n 1)" ] || die "$z holds links; not one of Flatdroid's zips"
     # Java's zips carry no modes: programs and scripts can be run again, as Flatdroid makes them on the phone.
-    find "$dir" -type f -exec sh -c 'for f; do
-        case $(head -c 4 "$f" 2>/dev/null) in "#!"*|"$(printf "\177ELF")") chmod u+x "$f" ;; esac
-    done 2>/dev/null; exit 0' sh {} +
+    # One grep picks the few files that could be one, as looking into each takes a process per file.
+    LC_ALL=C find "$dir" -type f -exec grep -lE '^(#!|.ELF)' {} + | while IFS= read -r f; do
+        case $(head -c 4 "$f") in "#!"*|"$(printf '\177ELF')") chmod u+x "$f" ;; esac
+    done 2>/dev/null
     if [ -d "$dir/.var/app" ]; then
         found=
         for d in "$dir"/.var/app/*/; do [ -d "$d" ] && found="$found $(basename "$d")"; done
