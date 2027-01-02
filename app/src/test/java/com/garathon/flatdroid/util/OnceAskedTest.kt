@@ -1,5 +1,6 @@
 package com.garathon.flatdroid.util
 
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -12,6 +13,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class OnceAskedTest {
+    /** Waits until the thread that ran [begun] waits for the answer under way. */
+    private fun untilItWaits(begun: AtomicReference<Thread>) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (begun.get()?.state !in setOf(Thread.State.WAITING, Thread.State.TIMED_WAITING)) {
+            assertTrue("the second asker never waited", System.nanoTime() < end)
+            Thread.sleep(1)
+        }
+    }
+
     @Test
     fun keepsTheAnswer() {
         val asked = OnceAsked<String>()
@@ -35,8 +45,9 @@ class OnceAskedTest {
                 asked.get("k") { calls.incrementAndGet(); started.countDown(); release.await(5, TimeUnit.SECONDS); "answer" }
             }
             assertTrue(started.await(5, TimeUnit.SECONDS))
-            val second = pool.submit<String> { asked.get("k") { calls.incrementAndGet(); "other" } }
-            Thread.sleep(100)
+            val joiner = AtomicReference<Thread>()
+            val second = pool.submit<String> { joiner.set(Thread.currentThread()); asked.get("k") { calls.incrementAndGet(); "other" } }
+            untilItWaits(joiner)
             release.countDown()
             assertEquals("answer", first.get(5, TimeUnit.SECONDS))
             assertEquals("answer", second.get(5, TimeUnit.SECONDS))
@@ -63,7 +74,9 @@ class OnceAskedTest {
                 }
             }
             assertTrue(started.await(5, TimeUnit.SECONDS))
+            val joiner = AtomicReference<Thread>()
             val second = pool.submit<Throwable?> {
+                joiner.set(Thread.currentThread())
                 try {
                     asked.get("k") { "never" }
                     null
@@ -71,7 +84,7 @@ class OnceAskedTest {
                     e
                 }
             }
-            Thread.sleep(100)
+            untilItWaits(joiner)
             release.countDown()
             assertSame(boom, first.get(5, TimeUnit.SECONDS))
             assertSame(boom, second.get(5, TimeUnit.SECONDS))

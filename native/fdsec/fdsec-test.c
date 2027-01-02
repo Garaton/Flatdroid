@@ -61,10 +61,11 @@ int main(int argc, char **argv)
 	expect("open_by_handle_at", syscall(SYS_open_by_handle_at, -1, 0, 0), base, EPERM);
 	expect("name_to_handle_at", syscall(SYS_name_to_handle_at, -1, 0, 0, 0, 0), base, EPERM);
 	expect("pidfd_getfd", syscall(SYS_pidfd_getfd, -1, 0, 0), base, EPERM);
-	expect("bpf", syscall(SYS_bpf, -1, 0, 0), base, EPERM);
+	/* Without the filter these two depend on the host: bpf may be root's alone, and the kernel built without x32. */
+	if (base) expect("bpf", syscall(SYS_bpf, -1, 0, 0), 1, EPERM);
 	expect("perf_event_open", syscall(SYS_perf_event_open, 0, 0, -1, -1, 0), base, EPERM);
 	expect("userfaultfd", syscall(SYS_userfaultfd, -1), base, EPERM);
-	expect("x32 getpid", syscall(0x40000000 | SYS_getpid), base, ENOSYS);
+	if (base) expect("x32 getpid", syscall(0x40000000 | SYS_getpid), 1, ENOSYS);
 	/* Paths proot doesn't translate; a bad file descriptor makes them harmless (EBADF unfiltered). */
 	expect("statmount", syscall(457, 0, 0, 0, 0), base, ENOSYS);
 	expect("listmount", syscall(458, 0, 0, 0, 0), base, ENOSYS);

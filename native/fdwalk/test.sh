@@ -39,7 +39,8 @@ done
 
 run() { # library, class (dotted, under com.garathon.flatdroid), then the JVM's extra environment
     lib=$1 class=$2; shift 2
-    env "$@" "$JAVA_HOME/bin/java" -Djava.io.tmpdir="$WORK/tmp" -cp "$WORK/classes" "com.garathon.flatdroid.$class" "$lib"
+    # The test's file names need a UTF-8 locale.
+    env LC_ALL=C.UTF-8 "$@" "$JAVA_HOME/bin/java" -Djava.io.tmpdir="$WORK/tmp" -cp "$WORK/classes" "com.garathon.flatdroid.$class" "$lib"
 }
 
 build "$WORK/libfdwalk.so" -O2

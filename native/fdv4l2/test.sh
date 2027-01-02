@@ -11,7 +11,7 @@ set -eu
 [ $# -eq 1 ] || { echo "usage: $0 <ndk dir>" >&2; exit 2; }
 [ "$(uname -m)" = x86_64 ] || { echo "needs an x86_64 Linux host" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
-WORK=$(mktemp -d)
+WORK=$(mktemp -d /tmp/fdv4l2.XXXXXX) # short: the library's paths have a limit, a long TMPDIR passes it
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 FDV4L2_DEFINES="-DCONFIG=\"$WORK/cameras\"" "$HERE/build.sh" x86_64 "$1" "$WORK" >/dev/null
@@ -75,7 +75,8 @@ if command -v ffmpeg >/dev/null; then
     fi
     kill $(jobs -p) 2>/dev/null || true
     # libv4l2 makes its calls through syscall() (many camera programs' way to cameras).
-    if ffmpeg -hide_banner -h demuxer=v4l2 2>/dev/null | grep -q use_libv4l2; then
+    # Every build lists the option; only those with the library take it.
+    if ffmpeg -hide_banner -buildconf 2>/dev/null | grep -q -- --enable-libv4l2; then
         echo "== ffmpeg through libv4l2, Motion-JPEG"
         feed image/jpeg "$WORK/frame.jpg"
         if LD_PRELOAD=$L timeout 20 ffmpeg -loglevel error -f v4l2 -use_libv4l2 1 -input_format mjpeg -i "$WORK/video0" -frames:v 10 -f null -; then

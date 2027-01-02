@@ -19,9 +19,19 @@ class PendingTasksTest {
             StorageTask.ExportFiles, StorageTask.ExportTempHome("a.App"), StorageTask.ExportHome("a.App"),
             StorageTask.ExportAppFiles("a.App"), StorageTask.ExportFlatdroidSettings, StorageTask.ImportHome("a.App"),
             StorageTask.ImportAppFiles("a.App"), StorageTask.ExportAllHomes, StorageTask.ExportAllAppFiles,
-            StorageTask.ImportAllHomes, StorageTask.ImportAllAppFiles,
+            StorageTask.ImportAllHomes, StorageTask.ImportAllAppFiles, StorageTask.ExportSharedDotfiles, StorageTask.ImportSharedDotfiles,
         ) + HomeZip.Clash.entries.map { StorageTask.ImportSharedZip(it) }
-        for (task in tasks) assertEquals(task, StorageTaskCodec.decode(StorageTaskCodec.encode(task)))
+        for (task in tasks) {
+            assertEquals(task, StorageTaskCodec.decode(StorageTaskCodec.encode(task)))
+            // A new task doesn't compile here until it is named: add it to the list above too.
+            when (task) {
+                is StorageTask.ImportFiles, is StorageTask.ExportTempHome, is StorageTask.ExportHome, is StorageTask.ExportAppFiles,
+                is StorageTask.ImportHome, is StorageTask.ImportAppFiles, is StorageTask.ImportSharedZip,
+                StorageTask.ExportFiles, StorageTask.ExportFlatdroidSettings, StorageTask.ExportAllHomes, StorageTask.ExportAllAppFiles,
+                StorageTask.ImportAllHomes, StorageTask.ImportAllAppFiles, StorageTask.ExportSharedDotfiles, StorageTask.ImportSharedDotfiles,
+                -> Unit
+            }
+        }
         assertNull(StorageTaskCodec.decode(mapOf("task" to "importHome", "appId" to "../x")))
     }
 
