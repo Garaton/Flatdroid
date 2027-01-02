@@ -12,6 +12,7 @@
 #
 # Needs a POSIX shell, the usual tools, zip and unzip.
 set -eu
+umask 077 # logins and keys: the zips and the settings are for this user only
 
 PROG=flatdroid-sync
 VAR_APP="$HOME/.var/app"
@@ -24,11 +25,11 @@ Usage:
   $PROG -x [ID...]           export apps' settings (all apps with settings if no ID)
 Options:
   -o FILE        name of the exported zip
-  -b [FILE]      with -i: first save this PC's current settings of those apps to FILE
-                 (a zip -i can apply back)
+  -b [FILE]      with -i: first save this PC's current settings of those apps to FILE, a new
+                 file (a zip -i can apply back)
   -H, --home     with -i: also merge the zip's .config, .local and .pki into your home
                  folders, without replacing files already there
-  -y             don't ask before replacing settings
+  -y             don't ask before replacing settings; with -o: replace FILE
   -n             only show what would be done
   -h             this help
 EOF
@@ -66,10 +67,18 @@ $(absolute "$1")" ;;
 done
 [ -n "$mode" ] || { usage; exit 1; }
 
-for tool in zip unzip; do have "$tool" || die "needs '$tool' (from your distribution's packages)"; done
+have unzip || die "needs 'unzip' (from your distribution's packages)"
+if [ "$mode" = export ] || [ "$want_backup" = 1 ]; then have zip || die "needs 'zip' (from your distribution's packages)"; fi
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/$PROG.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT INT TERM
+# Beside the apps' data, not in /tmp: files are linked into the stage there instead of copied, and /tmp is often memory.
+tmp=; new= # the work folder, and an import's new settings before they are in place
+trap 'trap "" INT TERM HUP; rm -rf ${tmp:+"$tmp"} ${new:+"$new"}' EXIT
+# A second signal doesn't stop the cleaning up.
+ends() { trap 'trap "" INT TERM HUP; exit 130' INT; trap 'trap "" INT TERM HUP; exit 143' TERM HUP; }
+ends
+mkdir -p "$VAR_APP"
+tmp=$(mktemp -d "$VAR_APP/../.$PROG.XXXXXX")
+tmp=$(cd "$tmp" && pwd -P)
 
 # Zips the top-level names $3... of folder $2 into $1 (a new file).
 archive() {
@@ -77,25 +86,31 @@ archive() {
     (cd "$a_dir" && zip -q -r -1 "$a_target" "$@")
 }
 
+# Many distributions' unzip reads names in Java's zips as DOS ones unless told; not every unzip has the option for that.
+charset=; if unzip -O UTF-8 -h >/dev/null 2>&1; then charset='-O UTF-8'; fi
+
 # Extracts zip $1 into folder $2; unzip refuses entries that would leave it (../, /...).
-extract() { unzip -qq -o "$1" -d "$2"; }
+# shellcheck disable=SC2086 # an option and its value, or nothing
+extract() { unzip $charset -qq -o "$1" -d "$2"; }
 
 # Copies $VAR_APP/$1 into $2 as the zip has it: folders and files only, without the cache and
-# user-dirs.dirs. Files are hard links where the folders allow it (no second copy on disk).
+# user-dirs.dirs. Files are hard links where the folders allow it (no second copy on disk). Fails when one can't be copied.
 stage_app() {
     s_src="$VAR_APP/$1" s_dst=$2
     mkdir -p "$s_dst"
     (
         cd "$s_src"
         find . \( -path ./cache -o -path ./config/user-dirs.dirs \) -prune \
-            -o -type d -exec sh -c 'for d; do mkdir -p "$0/$d"; done' "$s_dst" {} + \
-            -o -type f -exec sh -c 'for f; do mkdir -p "$0/${f%/*}"; ln "$f" "$0/$f" 2>/dev/null || cp -p "$f" "$0/$f"; done' "$s_dst" {} +
+            -o -type d -exec sh -c 'r=0; for d; do mkdir -p "$0/$d" || r=1; done; exit $r' "$s_dst" {} + \
+            -o -type f -exec sh -c 'r=0; for f; do mkdir -p "$0/${f%/*}" && { ln "$f" "$0/$f" 2>/dev/null || cp -p "$f" "$0/$f"; } || r=1; done; exit $r' "$s_dst" {} +
     )
 }
 
 # Writes a zip of apps $3... to $1: one app's layout for $2 = single, else each under <ID>/.
 write_zip() {
     w_name=$1 w_target=$(absolute "$1") w_layout=$2; shift 2
+    # A backup never goes over a file: it may be the zip being imported, or the backup made before.
+    if [ "$dry" = 0 ] && [ -e "$w_target" ] && { [ "$mode" = import ] || [ "$yes" = 0 ]; }; then die "$w_name is there already; nothing changed"; fi
     w_stage="$tmp/stage"
     rm -rf "$w_stage"; mkdir -p "$w_stage"
     w_names=
@@ -117,10 +132,31 @@ write_zip() {
 }
 
 confirm() {
-    if [ "$yes" = 1 ] || [ "$dry" = 1 ] || [ ! -t 0 ]; then return 0; fi
+    if [ "$yes" = 1 ] || [ "$dry" = 1 ]; then return 0; fi
+    [ -t 0 ] || die "can't ask here; add -y to go on without the question"
     printf '%s [y/N] ' "$1" >&2
     read -r answer || answer=
     case "$answer" in y|Y|yes) return 0 ;; *) die "cancelled" ;; esac
+}
+
+# Moves everything in folder $1 but cache into folder $2.
+move_all() {
+    find "$1/" -mindepth 1 -maxdepth 1 ! -name cache -exec sh -c 'for f; do mv "$f" "$0/" || exit 1; done' "$2" {} +
+}
+
+# Replaces what folder $1 holds, but its cache, with a copy of folder $2. The copy is whole before
+# anything old goes, and the old goes last.
+replace_with() {
+    r_dest=$(cd "$1" && pwd -P) # an app's data can be a link to another disk
+    new="$r_dest.new.$$" r_old="$r_dest.old.$$"
+    mkdir "$new"
+    if ! cp -R "$2/." "$new/"; then die "couldn't copy the new settings to $r_dest; nothing changed there"; fi
+    trap '' INT TERM HUP
+    mkdir "$r_old"
+    if ! move_all "$r_dest" "$r_old" || ! move_all "$new" "$r_dest"; then die "couldn't replace $r_dest; what was there is in $r_old"; fi
+    rm -rf "$new" "$r_old"
+    new=
+    ends
 }
 
 # Only with Flatpak's own tool; without it, nothing is known to be running.
@@ -137,6 +173,8 @@ if [ "$mode" = export ]; then
         [ -n "$ids" ] || die "no apps with settings in $VAR_APP"
         layout=multi
     else
+        # shellcheck disable=SC2086
+        ids=$(printf '%s\n' $ids | sort -u)
         # shellcheck disable=SC2086
         set -- $ids
         if [ $# -eq 1 ]; then layout=single; else layout=multi; fi
@@ -159,6 +197,12 @@ while read -r z; do
     [ -f "$z" ] || die "no such zip: $z"
     n=$((n + 1)); dir="$tmp/zip$n"; mkdir -p "$dir"
     extract "$z" "$dir" || die "couldn't read $z"
+    # Neither Flatdroid's zips nor this tool's hold links; one could point to this PC's own files.
+    [ -z "$(find "$dir" ! -type d ! -type f | head -n 1)" ] || die "$z holds links; not one of Flatdroid's zips"
+    # Java's zips carry no modes: programs and scripts can be run again, as Flatdroid makes them on the phone.
+    find "$dir" -type f -exec sh -c 'for f; do
+        case $(head -c 4 "$f" 2>/dev/null) in "#!"*|"$(printf "\177ELF")") chmod u+x "$f" ;; esac
+    done 2>/dev/null; exit 0' sh {} +
     if [ -d "$dir/.var/app" ]; then
         found=
         for d in "$dir"/.var/app/*/; do [ -d "$d" ] && found="$found $(basename "$d")"; done
@@ -217,8 +261,7 @@ while IFS="$tab" read -r id src; do
     if [ -d "$src/.var/app/$id" ]; then
         mkdir -p "$dest"
         # As in Flatdroid: the zip is the whole of the app's settings; only its cache stays.
-        find "$dest" -mindepth 1 -maxdepth 1 ! -name cache -exec rm -rf {} +
-        cp -R "$src/.var/app/$id/." "$dest/"
+        replace_with "$dest" "$src/.var/app/$id"
     else
         note "$id: the zip has no .var/app/$id; left as it is"
     fi
@@ -227,8 +270,8 @@ while IFS="$tab" read -r id src; do
             [ -d "$src/$d" ] || continue
             mkdir -p "$HOME/$d"
             # Only files not there yet: these folders are shared by everything on the PC.
-            (cd "$src/$d" && find . -type d -exec sh -c 'for x; do mkdir -p "$0/$x"; done' "$HOME/$d" {} + \
-                -o -type f -exec sh -c 'for x; do mkdir -p "$0/${x%/*}"; [ -e "$0/$x" ] || cp -p "$x" "$0/$x"; done' "$HOME/$d" {} +)
+            (cd "$src/$d" && find . -type d -exec sh -c 'r=0; for x; do mkdir -p "$0/$x" || r=1; done; exit $r' "$HOME/$d" {} + \
+                -o -type f -exec sh -c 'r=0; for x; do mkdir -p "$0/${x%/*}" && { [ -e "$0/$x" ] || cp -p "$x" "$0/$x"; } || r=1; done; exit $r' "$HOME/$d" {} +)
         done
     fi
     echo "applied $id"
